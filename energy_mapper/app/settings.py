@@ -25,8 +25,9 @@ MAX_LIST = 100
 MAX_NAME = 100
 
 # power sensors: an entity id of the sensor domain, or absent (automatic)
+# house_entity (#97): a meter of the house itself, instead of grid + solar + battery
 # reactive_entity (#112): the reactive power or power factor sensor of the grid meter
-SENSOR_KEYS = ("grid_entity", "grid_export_entity", "pv_entity", "battery_entity", "reactive_entity")
+SENSOR_KEYS = ("grid_entity", "grid_export_entity", "pv_entity", "battery_entity", "reactive_entity", "house_entity")
 # adaptive_threshold (#88): the noise-adaptive step threshold, off by default
 # cold_appliances (#89): the regular low-power cycles, off by default (needs adaptive_threshold)
 # reactive_power (#112): read the reactive power of the grid meter, off by default (needs adaptive_threshold)
