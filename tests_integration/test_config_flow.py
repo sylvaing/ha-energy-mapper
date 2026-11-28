@@ -210,6 +210,8 @@ FORM = {
         "night_step_threshold_w": 150,
         "adaptive_threshold": True,
         "cold_appliances": True,
+        "reactive_power": True,
+        "reactive_entity": "sensor.grid_power_factor",  # as detected: not an override
     },
     "analysis": {
         "analysis_time": "03:15:00",
@@ -233,6 +235,7 @@ EXPECTED = {
     "night_step_threshold_w": 150.0,
     "adaptive_threshold": True,
     "cold_appliances": True,
+    "reactive_power": True,
     "analysis_time": "03:15",
     "half_life_days": 20,
     "self_test_devices": 0,
@@ -270,6 +273,8 @@ def test_suggested_values() -> None:
     assert "night_step_threshold_w" not in values["thresholds"]  # off by default
     assert values["thresholds"]["adaptive_threshold"] is False  # the noise-adaptive threshold (#88): off
     assert values["thresholds"]["cold_appliances"] is False  # the cold appliances (#89): off
+    assert values["thresholds"]["reactive_power"] is False  # the reactive power (#112): off
+    assert values["thresholds"]["reactive_entity"] == AUTOMATIC["reactive_entity"]  # what the add-on found
     assert values["review"] == {
         "review_min_uses": 5,
         "review_min_days": 3,
@@ -445,3 +450,16 @@ async def test_options_flow_refused_or_down(
 
 def _no_setup():
     return patch("custom_components.energy_mapper.async_setup_entry", return_value=True)
+
+
+def test_reactive_power_settings() -> None:
+    """The reactive power (#112): its sensor is stored only when it is not
+    the one the add-on found, and nothing of it goes to an older add-on."""
+    form = {"thresholds": {"reactive_power": True, "reactive_entity": "sensor.other_power_factor"}}
+    assert settings_from_form(form, addon_settings()) == {
+        "reactive_power": True,
+        "reactive_entity": "sensor.other_power_factor",
+    }
+    old = addon_settings()
+    old["defaults"] = {k: v for k, v in DEFAULTS.items() if k != "reactive_power"}
+    assert settings_from_form(form, old) == {}

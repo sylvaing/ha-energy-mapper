@@ -1568,6 +1568,159 @@ and the hour both were on; an on-step lost in a 40-minute cooking session gives 
 default, the use from the end of the session with `open_end`, and an 8-minute session hides
 nothing.
 
+### 4.15 The reactive power (`reactive.py`, #112)
+
+The engine reads one number, the active power of the whole house, and two small loads of the
+same power cannot be told apart on it: a television and a fridge both make a step of about
+100 W. After #110 this is the main limit left (§ 4.14, *The others at that power*). Many
+whole-house meters also report their **power factor**, or their reactive power, at the rate of
+the active power. That is a second dimension, and it separates loads by their nature: a motor
+draws reactive power, a heating element none, an electronic power supply gives some back.
+
+`reactive_power` (off by default; it needs `adaptive_threshold`, and does nothing without it)
+gives each step a **reactive step**, read wherever the active power is ambiguous. Nightly
+only; the live view is unchanged. Without a sensor for it, or with the option off, the report
+is the one of before, key for key.
+
+**What was decided first.**
+
+- *Which input.* The **reactive power** itself (var or kvar, signed, one sensor per phase
+  summed), or the **power factor** of the grid meter, from which it is derived with the grid
+  power of the same reading: `Q = |P| x sqrt(1 / pf^2 - 1)`, with the sign of the power
+  factor. The reactive power wins when the meter has both. The **apparent power** is not an
+  input: it gives the size of the reactive power only (see the sign below). A single power
+  factor is not used with several grid meters (one per phase): it says nothing about their
+  sum.
+- *Which installations have it.* Meters built on an energy-metering chip compute it anyway
+  and usually expose it: clamp meters and DIN-rail meters that report a power factor per
+  channel, and the open-firmware ones that report the reactive power in var. The meters read
+  through the utility's port (P1, pulse counters) mostly give the active power only, and
+  some give the apparent power alone. So this is an option for the installations that have
+  the figure, never a requirement.
+- *The unit and the resolution are read from the values.* A power factor above 1.5 in
+  absolute value is in percent. The resolution is one unit of the last decimal its values use
+  (a power factor in whole percent is common; the smallest gap between two values would
+  overstate it for a sensor that showed three values in a day).
+- *The sign convention is not configured, and not even learned: it does not matter.* The
+  engine only compares reactive steps with each other, so which sign is inductive is
+  irrelevant. What must be learned is whether the sign tells the two apart **at all**: some
+  meters give the power factor the sign of the active power (negative when exporting), or
+  none. The sign is the reactive power's when **both signs are seen while the active power
+  keeps its own** (at least 5 readings of the rarer one, importing or exporting). Otherwise
+  only the size of the reactive power is known, its step changes sign whenever the house goes
+  from inductive to capacitive, and the sensor is **not used** (`quality.reactive.usable`
+  false, `reason: "unsigned"`): no reactive step is better than a wrong one. The rule is
+  applied to the readings of each analysis (the day and the three hours before it); a house
+  that stays capacitive a whole day is not read on that day.
+- *What the rounding leaves, and the smallest usable step.* Each reactive power comes with an
+  **uncertainty**: half of what one step of the rounding moves it by. For a power factor in
+  whole percent it is about 5 var per reading while the house draws under 500 W, about 30 var
+  at 1 kW and above 100 var at 2 kW: next to a big load nothing can be read. A reactive step
+  is the difference of two medians, so its uncertainty is the sum of both sides', plus how
+  well the readings of each window give their median. It is **not measured** above 30 var
+  (or a quarter of the active step). Two reactive powers are **the same** within 20 var, the
+  sum of their uncertainties, or 15 % of the larger (`agree`). So what can be told apart is
+  not a size of step but a difference of reactive power: two loads 40 var apart are separated
+  whatever their active power, down to the smallest low step (40 W); two loads less than
+  20 var apart are not. On the reference installation a compressor of 75 W (+88 var) is
+  unmistakable, a television of 93 W (about -35 var, from -12 to -45) and a fridge of 100 W
+  (+20 var) are separated with little margin, and the television is not separated from a
+  resistive load of its power.
+- *The solar hours: night only at first.* The reactive power of the inverter is in the
+  grid's and moves with the production. With a solar meter, a reactive step is measured only
+  where the panels produce nothing (the rule of the night threshold, § 4.2). Reading the solar
+  hours too was tried (`ReactiveConfig.solar_hours`, kept off): under a steady production
+  (it moves by at most 50 W in the minute before and after the step) 7 % of the measured
+  reactive steps of a compressor are not its own, against 3 % at night, and 40 % when the
+  production moved by 100 W or more; and the hidden freezer of the benchmark, which the
+  night-only reading improves, loses a quarter of its runs of the solar hours (recall there
+  51 % to 39 %). A reactive power derived from the power factor also holds the distortion of
+  the current, which does not add up like a reactive power when what runs beside the load
+  changes, as it does all day with an inverter. The reactive power the inverter reports is
+  not read: where it exists it is in kvar, too coarse to be subtracted.
+
+**The sensor** (`energy_config.reactive_for`). It is found on the **device** of the grid
+power sensor, like the power sensor itself: a sensor of device class `reactive_power` (or in
+var), else one of device class `power_factor`. A two-channel meter has one per channel: the
+one whose unique id, then whose name, is the closest to the power sensor's; when two are as
+close, none is taken (the wrong channel's would be worse than none). `reactive_entity` names
+it by hand. Only with a single grid meter. What was found is shown by the settings
+(`automatic.reactive_entity`) whether the option is on or not.
+
+**A reactive step per step** (`Reactive.change`, `Step.reactive` and `.reactive_u`). For each
+detected step, low or not: the median of the reactive power in the detector's window after
+it, minus the median before, exactly as the active step. A reading of the sensor up to one
+second after a grid reading is that reading's (two sensors of one meter are recorded a few
+milliseconds apart). `quality.reactive` gives the source, the resolution and how many steps
+were measured (on the reference installation about 100 of the 180 low steps of a day).
+
+**Where it is read.** Everywhere the rule is the same: the reactive power only ever says *no*
+to two steps the active power would have put together, and a step that was not measured is
+read as before.
+
+- *Pairing of the small uses* (`pair_steps(same=)`, `small.pair_long`): an on-step and an
+  off-step whose reactive steps disagree are not one load's. The off-step of a compressor
+  that is the size of a television's on-step no longer closes the television. A use keeps
+  the reactive power of its edges that were measured (`reactive_var`).
+- *Cold appliances* (§ 4.13): the two steps of a run agree on it, a group is dense in it
+  too, and the model keeps the reactive power of its runs. A step of the model's size whose
+  reactive step says another load is not one of its edges; two appliances with the same
+  steps and another reactive power are two appliances (`alike`), where they were one, the
+  runs of the second left as small uses.
+- *Signatures* (§ 4.8): among the long small uses, a cluster of one power whose uses have two
+  reactive powers is two signatures (`_by_reactive`), each matched from day to day to the
+  previous signature of its power *and* its reactive power; the daily analysis gets it back
+  (`small_models`) and gives each use of the day to its own signature. The uses that were
+  not measured go with the larger part. The other signatures only record the reactive power
+  of their uses (`reactive_var`), and are clustered on their power as before.
+
+**What was left out.** Splitting the signatures of the fixed thresholds on it: next to the
+loads they are made of, a power factor in whole percent measures nothing, and the 48
+signatures of the reference installation must not move for a figure that is rarely there.
+The end of a long small use that the level gave (§ 4.14) has no step, so no reactive step:
+such a use has the reactive power of its other end only. Remembering from one day to the next
+that the sign of a power factor is the reactive power's. The panel does not show the reactive
+power yet.
+
+**On the reference installation** (14 days, a power factor in whole percent every 15 s; the
+truth is a plug on a 93 W television, 7 sessions, never declared to the analysis):
+
+| | without | with the reactive power |
+|---|---|---|
+| Television: sessions found whole | 4 of 7 | 4 of 7 |
+| Uses of its power: energy inside its sessions | 44 % | 54 % |
+| ... outside them | 104 % | 103 % |
+| Uses of its power **and of its reactive power**: detections, of which true | 23, 5 | 9, 3 |
+| ... energy inside its sessions | | 40 % |
+| ... outside them | | 66 % |
+| Hidden freezer, cold score: recall, precision | 64 %, 83 % | 66 %, 84 % |
+| ... without solar | 70 %, 94 % | 74 %, 96 % |
+| ... during the solar hours | 51 %, 63 % | 49 %, 60 % |
+| Pump (recall, precision), ordinary signatures | 64 %, 79 %; 48 | 64 %, 79 %; 48 |
+
+Energies are against the plug's own. The uses of the television's power still hold other
+loads; the reactive power takes out those that are a fridge's (+20 var) or a motor's, and the
+energy given to the television outside its sessions falls by a third. What stays outside is
+what was not measured (a use found by day, or completed by the level) and loads of about its
+reactive power. The sessions it misses are missed on the level (§ 4.14), which the reactive
+power does not change. With the solar hours read too the energy outside falls to 47 %, at the
+price given above. The tolerance (15 to 30 var) does not change these figures; measuring only
+under 20 var of uncertainty loses the gain.
+
+Tests (`tests/test_reactive.py`, synthetic: `synth.power_factor_history` gives the grid meter
+the power factor of loads that each have a reactive power): the unit, the resolution and the
+sign are read from the values, a power factor without the reactive power's sign is not used;
+a step next to a 3 kW load is not measured; a capacitive use that starts during a run of a
+compressor of its power and stops after it is paired with the compressor's steps on the active
+power, and told apart with the reactive power; two compressors with the same steps are one
+cold appliance without it and two with it, kept apart by the registry and followed the next
+day; a television on where the compressor skipped a run is no longer that run; a television
+and a fan of the same power on six days are one signature without it and two with it, and the
+uses of the day go to their own; night only by default, a steady sun when asked, never while
+the production moves; the report is the same without a sensor, with one that has no reading
+or no sign, and without the adaptive threshold; the sensor is found on the meter's device,
+by its identifier on a two-channel meter, not at all when nothing tells which; the benchmark.
+
 ## 5. Using the Energy dashboard
 
 `energy_config.derive()` turns `energy/get_prefs`, `get_states` and
@@ -1719,6 +1872,7 @@ summary with `curve: []` and `curve_pruned: true`.
 | `activations` | `{start, end, power_w, cycling, duty, on_s, period_s, signature, registry_id}`; a burst series (add-on 0.16.0+, § 4.5) is `cycling` and adds `blocks` (`[[start, end]]`: when it was on, bursts less than 2 minutes apart as one); a recognised multi-phase cycle (add-on 0.10.0+) adds `multiphase: true` and `phases`, its `power_w` is its mean power and its `signature` the registry id of its template; a long small use of a known signature (add-on 0.19.0+, § 4.14) adds `small: true`, `how`, `on`, `off` |
 | `small_uses` | Only with the noise-adaptive threshold (add-on 0.17.0+, § 4.2): the uses under the fixed thresholds, `{start, end, power_w, on_w, off_w}` (`on_w` / `off_w`: the size of its two steps). Kept apart: never in `activations`, `signatures`, the curve's breakdown nor the registry. A long one (add-on 0.19.0+, § 4.14) adds `long: true`, `how: detected\|completed`, `on` and `off` (`detected\|level`); the registry reads those, and once they are a signature of kind `small` its uses are activations instead |
 | `cold` | Only with the cold appliances (add-on 0.18.0+, § 4.13): per appliance `{id, on_w, off_w, power_w, on_s, on_modes_s, run_s, pause_s, period_s, duty, learned_cycles, cycles: [{start, end, how: detected\|completed\|placed\|filled}], counts, estimated: [{start, end, power_w}], energy_kwh, estimated_kwh, model?, registry_id}`; `estimated_kwh` is the part of `energy_kwh` estimated from the duty where the appliance was not followed |
+| `reactive_var` | Only with the reactive power (add-on 0.20.0+, § 4.15), on a small use, an activation made of two steps, a cold appliance, where it was measured: the reactive power of the load, var. `quality.reactive`: `{source: power_factor\|reactive_power, usable, reason?, resolution, steps, low_steps}` |
 | `cycles` | Candidate multi-phase cycles (add-on 0.10.0+): `{start, end, power_w (heating), energy_kwh, phases: [{kind: heat\|motor, offset_s, duration_s, power_w}], members, template, distance}` |
 | `signatures` | Daily signatures: `{id, kind, band, power_w, count, duration_s, energy_kwh, hours, on_s, period_s, duty, examples, registry_id}`, and `phases` for kind `multiphase`; a cold appliance (add-on 0.18.0+) is one of kind `cold` with `estimated_kwh`; the long small uses of a known signature (add-on 0.19.0+) make one of kind `small` |
 | `quality` | `{samples, steps, submeters, pv_unknown_s, max_gap_s, compute_s}`; `steps` leaves out those the sub-meters' reports made, and `submeters` (add-on 0.16.0+, § 4.12) lists, per sub-meter that measures and has something to say, `{entity_id, name, explained_steps, changes, located, lag_s, lag_min_s, lag_max_s}`; with a PV meter (add-on 0.16.0+, § 4.2) `solar_held` (samples set aside by the solar doubt) and `solar_interval_s` (how long the solar meter takes to tell a change, `null` when not measured); `meters` (add-on 0.17.0+, § 4.2 and 8.11): `{grid: {median_s, p90_s}, solar: {median_s, p90_s} \| null, window_s, noise_w: {no_solar, solar}, visible_w}`, the meters' reporting intervals, the detector's window, the noise of the residual load apart from and during the solar hours, and the smallest step the curve can show; with the noise-adaptive threshold, `low_steps` (the steps kept under the fixed thresholds) |
@@ -2955,6 +3109,13 @@ after.
   that power, or false uses). The signature of kind `small` of that power is given. With `--adaptive` the days are analysed
   in order, as with `--cold`: a long small use that came back is a signature, and its uses
   are activations from the next day (`small`, `long_small_uses_per_day`, the `small` share).
+- **The reactive power** (`--power-factor ENTITY` or `--reactive ENTITY`, with `--adaptive`;
+  #112, § 4.15): the analysis reads it, and a truth plug also gets its score with it
+  (`reactive` of `truths[]`, a second line of the table). The reactive power of the appliance
+  is the median change of the grid's at the edges of its plug's runs (compared well before
+  and well after each edge: the plug reports later than the meter), and the detections that
+  have another one are left out, as they are another signature for the registry; those that
+  were not measured stay. Run the benchmark without and with the sensor and compare.
 - **Output**: a table (the registry-free score below it), and `--json` a result that
   `--compare` sets against a later run (recall, precision, energy ratio, registry-free recall
   and precision of each device, signatures, shares, the cold score). With the options off the
@@ -2992,7 +3153,10 @@ Accepted keys and ranges: `grid_entity`, `grid_export_entity`, `pv_entity`, `bat
 list, § 8.2), `step_threshold_w` 50–10000, `night_step_threshold_w` 50 to the step threshold
 (that of the settings, else of the add-on options, else 300; § 4.2), `adaptive_threshold`
 (bool, off by default: the noise-adaptive threshold, § 4.2), `cold_appliances` (bool, off by
-default: the cold appliances, § 4.13; acts only with `adaptive_threshold`),
+default: the cold appliances, § 4.13; acts only with `adaptive_threshold`), `reactive_power`
+(bool, off by default: the reactive power of the grid meter, § 4.15; acts only with
+`adaptive_threshold`), `reactive_entity` (`sensor.*`: its reactive power or power factor
+sensor, when the one of the grid meter's device is not the right one),
 `peak_threshold_w` 100–100000, `analysis_time` `HH:MM`, `backfill_days` 0–365,
 `half_life_days` and `peak_window_days` 1–365, `report_retention_days` 7–3650,
 `review_min_uses` 2–1000, `review_min_days` and `review_wait_days` 1–365, `review_wait_factor`

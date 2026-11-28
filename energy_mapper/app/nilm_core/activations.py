@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import bisect
 import statistics
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
 
@@ -47,6 +47,9 @@ class Activation:
     small: bool = False
     ends: tuple[str, str] | None = None
     sizes: tuple[float, float] | None = None  # ... and the size of its on-edge and of its off-edge
+    # the reactive power of the load (var, #112): from the reactive steps of
+    # its edges that were measured; None when none was
+    reactive: float | None = None
     _on: tuple[list[float], list[float]] | None = field(default=None, init=False, repr=False, compare=False)
 
     @property
@@ -406,12 +409,15 @@ def pair_steps(
     tol_frac: float = 0.25,
     tol_w: float = 60.0,
     max_on_s: float = 6 * 3600.0,
+    same: Callable[[Step, Step], bool] | None = None,
 ) -> list[Activation]:
     """Pair each off-step with the open on-step closest in size.
 
     Closest size wins over most recent: with several loads on at once, the
     off-step of a kettle must not close the water heater that started before
-    it. Ties go to the most recent load.
+    it. Ties go to the most recent load. ``same(on, off)``, when given, must
+    also say that the two steps can be one load's (their reactive steps
+    agree, #112).
     """
     open_: list[Step] = []
     out: list[Activation] = []
@@ -427,7 +433,7 @@ def pair_steps(
         for o in open_:
             tol = max(tol_w, tol_frac * o.delta)
             err = abs(o.delta - size)
-            if err > tol:
+            if err > tol or (same is not None and not same(o, s)):
                 continue
             rel = err / tol
             if best is None or rel < best_err - 1e-9 or (abs(rel - best_err) <= 1e-9 and o.ts > best.ts):

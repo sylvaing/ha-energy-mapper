@@ -118,6 +118,11 @@ def derive_options(options: dict) -> dict:
         out["adaptive_threshold"] = True
     if options.get("cold_appliances"):  # cold appliances (#89), off by default
         out["cold_appliances"] = True
+    if options.get("reactive_power"):  # the reactive power (#112), off by default
+        out["reactive_power"] = True
+    reactive = (options.get("reactive_entity") or "").strip()
+    if reactive:  # its sensor, when the grid meter's device does not give it
+        out["reactive_entity"] = reactive
     submeters = [s.strip() for s in options.get("submeters") or [] if s and s.strip()]
     if options.get("submeters_mode") == "manual":
         # the exact list, possibly empty: "no sub-meters" (#33)
@@ -354,10 +359,13 @@ class Analyzer:
                 "grid_export_entity": None,
                 "pv_entity": None,
                 "battery_entity": None,
+                "reactive_entity": None,
                 "submeters": [],
                 "switched_loads": [],
             }
         return {
+            # the grid meter's reactive power or power factor sensor (#112)
+            "reactive_entity": derived.reactive_entity,
             "grid_entity": cfg.grid_entity,
             "grid_export_entity": cfg.grid_export_entity,
             "pv_entity": cfg.pv_entity,

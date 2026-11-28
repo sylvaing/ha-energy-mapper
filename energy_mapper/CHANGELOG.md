@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.20.0
+
+- Reactive power (#112), with `adaptive_threshold` and the new option
+  `reactive_power` (off by default, experimental): when the grid meter also
+  reports its power factor, or its reactive power, each power change gets a
+  reactive step next to its active one. It tells apart two small appliances
+  of the same power, a motor, a heating element and an electronic power
+  supply having different ones.
+- The sensor is found on the device of the grid power sensor (its reactive
+  power in var, else its power factor), or named with `reactive_entity`.
+  Its unit, its rounding and its sign convention are read from its values;
+  a power factor whose sign does not tell inductive from capacitive is not
+  used, and the report says so (`quality.reactive`).
+- Small uses: an on-step and an off-step whose reactive steps disagree are
+  no longer paired (the off-step of a compressor no longer closes a
+  television of its power). Cold appliances: a step of another reactive
+  power is not an edge of the appliance, and two appliances with the same
+  steps and another reactive power are two appliances. Signatures of kind
+  `small`: one power and two reactive powers are two signatures. The small
+  uses, the cold appliances and the signatures that were measured carry
+  their reactive power (`reactive_var`, var).
+- A reactive step is measured only where its uncertainty allows: with a
+  power factor rounded to one percent, while the house draws under about
+  1 kW; and, with solar panels, only while they produce nothing. A step
+  that is not measured is read as before.
+- Nothing changes without `adaptive_threshold`, without `reactive_power`, or
+  without such a sensor.
+- `tools/benchmark.py --power-factor ENTITY` (or `--reactive ENTITY`): the
+  analysis reads the reactive power, and a truth plug also gets its score
+  without the uses that have another reactive power than the appliance's.
+- Integration 0.17.0: the option and its sensor in the settings (thresholds).
+
 ## 0.19.0
 
 - Long small uses (#110), with `adaptive_threshold`: a small appliance that

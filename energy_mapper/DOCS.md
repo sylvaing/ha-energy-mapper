@@ -90,6 +90,8 @@ below (see `PUT /api/settings`).
 | `night_step_threshold_w` | empty (off) | Smaller steps, down to this value, are also kept while the solar panels produce nothing: see [Night threshold](#night-threshold). Only with a PV sensor. |
 | `adaptive_threshold` | `false` | Experimental: smaller power changes are also kept where they stand out of the measured noise of the curve, and listed apart: see [Threshold adapted to the noise](#threshold-adapted-to-the-noise). |
 | `cold_appliances` | `false` | Experimental, needs `adaptive_threshold`: the small uses that come back regularly (fridge, freezer) are learned, followed and proposed for review: see [Cold appliances](#cold-appliances). |
+| `reactive_power` | `false` | Experimental, needs `adaptive_threshold`: the power factor (or the reactive power) of the grid meter tells apart small appliances of the same power: see [Reactive power](#reactive-power). |
+| `reactive_entity` | grid meter's device | The reactive power (var) or power factor sensor of the grid meter, when it is not found on the device of the grid power sensor. |
 | `peak_threshold_w` | 80 % of the recent maximum | Fixed threshold of the notable peaks (for example the subscribed power). |
 | `live_view` | `true` | The [live view](#live-view) of the panel's *Live* tab. It runs only while the tab is open; `false` turns it off entirely (kill switch). Add-on option only. |
 | `log_level` | `info` | `debug`, `info`, `warning` or `error`. |
@@ -242,6 +244,42 @@ nothing without `adaptive_threshold`.
 
 Everything else is analysed as without the option; the small uses stay
 listed as before, and the live view is unchanged.
+
+### Reactive power
+
+A television and a fridge both make a step of about 100 W: on the power
+alone they cannot be told apart. Many whole-house meters also report their
+**power factor**, or their reactive power, and that differs with the nature
+of the appliance: a motor draws reactive power, a heating element none, an
+electronic power supply gives some back. `reactive_power` (add-on 0.20.0+,
+`false` by default, experimental) reads it: it does nothing without
+`adaptive_threshold`, and nothing without such a sensor.
+
+- **The sensor is found on the grid meter.** The reactive power sensor (var)
+  of the device that reports the grid power, else its power factor sensor.
+  When that device has several and nothing tells which goes with the grid
+  power, none is taken: name it with `reactive_entity`. Only with a single
+  grid meter.
+- **Nothing to configure about it.** Percent or fraction, its rounding, and
+  which sign means inductive are read from its values. A power factor whose
+  sign does not tell inductive from capacitive (always positive, or the sign
+  of the direction of the power) is not used; nor is the apparent power.
+- **What it changes.** Two small power changes are no longer put together
+  when their reactive power differs: the small uses are paired better, a
+  cold appliance no longer takes the steps of another appliance of its
+  power, two fridges with the same steps become two appliances, and a long
+  small use that comes back becomes one signature per kind of appliance
+  (`small-90w` and `small-90w-2`) instead of one for all those of that power.
+- **Its limits.** A power factor rounded to one percent says something while
+  the house draws under about 1 kW: next to a big appliance nothing is
+  read, and the analysis does as before. Two appliances whose reactive
+  powers are less than 20 var apart stay mixed up. With solar panels it is
+  read only while they produce nothing: the inverter's own reactive power
+  moves with the production.
+
+The report says what the sensor gave (`quality.reactive`), and each small
+use, cold appliance and signature that was measured carries its reactive
+power (`reactive_var`, in var).
 
 ### Solar readings that come late
 
@@ -537,6 +575,8 @@ Accepted keys (all optional; `null`, `""` and `[]` mean "absent"):
 | `night_step_threshold_w` | 50 to the step threshold (that of the settings, else of the add-on options, else 300) |
 | `adaptive_threshold` | `true` / `false` (add-on 0.17.0+) |
 | `cold_appliances` | `true` / `false` (add-on 0.18.0+; acts only with `adaptive_threshold`) |
+| `reactive_power` | `true` / `false` (add-on 0.20.0+; acts only with `adaptive_threshold`) |
+| `reactive_entity` | `sensor.*`: the reactive power or power factor sensor of the grid meter (add-on 0.20.0+); `automatic.reactive_entity` is the one found on the grid meter's device |
 | `peak_threshold_w` | 100 to 100000 |
 | `analysis_time` | `HH:MM` (or `HH:MM:SS`, stored as `HH:MM`); applies after the next analysis |
 | `backfill_days` | 0 to 365 |
@@ -1141,7 +1181,10 @@ HA_URL=http://homeassistant.local:8123 HA_TOKEN=<token> \
   quiet and listed apart (`small_uses`); only the regular ones (a fridge, a
   freezer) are named and tracked, with `cold_appliances`, and the small
   appliances that stay on for hours and come back (add-on 0.19.0+), when
-  the level of the curve shows them from start to end.
+  the level of the curve shows them from start to end. Two small appliances
+  of the same power are one signature, unless the grid meter reports a power
+  factor and `reactive_power` is on (add-on 0.20.0+), and then only at
+  night and while the house draws little.
   Multi-phase appliances have a first version: two of them running at once,
   or a low load running next to a cycle, blur their cycles. See the
   [README](https://github.com/sylvaing/ha-energy-mapper#limits) for the full

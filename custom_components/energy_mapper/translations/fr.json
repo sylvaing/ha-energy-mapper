@@ -71,6 +71,8 @@
               "night_step_threshold_w": "Plus petit appareil la nuit",
               "adaptive_threshold": "Seuil adapté au bruit de la courbe",
               "cold_appliances": "Appareils de froid (réfrigérateur, congélateur)",
+              "reactive_power": "Puissance réactive du compteur",
+              "reactive_entity": "Capteur de puissance réactive ou de facteur de puissance",
               "peak_threshold_w": "Seuil fixe des pics"
             },
             "data_description": {
@@ -78,6 +80,8 @@
               "night_step_threshold_w": "Facultatif : des variations plus petites, jusqu'à cette valeur, sont aussi retenues quand les panneaux solaires ne produisent rien (moins de 20 W la minute avant et après). Entre 50 W et le plus petit appareil. Seulement avec un capteur de production solaire ; sans, baissez plutôt le plus petit appareil. Vide : désactivé.",
               "adaptive_threshold": "Expérimental : les variations de puissance plus petites que les seuils ci-dessus sont aussi retenues quand elles se détachent du bruit mesuré de la courbe (au moins 40 W et 4 fois le bruit des 30 dernières minutes). Ces petits usages sont listés à part dans le rapport quotidien et ne sont pas encore proposés à la revue ; tout le reste est analysé comme sans l'option.",
               "cold_appliances": "Expérimental, demande le seuil adapté au bruit : les petits usages qui reviennent régulièrement (un compresseur qui tourne quelques minutes, s'arrête, repart) sont appris pendant les heures calmes et suivis toute la journée. Chaque appareil de ce genre devient une signature à part, proposée à la revue ; là où il ne peut pas être suivi, son énergie est estimée d'après le rythme appris la nuit et présentée comme une estimation.",
+              "reactive_power": "Expérimental, demande le seuil adapté au bruit : quand le compteur général donne aussi son facteur de puissance (ou sa puissance réactive), chaque petite variation de puissance reçoit une seconde mesure qui distingue un moteur, une résistance et une alimentation électronique. Deux petits appareils de même puissance (un téléviseur et un réfrigérateur) ne sont alors plus confondus dans les petits usages, les appareils de froid et leurs signatures. Un facteur de puissance dont le signe ne distingue pas l'inductif du capacitif n'est pas utilisé.",
+              "reactive_entity": "Le facteur de puissance ou la puissance réactive (var) du compteur général. Trouvé sur l'appareil du capteur de puissance du réseau quand il en a un ; à choisir ici sinon, ou quand cet appareil en a plusieurs. Lu seulement avec l'option ci-dessus.",
               "peak_threshold_w": "Les pics au-dessus de cette puissance sont signalés (par exemple la puissance souscrite). Vide : 80 % du maximum récent."
             }
           },

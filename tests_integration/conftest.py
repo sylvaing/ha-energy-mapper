@@ -29,6 +29,7 @@ AUTOMATIC = {
     "grid_export_entity": None,
     "pv_entity": "sensor.solar_power",
     "battery_entity": None,
+    "reactive_entity": "sensor.grid_power_factor",
     "submeters": ["sensor.heat_pump_power"],
     "switched_loads": [{"entity_id": "switch.water_heater", "name": "Water heater", "on_states": ["on"]}],
 }
@@ -44,6 +45,7 @@ DEFAULTS = {
     "night_step_threshold_w": None,
     "adaptive_threshold": False,
     "cold_appliances": False,
+    "reactive_power": False,
     "peak_threshold_w": None,
     "review_min_uses": 5,
     "review_min_days": 3,

@@ -66,6 +66,8 @@ from .const import (
     INVERT_KEYS,
     OPT_REVIEW_REPAIR,
     OPT_SETTINGS,
+    REACTIVE_ENTITY,
+    REACTIVE_POWER,
     REVIEW_KEYS,
     SENSOR_KEYS,
     SWITCH_DOMAINS,
@@ -288,6 +290,10 @@ OPTIONS_SCHEMA = vol.Schema(
                     vol.Optional("night_step_threshold_w"): _number(50, 10000, 10, "W"),
                     vol.Optional(ADAPTIVE_THRESHOLD, default=False): BooleanSelector(),
                     vol.Optional(COLD_APPLIANCES, default=False): BooleanSelector(),
+                    vol.Optional(REACTIVE_POWER, default=False): BooleanSelector(),
+                    vol.Optional(REACTIVE_ENTITY): EntitySelector(
+                        EntitySelectorConfig(domain="sensor", device_class=["power_factor", "reactive_power"])
+                    ),
                     vol.Optional("peak_threshold_w"): _number(100, 100000, 100, "W"),
                 }
             ),
@@ -324,7 +330,7 @@ OPTIONS_SCHEMA = vol.Schema(
 SECTIONS = {
     "sensors": (*SENSOR_KEYS, *INVERT_KEYS, SUBMETERS_MODE, "submeters"),
     "loads": ("switched_loads", "excluded_switched_loads"),
-    "thresholds": (*THRESHOLD_KEYS, ADAPTIVE_THRESHOLD, COLD_APPLIANCES),
+    "thresholds": (*THRESHOLD_KEYS, ADAPTIVE_THRESHOLD, COLD_APPLIANCES, REACTIVE_POWER, REACTIVE_ENTITY),
     "analysis": ANALYSIS_KEYS,
     "review": REVIEW_KEYS,
 }
@@ -356,7 +362,7 @@ def suggested_values(addon: dict[str, Any]) -> dict[str, dict[str, Any]]:
     automatic = addon.get("automatic") or {}
     defaults = addon.get("defaults") or {}
     flat: dict[str, Any] = {}
-    for key in SENSOR_KEYS:
+    for key in (*SENSOR_KEYS, REACTIVE_ENTITY):
         value = settings.get(key) or automatic.get(key)
         if value:
             flat[key] = value
@@ -440,10 +446,14 @@ def settings_from_form(user_input: dict[str, Any], addon: dict[str, Any]) -> dic
     automatic = addon.get("automatic") or {}
     defaults = addon.get("defaults") or {}
     out: dict[str, Any] = {}
-    for key in SENSOR_KEYS:
+    for key in (*SENSOR_KEYS, REACTIVE_ENTITY):
         value = flat.get(key)
         if value and value != automatic.get(key):
             out[key] = value
+    if REACTIVE_POWER not in defaults:
+        # an add-on from before the reactive power (#112) refuses its keys
+        out.pop(REACTIVE_ENTITY, None)
+        flat.pop(REACTIVE_POWER, None)
     out.update(_submeter_settings(flat, addon))
     out.update(_load_settings(flat, addon))
     for key in (*BOOL_KEYS, *THRESHOLD_KEYS, *ANALYSIS_KEYS, *REVIEW_KEYS):

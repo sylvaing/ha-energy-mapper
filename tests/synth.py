@@ -19,6 +19,7 @@ class Steady:
     start: float
     end: float
     power: float
+    var: float = 0.0  # its reactive power while it is on (#112; see power_factor_history)
 
     def power_at(self, t: float) -> float:
         return self.power if self.start <= t < self.end else 0.0
@@ -308,6 +309,7 @@ class Compressor:
     long_every: int = 0
     long_s: float = 0.0
     skip: tuple[int, ...] = ()
+    var: float = 0.0  # its reactive power while it runs (#112)
     runs: list[tuple[float, float]] = field(default_factory=list, init=False)
 
     def __post_init__(self) -> None:
@@ -376,3 +378,43 @@ def cold_day(
             p.append((t, f"{prod:.0f}"))
         t += dt
     return {grid: g, pv: p} if pv_peak_w else {grid: g}
+
+
+def reactive_at(loads, t: float, base_var: float = 0.0) -> float:
+    """The reactive power of the house at ``t`` (#112): ``base_var`` plus
+    the ``var`` of each load that is on."""
+    return base_var + sum(getattr(x, "var", 0.0) for x in loads if x.power_at(t) > 0)
+
+
+def power_factor_history(
+    grid: list[tuple[float, str]],
+    loads: list,
+    base_var: float = -300.0,
+    percent: bool = True,
+    digits: int = 0,
+    sign: str = "reactive",
+    lag_s: float = 0.02,
+) -> list[tuple[float, str]]:
+    """The power factor sensor of the grid meter (#112) for a grid power
+    history: at each grid reading, ``P / sqrt(P^2 + Q^2)`` with ``Q`` the
+    reactive power of the house (:func:`reactive_at`), in percent or as a
+    fraction, rounded to ``digits``, recorded ``lag_s`` after the power.
+    ``sign``: ``reactive`` (the sign of ``Q``: negative when capacitive),
+    ``active`` (the sign of ``P``: negative when exporting) or ``none``."""
+    out = []
+    for t, raw in grid:
+        p = float(raw)
+        q = reactive_at(loads, t, base_var)
+        s = math.hypot(p, q)
+        f = abs(p) / s if s > 0 else 0.0
+        if sign == "reactive" and q < 0 or sign == "active" and p < 0:
+            f = -f
+        out.append((t + lag_s, f"{round(f * (100 if percent else 1), digits):g}"))
+    return out
+
+
+def reactive_power_history(
+    grid: list[tuple[float, str]], loads: list, base_var: float = -300.0, digits: int = 0
+) -> list[tuple[float, str]]:
+    """The reactive power sensor of the grid meter (var, #112)."""
+    return [(t + 0.02, f"{round(reactive_at(loads, t, base_var), digits):g}") for t, _ in grid]

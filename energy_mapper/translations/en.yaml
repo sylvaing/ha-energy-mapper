@@ -87,6 +87,23 @@ configuration:
       day: each such appliance is a signature of its own, proposed for review.
       Where it cannot be followed, its energy is estimated from the rhythm
       learned at night, and shown as an estimate. Off by default.
+  reactive_power:
+    name: Reactive power of the grid meter
+    description: >-
+      Experimental, needs the threshold adapted to the noise. When the grid
+      meter also reports its power factor (or its reactive power), each small
+      power change gets a second measure, which tells a motor, a heating
+      element and an electronic power supply apart: two small appliances of
+      the same power are no longer mixed up (a television and a fridge), in
+      the small uses, the cold appliances and their signatures. The sensor is
+      found on the device of the grid power sensor. A power factor whose sign
+      does not tell inductive from capacitive is not used. Off by default.
+  reactive_entity:
+    name: Reactive power or power factor sensor
+    description: >-
+      Optional. The reactive power (var) or the power factor of the grid
+      meter, when it is not found on the device of the grid power sensor (or
+      when that device has several). Read only with the option above.
   peak_threshold_w:
     name: Peak threshold (W)
     description: >-

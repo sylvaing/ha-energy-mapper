@@ -47,7 +47,12 @@ INVERT_KEYS: Final = ("grid_invert", "battery_invert")
 ADAPTIVE_THRESHOLD: Final = "adaptive_threshold"
 # the cold appliances (#89): regular low-power cycles, needs the adaptive threshold
 COLD_APPLIANCES: Final = "cold_appliances"
-BOOL_KEYS: Final = (*INVERT_KEYS, ADAPTIVE_THRESHOLD, COLD_APPLIANCES)
+# the reactive power of the grid meter (#112): needs the adaptive threshold;
+# its sensor (a power factor or a reactive power) is found by the add-on on
+# the grid meter's device, or chosen here
+REACTIVE_POWER: Final = "reactive_power"
+REACTIVE_ENTITY: Final = "reactive_entity"
+BOOL_KEYS: Final = (*INVERT_KEYS, ADAPTIVE_THRESHOLD, COLD_APPLIANCES, REACTIVE_POWER)
 THRESHOLD_KEYS: Final = ("step_threshold_w", "night_step_threshold_w", "peak_threshold_w")
 # entities whose state tells whether an appliance runs
 SWITCH_DOMAINS: Final = [

@@ -63,6 +63,18 @@ list. A signature that exists goes back to the daily analysis
 those are clustered here from then on, and the signature lives on as any
 other (weight, carry, label, review).
 
+The reactive power (#112): a use whose reactive power was measured carries
+it (``reactive_var``), and a signature keeps the weighted median of its
+uses' (``reactive_var`` too, absent when none was measured). For the long
+small uses it is part of the identity: a cluster of one power whose uses
+have two different reactive powers is two signatures (a television and a
+compressor of the same power), each matched to the previous signature of
+its power *and* its reactive power, and :func:`small_models` gives it back
+to the daily analysis. The uses that were not measured go with the largest
+part. The cold appliances keep the reactive power of their model the same
+way (:func:`.cold.alike` tells two of them apart on it). For the other
+signatures it is only recorded.
+
 Everything here is pure (no I/O, no clock): the caller passes the day
 summaries, the previous registry and ``now``.
 """
@@ -79,6 +91,7 @@ from dataclasses import dataclass
 
 from . import cold as cd
 from . import cycles as mp
+from . import reactive as rx
 from . import small as sm
 from .signatures import duration_band, signature_id
 
@@ -112,6 +125,8 @@ class RegistryConfig:
     # long small uses (#110): a new signature needs this many uses, on this many days
     small_min_uses: int = 4
     small_min_days: int = 3
+    # the reactive power that tells two signatures of one power apart (#112)
+    reactive: rx.ReactiveConfig = rx.REACTIVE
 
 
 def decay(age_s: float, half_life_days: float) -> float:
@@ -140,6 +155,7 @@ class _Act:
     period_s: float | None
     weight: float
     small: bool = False  # a long small use (#110)
+    reactive: float | None = None  # its reactive power when measured (var, #112)
 
     @property
     def group(self) -> tuple[str, str]:
@@ -360,6 +376,7 @@ def update(
                     period_s=x.get("period_s"),
                     weight=decay(now - float(x["start"]), hl),
                     small=bool(x.get("small") or x.get("long")),
+                    reactive=None if x.get("reactive_var") is None else float(x["reactive_var"]),
                 )
             except (KeyError, TypeError, ValueError):
                 continue
@@ -376,17 +393,36 @@ def update(
     previous_groups = {_group_of(s["kind"], s["band"]) for s in prev_sigs.values()}
     for g in sorted((set(groups) | previous_groups) - {MULTIPHASE, COLD}):
         clusters = _cluster_group(groups.get(g, []), tol, config.max_iterations)
+        if g == SMALL:  # one power, two reactive powers: two appliances (#112)
+            clusters = [part for m in clusters for part in _by_reactive(m, config.reactive)]
         clusters.sort(key=lambda m: -sum(a.weight for a in m))
         centers = [weighted_median((a.power, a.weight) for a in m) for m in clusters]
         olds = [s for s in prev_sigs.values() if _group_of(s["kind"], s["band"]) == g]
+        vars_ = [_reactive_of(m) if g == SMALL else None for m in clusters]
+
+        def fits(i: int, s: Mapping, centers=centers, vars_=vars_) -> bool:
+            """Cluster ``i`` can be the previous signature ``s``."""
+            return abs(centers[i] - s["power_w"]) <= tol * s["power_w"] and rx.agree(
+                vars_[i], s.get("reactive_var"), cfg=config.reactive
+            )
+
         pairs = sorted(
-            (not s.get("label"), abs(c - s["power_w"]) / s["power_w"], i, s["id"])
+            (
+                not s.get("label"),
+                abs(c - s["power_w"]) / s["power_w"],
+                # as near in power: the nearest in reactive power
+                abs(vars_[i] - s["reactive_var"])
+                if vars_[i] is not None and s.get("reactive_var") is not None
+                else 0.0,
+                i,
+                s["id"],
+            )
             for i, c in enumerate(centers)
             for s in olds
-            if abs(c - s["power_w"]) <= tol * s["power_w"]
+            if fits(i, s)
         )
         ids: dict[int, str] = {}
-        for _, _, i, sid in pairs:
+        for *_, i, sid in pairs:
             if i not in ids and sid not in ids.values():
                 ids[i] = sid
         made: dict[int, dict] = {}
@@ -406,11 +442,7 @@ def update(
         for s in olds:
             if s["id"] in ids.values():
                 continue
-            near = [
-                (abs(c - s["power_w"]), i)
-                for i, c in enumerate(centers)
-                if abs(c - s["power_w"]) <= tol * s["power_w"] and i in made
-            ]
+            near = [(abs(c - s["power_w"]), i) for i, c in enumerate(centers) if fits(i, s) and i in made]
             absorbed = bool(near)
             if near:
                 # merged into its nearest neighbour: the occurrences of the
@@ -544,6 +576,41 @@ def _next_day(day: str) -> str:
     return (dt.date.fromisoformat(day) + dt.timedelta(days=1)).isoformat()
 
 
+def _reactive_of(members: Iterable[_Act]) -> float | None:
+    """The reactive power of a cluster: the weighted median of its uses
+    that were measured (None: none was)."""
+    return weighted_median((a.reactive, a.weight) for a in members if a.reactive is not None)
+
+
+def _by_reactive(members: list[_Act], cfg: rx.ReactiveConfig) -> list[list[_Act]]:
+    """One cluster of the long small uses, split on the reactive power of
+    its uses (#112): the heaviest window of ``tol_var`` seeds a part that
+    takes every use within ``tol_var`` of its median, then the rest is
+    split the same way. The uses that were not measured go with the
+    heaviest part. One part when nothing tells its uses apart."""
+    rest = sorted((a for a in members if a.reactive is not None), key=lambda a: a.reactive)
+    unknown = [a for a in members if a.reactive is None]
+    parts: list[list[_Act]] = []
+    while rest:
+        values = [a.reactive for a in rest]
+        cum = list(itertools.accumulate((a.weight for a in rest), initial=0.0))
+        best, best_w = (0, 0), -1.0
+        for i, q in enumerate(values):
+            hi = bisect.bisect_right(values, q + cfg.tol_var)
+            if cum[hi] - cum[i] > best_w:
+                best, best_w = (i, hi), cum[hi] - cum[i]
+        centre = weighted_median((a.reactive, a.weight) for a in rest[best[0] : best[1]])
+        lo = bisect.bisect_left(values, centre - cfg.tol_var)
+        hi = bisect.bisect_right(values, centre + cfg.tol_var)
+        parts.append(rest[lo:hi])
+        rest = rest[:lo] + rest[hi:]
+    if not parts:
+        return [members]
+    parts.sort(key=lambda p: -sum(a.weight for a in p))
+    parts[0] = parts[0] + unknown
+    return parts
+
+
 def _came_back(members: list[_Act], config: RegistryConfig) -> bool:
     """Long small uses (#110) that make a signature: enough of them, on
     enough different days."""
@@ -601,6 +668,12 @@ def _stats(sid, group, members, old, now, days_w, config, local_hour) -> dict:
         ],
         "created_at": (old or {}).get("created_at") or now,
     }
+    # the reactive power of its uses (#112): only once one was measured
+    reactive = _reactive_of(members)
+    if reactive is None and old:
+        reactive = old.get("reactive_var")
+    if reactive is not None:
+        sig["reactive_var"] = _r(reactive, 1)
     if old and old.get("review"):
         # the user's decision in the review (#10) follows the identity
         sig["review"] = old["review"]
@@ -856,6 +929,13 @@ def _cold_stats(sid, members: list[_ColdDay], old, now, days_w, config, local_ho
         # of ``energy_kwh``: estimated from the duty, where it was not followed
         "estimated_kwh": round(estimated, 3),
     }
+    # the reactive power of a run (#112): from the days that measured it
+    known = [m for m in members if m.item.get("reactive_var") is not None]
+    reactive = weighted_median((float(m.item["reactive_var"]), m.learned or m.weight) for m in known)
+    if reactive is None and old:
+        reactive = old.get("reactive_var")
+    if reactive is not None:
+        sig["reactive_var"] = _r(reactive, 1)
     if old and old.get("review"):
         sig["review"] = old["review"]
     return sig
@@ -871,17 +951,21 @@ def cold_models(registry: Mapping | None) -> list[dict]:
         if _group_of(s.get("kind"), s.get("band")) != COLD or not s.get("on_w"):
             continue
         model = {k: s.get(k) for k in ("id", *_COLD_LEARNED, "on_modes_s")}
+        if s.get("reactive_var") is not None:
+            model["reactive_var"] = s["reactive_var"]
         out.append({**model, "ignored": True} if is_ignored(s) else model)
     return out
 
 
 def small_models(registry: Mapping | None) -> list[dict]:
     """The signatures of the long small uses (#110), for the daily analysis
-    (``AnalysisConfig.small_models``): ``{id, power_w}``. The uses of their
+    (``AnalysisConfig.small_models``): ``{id, power_w}``, with
+    ``reactive_var`` when the signature has one (#112). The uses of their
     power are activations of the day; an ignored one too (it is hidden by
     the review, as any ignored signature)."""
     return [
         {"id": s["id"], "power_w": s["power_w"]}
+        | ({} if s.get("reactive_var") is None else {"reactive_var": s["reactive_var"]})
         for s in (registry or {}).get("signatures") or []
         if _group_of(s.get("kind"), s.get("band")) == SMALL and (s.get("power_w") or 0) > 0
     ]
@@ -1028,6 +1112,7 @@ class Matcher:
             s["id"] for s in registry.get("signatures") or [] if _group_of(s["kind"], s["band"]) == MULTIPHASE
         }
         self.colds = [s for s in registry.get("signatures") or [] if _group_of(s["kind"], s["band"]) == COLD]
+        self.smalls = small_models(registry)
         for s in registry.get("signatures") or []:
             self.centers.setdefault(_group_of(s["kind"], s["band"]), []).append(
                 (float(s["power_w"]), s["id"])
@@ -1044,6 +1129,11 @@ class Matcher:
             power = float(activation["power_w"])
         except (KeyError, TypeError, ValueError):
             return None
+        if group == SMALL and any("reactive_var" in m for m in self.smalls):
+            # the signature of its power and of its reactive power (#112)
+            cfg = sm.SmallConfig(model_tol=self.tol)
+            model = sm.model_of(power, self.smalls, cfg, activation.get("reactive_var"))
+            return model["id"] if model else None
         return _nearest(self.centers.get(group, []), power, self.tol)
 
     def cold(self, item: Mapping) -> str | None:

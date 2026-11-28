@@ -77,6 +77,16 @@ count once), and what lies **outside** them, which is other appliances of
 that power or false uses. The signature of kind ``small`` the registry made
 of them is given.
 
+``--power-factor ENTITY`` or ``--reactive ENTITY`` (with ``--adaptive``)
+gives the analysis the reactive power of the grid meter (#112): its power
+factor, or its reactive power itself (var; several for several phases).
+Run the benchmark without and with it and compare. With it, a truth plug
+also gets its score **with the reactive power** (``reactive``): the
+reactive power of the appliance is the median of that of its true
+detections, and the detections that have another one are left out, as
+they are another signature for the registry. The detections that were not
+measured stay.
+
 Standard library only, not shipped in the add-on image.
 """
 
@@ -103,9 +113,11 @@ from nilm_core import AnalysisConfig, SubmeterConfig, SwitchedLoadConfig, analyz
 from nilm_core.cold import GROUP as COLD  # noqa: E402
 from nilm_core.cold import alike  # noqa: E402
 from nilm_core.groundtruth import merge_evaluations, runs_of  # noqa: E402
+from nilm_core.reactive import agree as same_reactive  # noqa: E402
 from nilm_core.registry import cold_models, small_models  # noqa: E402
 from nilm_core.registry import update as update_registry  # noqa: E402
-from nilm_core.signal import parse_numeric  # noqa: E402
+from nilm_core.report import reactive_of  # noqa: E402
+from nilm_core.signal import build_samples, parse_numeric, scaled, sum_series  # noqa: E402
 from nilm_core.small import GROUP as SMALL  # noqa: E402
 from nilm_core.steps import PV_QUIET_W  # noqa: E402
 
@@ -210,6 +222,7 @@ def _uses_of(report: Mapping) -> list[dict]:
     the runs of its cold appliances (#89)."""
     runs = [
         {"start": c["start"], "end": c["end"], "power_w": item["power_w"]}
+        | ({} if item.get("reactive_var") is None else {"reactive_var": item["reactive_var"]})
         for item in report.get("cold") or ()
         for c in item.get("cycles") or ()
     ]
@@ -464,6 +477,7 @@ def truth_score(
     span: tuple[float, float] | None,
     report: Mapping,
     solar=lambda ts: False,
+    reactive_var: float | None = None,
 ) -> dict:
     """An appliance left in the curve, on one day: the analysis' uses
     against the runs of its plug.
@@ -471,7 +485,10 @@ def truth_score(
     ``runs``: the plug's runs of the day; ``power_w`` and ``shortest_s``:
     the appliance's usual power and its shortest run over the export;
     ``span``: when the plug reported on that day; ``report``: the real
-    analysis. See the module for found, whole, detections and true."""
+    analysis. See the module for found, whole, detections and true.
+    ``reactive_var``: the appliance's reactive power (#112); the score is
+    then also given without the detections that have another one
+    (``reactive``)."""
     uses = _uses_of(report)
     out = {
         k: {
@@ -503,6 +520,8 @@ def truth_score(
     a, b = span or (report["start"], report["end"])
     energy = small = 0.0
     kept: list[tuple[float, float, float]] = []  # the detections: start, end, power
+    mine: list[tuple[float, float, float]] = []  # ... those of the appliance's reactive power
+    own = {"detections": 0, "true": 0}
     for u in uses:
         if not _similar(u["power_w"], power_w) or not a <= u["start"] < b:
             continue
@@ -518,10 +537,21 @@ def truth_score(
         if u.get("small"):
             small += kwh  # an activation of a signature of kind small
         on = _spans(u)
-        if sum(_covered(x, y, truth) for x, y in on) >= FREE_COVER * sum(y - x for x, y in on):
+        true = sum(_covered(x, y, truth) for x, y in on) >= FREE_COVER * sum(y - x for x, y in on)
+        if true:
             count(u["start"], "true")
             if long:
                 count(u["start"], "long_true")
+        if reactive_var is not None and same_reactive(u.get("reactive_var"), reactive_var):
+            mine.append(kept[-1])
+            own["detections"] += 1
+            own["true"] += true
+    if reactive_var is not None:
+        out["reactive"] = {
+            **own,
+            "inside_kwh": _inside_ws(mine, truth) / 3.6e6,
+            "outside_kwh": sum(w * (y - x - _covered(x, y, truth)) for x, y, w in mine) / 3.6e6,
+        }
     out["energy_kwh"] = energy
     # of that energy: what lies within the plug's runs (two detections at the same
     # time count once, the larger) and what lies outside them (other appliances)
@@ -558,6 +588,22 @@ def _truth_merge(parts: Sequence[Mapping], signature: Mapping | None) -> dict:
     energy = sum(p["energy_kwh"] for p in parts)
     inside = sum(p["inside_kwh"] for p in parts)
     outside = sum(p["outside_kwh"] for p in parts)
+    with_q = [p["reactive"] for p in parts if p.get("reactive")]
+    reactive = {}
+    if with_q:  # without the detections of another reactive power (#112)
+        n, ok = sum(p["detections"] for p in with_q), sum(p["true"] for p in with_q)
+        q_in, q_out = sum(p["inside_kwh"] for p in with_q), sum(p["outside_kwh"] for p in with_q)
+        reactive = {
+            "reactive": {
+                "detections": n,
+                "true": ok,
+                "precision": round(ok / n, 3) if n else None,
+                "inside_kwh": round(q_in, 3),
+                "outside_kwh": round(q_out, 3),
+                "inside_ratio": round(q_in / truth, 3) if truth else None,
+                "outside_ratio": round(q_out / truth, 3) if truth else None,
+            }
+        }
     return {
         **total("all"),
         "no_solar": total("no_solar"),
@@ -574,7 +620,44 @@ def _truth_merge(parts: Sequence[Mapping], signature: Mapping | None) -> dict:
         # of the detections' energy: what a signature of kind small carries
         "signature_kwh": round(sum(p["signature_kwh"] for p in parts), 3),
         "signature": signature,
+        **reactive,
     }
+
+
+# the plug of an appliance reports later than the grid meter, and the
+# appliance may switch in two stages: the reactive power is compared well
+# before and well after each edge of its runs
+EDGE_BEFORE_S = (150.0, 45.0)  # from, to: before the plug's edge
+EDGE_AFTER_S = (15.0, 105.0)  # ... after it
+
+
+def truth_reactive(hist: Mapping, config: AnalysisConfig, runs: Sequence) -> float | None:
+    """The reactive power of an appliance left in the curve (#112): the
+    median change of the grid's reactive power at the edges of its plug's
+    runs (minus the change at an end). None without a sensor for it, or
+    when no edge could be measured."""
+    if not _reads_reactive(config) or not runs:
+        return None
+
+    def series(entity, invert=False):
+        if not entity:
+            return None
+        return scaled(parse_numeric(hist.get(entity, [])), config.scales.get(entity, 1.0), invert)
+
+    grid = sum_series(
+        [series(e, config.grid_invert) for e in (config.grid_entity, *config.extra_grid_entities)]
+    )
+    samples = build_samples(grid=grid, grid_export=series(config.grid_export_entity))
+    reactive = reactive_of(hist, config, samples)
+    found = []
+    for r in runs:
+        for ts, sign in ((r.start, 1.0), (r.end, -1.0)):
+            change = reactive.between(
+                (ts - EDGE_BEFORE_S[0], ts - EDGE_BEFORE_S[1]), (ts + EDGE_AFTER_S[0], ts + EDGE_AFTER_S[1])
+            )
+            if change is not None:
+                found.append(sign * change[0])
+    return statistics.median(found) if found else None
 
 
 def _small_signatures(registry: Mapping) -> list[dict]:
@@ -738,13 +821,14 @@ def run(
             continue
         usual = statistics.median(r.power_w for r in every)
         shortest = min(r.end - r.start for r in every)
+        own = truth_reactive(hist, config, every)
         parts = []
         for day, start, end in days:
             span = _meter_span(pts, start, end)
             if span is None:
                 continue  # the plug did not report on that day: nothing to compare with
             parts.append(
-                truth_score(by_day[day], usual, shortest, span, reports[day], _solar_hours(reports[day]))
+                truth_score(by_day[day], usual, shortest, span, reports[day], _solar_hours(reports[day]), own)
             )
         sig = next((s for s in _small_signatures(registry) if _similar(s["power_w"], usual)), None)
         out_truths.append(
@@ -753,6 +837,7 @@ def run(
                 "name": name,
                 "power_w": round(usual),
                 "days": len(parts),
+                **({} if own is None else {"reactive_var": round(own, 1)}),
                 **_truth_merge(parts, sig),
             }
         )
@@ -768,6 +853,7 @@ def run(
             # only with the option: the result is unchanged without it
             **({"adaptive": True} if config.adaptive_threshold else {}),
             **({"cold": True} if cold else {}),
+            **({"reactive": True} if _reads_reactive(config) else {}),
         },
         "meters": {**_merge_quality(list(quality.values())), "per_day": quality},
         "energy": _energy(reports),
@@ -804,6 +890,10 @@ def run(
         else None,
         "devices": out_devices,
     }
+
+
+def _reads_reactive(config: AnalysisConfig) -> bool:
+    return config.adaptive_threshold and bool(config.power_factor_entity or config.reactive_entities)
 
 
 def _device(entity: str, name: str, tests: Sequence[Mapping]) -> dict:
@@ -870,7 +960,8 @@ def table(result: Mapping) -> str:
         else "no whole day in the export",
         f"thresholds: {th['step_w']:g} W{night}"
         + (", adaptive to the noise (smaller uses kept apart)" if th.get("adaptive") else "")
-        + (", cold appliances followed" if th.get("cold") else ""),
+        + (", cold appliances followed" if th.get("cold") else "")
+        + (", reactive power read" if th.get("reactive") else ""),
         f"grid meter: {_every(m['grid'])} | solar meter: {_every(m['solar'])}",
         f"noise of the curve: {_num(m['noise_w']['no_solar'], ' W')} without solar,"
         f" {_num(m['noise_w']['solar'], ' W')} with solar",
@@ -973,6 +1064,13 @@ def table(result: Mapping) -> str:
                 f"{_pct(t.get('outside_ratio')):>7}  "
                 + (f"{sig['id']} ({sig['count']} use(s), {sig['days_seen']} day(s))" if sig else "none")
             )
+            q = t.get("reactive")
+            if q:
+                lines.append(
+                    f"{'  of its reactive power':28} {_num(t.get('reactive_var'), ' var'):>7} {'':17} {'':6} "
+                    f"{q['detections']:7d} {_pct(q['precision']):>7} {'':15} {'':7} "
+                    f"{_pct(q['inside_ratio']):>7} {_pct(q['outside_ratio']):>7}"
+                )
     return "\n".join(lines)
 
 
@@ -1074,6 +1172,8 @@ def build_config(args: argparse.Namespace) -> AnalysisConfig:
         night_step_threshold_w=args.night_threshold,
         adaptive_threshold=getattr(args, "adaptive", False),
         cold_appliances=getattr(args, "cold", False),
+        power_factor_entity=getattr(args, "power_factor", None),
+        reactive_entities=list(getattr(args, "reactive", None) or []),
     )
 
 
@@ -1116,6 +1216,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         metavar="ENTITY[=NAME]",
         help="plug on an appliance left in the curve: only the truth, never declared (#110)",
     )
+    ap.add_argument(
+        "--power-factor",
+        metavar="ENTITY",
+        help="power factor of the grid meter: the reactive power is derived from it (#112; needs --adaptive)",
+    )
+    ap.add_argument(
+        "--reactive",
+        action="append",
+        default=[],
+        metavar="ENTITY",
+        help="reactive power of the grid meter, var (#112; one per phase; needs --adaptive)",
+    )
     ap.add_argument("--device", action="append", metavar="ENTITY", help="hide only these measured devices")
     ap.add_argument("--tz", help="time zone of the days (default: this machine's)")
     ap.add_argument("--json", help="write the result to this file")
@@ -1125,6 +1237,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         ap.error("--cold needs --adaptive")
     if args.truth and not args.adaptive:
         ap.error("--truth needs --adaptive")
+    if (args.power_factor or args.reactive) and not args.adaptive:
+        ap.error("--power-factor and --reactive need --adaptive")
 
     hist = load(args.history)
     config = build_config(args)

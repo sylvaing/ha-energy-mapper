@@ -71,6 +71,8 @@
               "night_step_threshold_w": "Smallest appliance at night",
               "adaptive_threshold": "Threshold adapted to the noise of the curve",
               "cold_appliances": "Cold appliances (fridge, freezer)",
+              "reactive_power": "Reactive power of the grid meter",
+              "reactive_entity": "Reactive power or power factor sensor",
               "peak_threshold_w": "Fixed peak threshold"
             },
             "data_description": {
@@ -78,6 +80,8 @@
               "night_step_threshold_w": "Optional: smaller power changes, down to this value, are also kept while the solar panels produce nothing (below 20 W in the minute before and after). Between 50 W and the smallest appliance. Only with a solar production sensor; without one, lower the smallest appliance instead. Empty: off.",
               "adaptive_threshold": "Experimental: power changes smaller than the thresholds above are also kept when they stand out of the measured noise of the curve (at least 40 W and 4 times the noise of the last 30 minutes). Such small uses are listed apart in the daily report and are not proposed for review yet; everything else is analysed as without the option.",
               "cold_appliances": "Experimental, needs the threshold adapted to the noise: the small uses that come back regularly (a compressor that runs a few minutes, pauses, starts again) are learned in the quiet hours and followed through the day. Each such appliance is a signature of its own, proposed for review; where it cannot be followed, its energy is estimated from the rhythm learned at night and shown as an estimate.",
+              "reactive_power": "Experimental, needs the threshold adapted to the noise: when the grid meter also reports its power factor (or its reactive power), each small power change gets a second measure that tells a motor, a heating element and an electronic power supply apart. Two small appliances of the same power (a television and a fridge) are then no longer mixed up in the small uses, the cold appliances and their signatures. A power factor whose sign does not tell inductive from capacitive is not used.",
+              "reactive_entity": "The power factor or the reactive power (var) of the grid meter. Found on the device of the grid power sensor when it has one; choose it here otherwise, or when that device has several. Read only with the option above.",
               "peak_threshold_w": "Peaks above this power are notable (for example the subscribed power). Empty: 80 % of the recent maximum."
             }
           },

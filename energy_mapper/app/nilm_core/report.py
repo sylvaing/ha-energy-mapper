@@ -21,6 +21,17 @@ from .cold import detect as detect_cold
 from .cycles import CycleConfig, Phase, attribute, find_cycles
 from .known import RUN, KnownLoad, SwitchedLoadConfig, explain_low_steps, resolve_switched_load
 from .quality import meter_quality
+from .reactive import (
+    POWER_FACTOR,
+    REACTIVE,
+    Reactive,
+    ReactiveConfig,
+    Steady,
+    from_power_factor,
+    from_reactive_power,
+    same_load,
+)
+from .reactive import of_use as reactive_of_use
 from .signal import build_samples, parse_numeric, scaled, sum_series
 from .signatures import Signature, cluster
 from .small import GROUP as SMALL_GROUP
@@ -97,6 +108,15 @@ class AnalysisConfig:
     # the uses of their power are activations, the others are only listed
     small_models: list[dict] = field(default_factory=list)
     small: SmallConfig = SMALL
+    # the reactive power (#112, with the adaptive threshold): the power factor
+    # of the grid meter (derived with the grid power of the same reading; a
+    # single grid meter), or its reactive power itself (var, one sensor per
+    # phase summed; it wins when both are given). Each step then gets a
+    # reactive step (:mod:`.reactive`), read where the active power is
+    # ambiguous. Without one the report is unchanged
+    power_factor_entity: str | None = None
+    reactive_entities: list[str] = field(default_factory=list)
+    reactive: ReactiveConfig = REACTIVE
     # peaks: the top episodes above peak_relative x the period's maximum;
     # a peak is "notable" above peak_threshold_w, or when None above
     # peak_relative x the highest of the period's maximum and
@@ -137,6 +157,8 @@ class AnalysisConfig:
                 ids.append(e)
         ids += [s.entity_id for s in self.submeters]
         ids += [s.entity_id for s in self.switched_loads]
+        if self.adaptive_threshold:  # read only with the option (#112)
+            ids += [e for e in (self.power_factor_entity, *self.reactive_entities) if e]
         return ids
 
 
@@ -304,13 +326,15 @@ def small_uses(
     if not low:
         return []
     cfg = config.small
-    long, level = long_uses(low, points, acts or (), known or (), tracks or (), cfg, steps)
+    rcfg = config.reactive
+    long, level = long_uses(low, points, acts or (), known or (), tracks or (), cfg, steps, rcfg)
     free = [
         s
         for s in steps
         if (s.low and s.ts not in taken and not s.used) or not (s.low or s.used or s.explained_by)
     ]
-    pairs = pair_steps(free, tol_w=SMALL_TOL_W)
+    # two steps whose reactive steps disagree are not one load's (#112)
+    pairs = pair_steps(free, tol_w=SMALL_TOL_W, same=lambda on, off: same_load([on], [off], rcfg))
     # two steps of the fixed thresholds were already refused as a use
     pairs = [a for a in pairs if any(s.low for s in a.steps)]
     kept = []
@@ -319,6 +343,7 @@ def small_uses(
             for s in a.steps:
                 s.used = False
             continue
+        a.reactive = reactive_of_use(a.steps[:1], a.steps[-1:])
         kept.append(a)
     return sorted([*long, *kept], key=lambda a: a.start)
 
@@ -458,6 +483,19 @@ def analyze(
     acts = [a for a in every if a.end > start and a.start < end]
     signatures = cluster(acts, local_hour=local_hour)
     adaptive = {}
+    reactive: Reactive | None = None
+    if config.adaptive_threshold:
+        # the reactive step of each step (#112): only with a sensor for it
+        reactive = reactive_of(histories, config, samples)
+        if reactive is not None:
+            reactive.measure(every_step, window_s, _reactive_hours(samples, config))
+            for a in every:  # a property of the uses made of two steps
+                if (
+                    len(a.steps) == 2
+                    and not a.cycling
+                    and same_load(a.steps[:1], a.steps[1:], config.reactive)
+                ):
+                    a.reactive = reactive_of_use(a.steps[:1], a.steps[1:])
     tracks: list[Track] = []
     small_sigs: list[dict] = []
     if config.adaptive_threshold:  # only with the option: the report is unchanged without it
@@ -468,7 +506,9 @@ def analyze(
         if cold_cfg is not None:  # cold appliances (#89): only with their own option too
             calm = PvQuiet([(s.ts, s.pv) for s in samples if s.pv is not None]) if config.pv_entity else None
             quiet = Quiet([s.ts for s in every_step if not s.low], calm, cold_cfg.quiet_margin_s)
-            tracks = detect_cold(every_step, read, quiet, start, end, config.cold_models, cold_cfg, edges)
+            tracks = detect_cold(
+                every_step, read, quiet, start, end, config.cold_models, cold_cfg, edges, config.reactive
+            )
         # then the small uses, from the low steps the cold appliances left (#110)
         taken = {t for t, how in edges.items() if how in config.small.cold_steps}
         small = small_uses(
@@ -477,7 +517,7 @@ def analyze(
         )  # fmt: skip
         small = [a for a in small if a.end > start and a.start < end]
         # the long ones of a signature the registry knows are activations
-        known_small = [a for a in small if a.small and model_of(a.power_w, config.small_models, config.small)]
+        known_small = [a for a in small if a.small and _small_model(a, config)]
         small_sigs = _small_signatures(known_small, config, local_hour)
         acts = [*acts, *known_small]
         adaptive = {"small_uses": [_small_use(a) for a in small if a.signature is None]}
@@ -552,6 +592,7 @@ def analyze(
                 if config.adaptive_threshold
                 else {}
             ),
+            **({"reactive": _reactive_quality(reactive, every_step, start, end)} if reactive else {}),
             "meters": meter_quality(samples, pv if config.pv_entity else None, start, end, config.noise),
             "compute_s": round(time.perf_counter() - t0, 2),
         },
@@ -584,6 +625,66 @@ def _cold_signature(track: Track, start: float, end: float, local_hour: Callable
     }
 
 
+def reactive_of(histories: dict, config: AnalysisConfig, samples: list) -> Reactive | None:
+    """The reactive power of the grid meter at each sample (#112), from the
+    sensor the configuration names; None without one."""
+
+    def series(entity):
+        return scaled(parse_numeric(histories.get(entity, [])), config.scales.get(entity, 1.0))
+
+    if config.reactive_entities:
+        return from_reactive_power(
+            [s.ts for s in samples],
+            sum_series([series(e) for e in config.reactive_entities]),
+            config.reactive,
+        )
+    if not config.power_factor_entity:
+        return None
+    if config.extra_grid_entities:
+        # one power factor says nothing about the sum of several meters
+        return Reactive(POWER_FACTOR, cfg=config.reactive, reason="several_grid_meters")
+    return from_power_factor(
+        [(s.ts, s.grid) for s in samples],
+        parse_numeric(histories.get(config.power_factor_entity, [])),
+        config.reactive,
+    )
+
+
+def _reactive_hours(samples: list, config: AnalysisConfig) -> Callable[[float], bool] | None:
+    """Where a reactive step may be measured (:mod:`.reactive`): with a
+    solar meter, where the panels produce nothing, and with ``solar_hours``
+    where their production is steady too. None: everywhere."""
+    if not config.pv_entity:
+        return None
+    pv = [(s.ts, s.pv) for s in samples if s.pv is not None]
+    night = PvQuiet(pv)
+    if not config.reactive.solar_hours:
+        return night
+    sun = Steady(pv, config.reactive)
+    return lambda ts: night(ts) or sun(ts)
+
+
+def _reactive_quality(reactive: Reactive, steps: list[Step], start: float, end: float) -> dict:
+    """What the reactive power gave on the period: its source, whether it
+    could be used, and how many steps got a reactive step."""
+    day = [s for s in steps if start <= s.ts < end]
+    out = {"source": reactive.source, "usable": reactive.usable}
+    if reactive.reason:
+        out["reason"] = reactive.reason
+    if reactive.resolution is not None:
+        out["resolution"] = round(reactive.resolution, 6)
+    if reactive.usable:
+        out["steps"] = sum(1 for s in day if s.reactive is not None)
+        out["low_steps"] = sum(1 for s in day if s.low and s.reactive is not None)
+    return out
+
+
+def _small_model(a: Activation, config: AnalysisConfig):
+    """The known signature a long small use is of (its power, and its
+    reactive power when both have one)."""
+    return model_of(a.power_w, config.small_models, config.small, a.reactive, config.reactive)
+
+
 def _small_signatures(uses: list[Activation], config: AnalysisConfig, local_hour) -> list[dict]:
     """The long small uses of the signatures the registry knows (#110), as
     daily signatures of kind ``small``: one per known signature, named
@@ -591,7 +692,7 @@ def _small_signatures(uses: list[Activation], config: AnalysisConfig, local_hour
     groups: dict[str, list[Activation]] = {}
     models: dict[str, dict] = {}
     for a in uses:
-        m = model_of(a.power_w, config.small_models, config.small)
+        m = _small_model(a, config)
         key = str(m.get("id") or m["power_w"])
         groups.setdefault(key, []).append(a)
         models[key] = m
@@ -636,6 +737,8 @@ def _small_use(a: Activation) -> dict:
     }
     if a.small:
         out.update({"long": True, "how": small_how(a), "on": a.ends[0], "off": a.ends[1]})
+    if a.reactive is not None:
+        out["reactive_var"] = round(a.reactive, 1)  # #112: only when measured
     return out
 
 
@@ -650,6 +753,8 @@ def _activation(a) -> dict:
         "period_s": a.period_s,
         "signature": a.signature,
     }
+    if getattr(a, "reactive", None) is not None:
+        out["reactive_var"] = round(a.reactive, 1)  # #112: only when measured
     if getattr(a, "small", False):
         # a long small use of a known signature (#110), and how it was found
         out.update({"small": True, "how": small_how(a), "on": a.ends[0], "off": a.ends[1]})

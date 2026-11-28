@@ -101,6 +101,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 
+from . import reactive as rx
 from .activations import Activation
 from .steps import Step
 
@@ -450,7 +451,14 @@ def _use(start: float, end: float, power_w: float, on: Edge | None, off: Edge | 
     steps = [*(on.steps if on else ()), *(off.steps if off else ())]
     size = (on or off).size, (off or on).size
     return Activation(
-        start=start, end=end, power_w=round(power_w, 1), steps=steps, small=True, ends=ends, sizes=size
+        start=start,
+        end=end,
+        power_w=round(power_w, 1),
+        steps=steps,
+        small=True,
+        ends=ends,
+        sizes=size,
+        reactive=rx.of_use(on.steps if on else (), off.steps if off else ()),
     )
 
 
@@ -464,10 +472,13 @@ def _same(a: Activation, b: Activation, cfg: SmallConfig) -> bool:
     ) <= cfg.same_power * max(a.power_w, b.power_w)
 
 
-def pair_long(edges: Sequence[Edge], level: Level, cfg: SmallConfig = SMALL) -> list[Activation]:
+def pair_long(
+    edges: Sequence[Edge], level: Level, cfg: SmallConfig = SMALL, rcfg: rx.ReactiveConfig = rx.REACTIVE
+) -> list[Activation]:
     """The long small uses two of ``edges`` make: every pair of an on-edge
     and a later off-edge of the same size, ``min_s`` to ``max_s`` apart,
-    that the level supports. The shortest first: where two share a step, or
+    that the level supports, and whose reactive steps do not say they are
+    two different loads (#112, :func:`.reactive.same_load`). The shortest first: where two share a step, or
     are the same raised level seen twice (the steps of a compressor nothing
     follows, just before the on-step and just after the off-step, are a
     pair too), the shorter one is the one that says the least beyond what
@@ -480,7 +491,7 @@ def pair_long(edges: Sequence[Edge], level: Level, cfg: SmallConfig = SMALL) -> 
         a = bisect.bisect_left(down_ts, u.last + cfg.min_s)
         b = bisect.bisect_right(down_ts, u.last + cfg.max_s)
         for d in downs[a:b]:
-            if not cfg.same_size(u.size, d.size):
+            if not cfg.same_size(u.size, d.size) or not rx.same_load(u.steps, d.steps, rcfg):
                 continue
             power = (u.size + d.size) / 2
             if pair_ok(level, u.last, d.first, power, cfg, (u.first, d.last)):
@@ -607,6 +618,7 @@ def long_uses(
     tracks: Iterable = (),
     cfg: SmallConfig = SMALL,
     every: Sequence[Step] = (),
+    rcfg: rx.ReactiveConfig = rx.REACTIVE,
 ) -> tuple[list[Activation], Level]:
     """``(uses, level)``: the long small uses among ``steps`` (the free low
     steps, in time order), by start, and the level they were judged on.
@@ -614,7 +626,7 @@ def long_uses(
     read)."""
     level = level_of(points, acts, known, tracks, cfg, every)
     edges = edges_of(steps, cfg)
-    pairs = pair_long(edges, level, cfg)
+    pairs = pair_long(edges, level, cfg, rcfg)
     single = complete(edges, level, pairs, cfg)
     return sorted([*pairs, *single], key=lambda a: a.start), level
 
@@ -632,16 +644,29 @@ def daily_id(power_w: float) -> str:
     return f"small-{int(round(power_w / 10) * 10)}w"
 
 
-def model_of(power_w: float, models: Sequence[Mapping], cfg: SmallConfig = SMALL) -> Mapping | None:
+def model_of(
+    power_w: float,
+    models: Sequence[Mapping],
+    cfg: SmallConfig = SMALL,
+    reactive: float | None = None,
+    rcfg: rx.ReactiveConfig = rx.REACTIVE,
+) -> Mapping | None:
     """The known signature (``small_models``) a use of ``power_w`` is of:
-    the nearest within ``model_tol`` of its own power, or None."""
-    best = None
+    the nearest within ``model_tol`` of its own power, or None. ``reactive``
+    (#112): the reactive power of the use when it was measured; a signature
+    that has another one (``reactive_var``) is not this use's, and of two
+    signatures as near in power, the nearest in reactive power is."""
+    best, best_key = None, None
     for m in models:
         try:
             ref = float(m["power_w"])
+            q = m.get("reactive_var")
+            q = None if q is None else float(q)
         except (KeyError, TypeError, ValueError):
             continue
-        near = ref > 0 and abs(power_w - ref) <= cfg.model_tol * ref
-        if near and (best is None or abs(power_w - ref) < abs(power_w - float(best["power_w"]))):
-            best = m
+        if not (ref > 0 and abs(power_w - ref) <= cfg.model_tol * ref) or not rx.agree(reactive, q, cfg=rcfg):
+            continue
+        key = (abs(power_w - ref), abs(reactive - q) if reactive is not None and q is not None else 0.0)
+        if best is None or key < best_key:
+            best, best_key = m, key
     return best

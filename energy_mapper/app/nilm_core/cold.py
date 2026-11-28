@@ -40,6 +40,14 @@ The learned models persist in the registry (signatures of kind ``cold``,
 (``AnalysisConfig.cold_models``): on a day whose quiet hours taught
 nothing, the appliance is still followed, or estimated.
 
+**The reactive power** (#112, :mod:`.reactive`), when the steps have one:
+the two steps of a run must agree on it, a group is dense in it too, and
+the model keeps the reactive power of its runs (``reactive_var``). A step
+of the model's size whose reactive step says another load is not followed
+as one of its edges, and two appliances with the same steps and another
+reactive power are two appliances. A step that was not measured is read
+as before.
+
 Pure and standard library only. Nightly only: the live view lists the low
 steps and opens no event for them.
 """
@@ -52,6 +60,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
 
+from . import reactive as rx
 from .steps import ROBUST_SIGMA, Signal, Step
 
 KIND = "cold"
@@ -121,6 +130,8 @@ class Model:
     id: str | None = None  # the registry's, for a model that was given
     cycles: int = 0  # quiet runs it was learned from in this analysis (0: given)
     ignored: bool = False  # the user ignored it: followed (its steps are its own), not reported
+    # the reactive power of a run (var, #112); None: not measured
+    reactive_var: float | None = None
 
     @property
     def period_s(self) -> float:
@@ -141,6 +152,7 @@ class Model:
             "pause_s": round(self.pause_s),
             "period_s": round(self.period_s),
             "duty": round(self.duty, 3),
+            **({} if self.reactive_var is None else {"reactive_var": round(self.reactive_var, 1)}),
         }
 
     @classmethod
@@ -159,6 +171,7 @@ class Model:
                 pause_s=float(d["pause_s"]),
                 id=d.get("id"),
                 ignored=bool(d.get("ignored")),
+                reactive_var=None if d.get("reactive_var") is None else float(d["reactive_var"]),
             )
         except (KeyError, TypeError, ValueError, IndexError):
             return None
@@ -166,19 +179,25 @@ class Model:
         return model if ok else None
 
 
-def alike(a: Mapping, b: Mapping, cfg: ColdConfig = COLD) -> float | None:
+def alike(
+    a: Mapping, b: Mapping, cfg: ColdConfig = COLD, rcfg: rx.ReactiveConfig = rx.REACTIVE
+) -> float | None:
     """How far two models (as dicts: ``on_w``, ``off_w``) are from each
     other, None when they are not the same appliance: both steps within
     the size tolerance. Two appliances with the same steps are one for the
-    curve, whatever their periods: their edges cannot be told apart."""
+    curve, whatever their periods: their edges cannot be told apart,
+    unless both have a reactive power (``reactive_var``, #112) and it is
+    not the same."""
     try:
         on_a, on_b = float(a["on_w"]), float(b["on_w"])
         off_a, off_b = float(a["off_w"]), float(b["off_w"])
+        q_a, q_b = a.get("reactive_var"), b.get("reactive_var")
+        q_a, q_b = (None if q is None else float(q) for q in (q_a, q_b))
     except (KeyError, TypeError, ValueError):
         return None
     if min(on_a, on_b, off_a, off_b) <= 0:
         return None
-    if not (cfg.near(on_a, on_b) and cfg.near(off_a, off_b)):
+    if not (cfg.near(on_a, on_b) and cfg.near(off_a, off_b)) or not rx.agree(q_a, q_b, cfg=rcfg):
         return None
     return abs(on_a - on_b) / on_b + abs(off_a - off_b) / off_b
 
@@ -269,10 +288,40 @@ class _Pair:
     off_w: float
     start: float
     end: float
+    q: float | None = None  # the reactive power of the run, when measured
 
     @property
     def length(self) -> float:
         return self.end - self.start
+
+
+_Q = tuple[float, float] | None  # the reactive power of a step's load and its uncertainty
+
+
+def _reactive(steps: Sequence[Step]) -> tuple[list[_Q], list[_Q]]:
+    """The reactive power of the load of each edge of :func:`_edges`
+    (same order): ``(ups, downs)``, None where it was not measured."""
+    free = sorted((s for s in steps if s.low and not s.explained_by), key=lambda s: s.ts)
+    return (
+        [rx.of_load(s) for s in free if s.delta > 0],
+        [rx.of_load(s) for s in free if s.delta < 0],
+    )
+
+
+def _fits(a: _Q, b: _Q, rcfg: rx.ReactiveConfig) -> bool:
+    return a is None or b is None or rx.agree(a[0], b[0], a[1], b[1], rcfg)
+
+
+def _is(a: _Q, q: float | None, rcfg: rx.ReactiveConfig) -> bool:
+    """A step can be an edge of a load of reactive power ``q``."""
+    return a is None or rx.agree(a[0], q, a[1], cfg=rcfg)
+
+
+def _median_q(values) -> float | None:
+    """The reactive power of a group of runs: the median of those that
+    were measured, None under three."""
+    known = [q for q in values if q is not None]
+    return statistics.median(known) if len(known) >= 3 else None
 
 
 def _edges(steps: Sequence[Step]) -> tuple[list[tuple[float, float]], list[tuple[float, float]]]:
@@ -284,10 +333,21 @@ def _edges(steps: Sequence[Step]) -> tuple[list[tuple[float, float]], list[tuple
     )
 
 
-def _pairs(ups, downs, quiet: Callable[[float, float], bool], cfg: ColdConfig) -> list[_Pair]:
-    """Every quiet pair of an on-step and a later off-step that can be one run."""
+def _pairs(
+    ups,
+    downs,
+    quiet: Callable[[float, float], bool],
+    cfg: ColdConfig,
+    rq: tuple[list[_Q], list[_Q]] | None = None,
+    rcfg: rx.ReactiveConfig = rx.REACTIVE,
+) -> list[_Pair]:
+    """Every quiet pair of an on-step and a later off-step that can be one
+    run. ``rq``: the reactive power of each edge (:func:`_reactive`): the
+    two steps of a run agree on it, and a step that has another one is not
+    an edge of the same appliance."""
     down_ts = [t for t, _ in downs]
     up_ts = [t for t, _ in ups]
+    up_q, down_q = rq if rq is not None else ([None] * len(ups), [None] * len(downs))
     out = []
     lo, hi = cfg.off_ratio
     for i, (t, w) in enumerate(ups):
@@ -296,24 +356,38 @@ def _pairs(ups, downs, quiet: Callable[[float, float], bool], cfg: ColdConfig) -
         first = bisect.bisect_right(down_ts, t)
         for j in range(a, b):
             td, wd = downs[j]
-            if not (lo * w <= wd <= hi * w and quiet(t, td)):
+            if not (lo * w <= wd <= hi * w and quiet(t, td)) or not _fits(up_q[i], down_q[j], rcfg):
                 continue
             # one run has no other edge of its own inside: a periodic
             # appliance would else pair each start with a later stop too
-            if any(cfg.near(downs[k][1], wd) for k in range(first, j)):
+            if any(cfg.near(downs[k][1], wd) and _fits(down_q[k], down_q[j], rcfg) for k in range(first, j)):
                 continue
-            if any(cfg.near(ups[k][1], w) for k in range(i + 1, bisect.bisect_left(up_ts, td))):
+            if any(
+                cfg.near(ups[k][1], w) and _fits(up_q[k], up_q[i], rcfg)
+                for k in range(i + 1, bisect.bisect_left(up_ts, td))
+            ):
                 continue
-            out.append(_Pair(i, j, w, wd, t, td))
+            known = [q[0] for q in (up_q[i], down_q[j]) if q is not None]
+            out.append(_Pair(i, j, w, wd, t, td, statistics.fmean(known) if known else None))
     return out
 
 
-def _distance(p: _Pair, on_w: float, off_w: float, length: float, cfg: ColdConfig) -> float:
-    """At most 1 when ``p`` is a run of these steps and this length."""
+def _distance(
+    p: _Pair,
+    on_w: float,
+    off_w: float,
+    length: float,
+    cfg: ColdConfig,
+    q: float | None = None,
+    rcfg: rx.ReactiveConfig = rx.REACTIVE,
+) -> float:
+    """At most 1 when ``p`` is a run of these steps and this length (and of
+    the reactive power ``q``, when both have one)."""
     return max(
         abs(p.on_w - on_w) / max(cfg.size_tol_w, cfg.size_tol * on_w),
         abs(p.off_w - off_w) / max(cfg.size_tol_w, cfg.size_tol * off_w),
         abs(p.length - length) / max(cfg.duration_tol_s, cfg.duration_tol * length),
+        0.0 if p.q is None or q is None or rx.agree(p.q, q, cfg=rcfg) else 2.0,
     )
 
 
@@ -335,15 +409,16 @@ def _one_each(pairs: Sequence[_Pair], key) -> list[_Pair]:
     return kept
 
 
-def _dense(pairs: list[_Pair], cfg: ColdConfig) -> list[list[_Pair]]:
-    """The dense groups of ``pairs`` in (on-step, off-step, length), the
-    largest first; each one a chain of runs (one edge, one run)."""
+def _dense(pairs: list[_Pair], cfg: ColdConfig, rcfg: rx.ReactiveConfig = rx.REACTIVE) -> list[list[_Pair]]:
+    """The dense groups of ``pairs`` in (on-step, off-step, length, and
+    reactive power when measured), the largest first; each one a chain of
+    runs (one edge, one run)."""
     out: list[list[_Pair]] = []
     alive = list(pairs)
     while len(alive) >= cfg.min_cycles:
         best: list[_Pair] = []
         for p in alive:
-            near = [q for q in alive if _distance(q, p.on_w, p.off_w, p.length, cfg) <= 1.0]
+            near = [q for q in alive if _distance(q, p.on_w, p.off_w, p.length, cfg, p.q, rcfg) <= 1.0]
             if min(len({q.up for q in near}), len({q.down for q in near})) > len(best):
                 best = near
         if len(best) < cfg.min_cycles:
@@ -351,9 +426,10 @@ def _dense(pairs: list[_Pair], cfg: ColdConfig) -> list[list[_Pair]]:
         on_w = statistics.median(p.on_w for p in best)
         off_w = statistics.median(p.off_w for p in best)
         length = statistics.median(p.length for p in best)
-        members = [p for p in alive if _distance(p, on_w, off_w, length, cfg) <= 1.0]
+        q = _median_q(p.q for p in best)
+        members = [p for p in alive if _distance(p, on_w, off_w, length, cfg, q, rcfg) <= 1.0]
         centre = (on_w, off_w, length)
-        chain = _one_each(members, lambda p, c=centre: _distance(p, *c, cfg))
+        chain = _one_each(members, lambda p, c=centre, q=q: _distance(p, *c, cfg, q, rcfg))
         if len(chain) < cfg.min_cycles:
             # not a group after all: its densest pairs are set aside
             gone = {id(p) for p in best}
@@ -401,18 +477,24 @@ def _centre(chain: Sequence[_Pair]) -> tuple[float, float]:
     return statistics.median(p.on_w for p in chain), statistics.median(p.off_w for p in chain)
 
 
-def _merge(chains: list[list[_Pair]], cfg: ColdConfig) -> list[list[_Pair]]:
+def _merge(
+    chains: list[list[_Pair]], cfg: ColdConfig, rcfg: rx.ReactiveConfig = rx.REACTIVE
+) -> list[list[_Pair]]:
     """Two groups of the same steps are one appliance: the curve cannot
-    tell their edges apart. Their union when it is a chain at least as
-    regular as each of them (other run lengths of the same compressor),
-    else the larger one alone (``chains``: the largest first)."""
+    tell their edges apart (unless their reactive powers do, #112). Their
+    union when it is a chain at least as regular as each of them (other
+    run lengths of the same compressor), else the larger one alone
+    (``chains``: the largest first)."""
     out: list[list[_Pair]] = []
     for chain in chains:
         on_w, off_w = _centre(chain)
+        q = _median_q(p.q for p in chain)
         for k, other in enumerate(out):
             o_on, o_off = _centre(other)
             if not (cfg.near(on_w, o_on) and cfg.near(off_w, o_off)):
                 continue
+            if not rx.agree(q, _median_q(p.q for p in other), cfg=rcfg):
+                continue  # the same steps, another reactive power: another appliance
             union = sorted(other + chain, key=lambda p: p.start)
             share = _regularity(union, cfg)[1]
             apart = all(a.end <= b.start for a, b in pairwise(union))
@@ -425,7 +507,11 @@ def _merge(chains: list[list[_Pair]], cfg: ColdConfig) -> list[list[_Pair]]:
 
 
 def _adopt(
-    chain: list[_Pair], pairs: Sequence[_Pair], taken: tuple[set, set], cfg: ColdConfig
+    chain: list[_Pair],
+    pairs: Sequence[_Pair],
+    taken: tuple[set, set],
+    cfg: ColdConfig,
+    rcfg: rx.ReactiveConfig = rx.REACTIVE,
 ) -> list[_Pair]:
     """The runs of the same steps that fill a hole of the chain, whatever
     their length: the pauses before and after them are the usual one."""
@@ -433,12 +519,17 @@ def _adopt(
     if pause <= 0:
         return chain
     on_w, off_w = _centre(chain)
+    q = _median_q(p.q for p in chain)
     ups, downs = taken
     chain = list(chain)
     spare = [
         p
         for p in pairs
-        if p.up not in ups and p.down not in downs and cfg.near(p.on_w, on_w) and cfg.near(p.off_w, off_w)
+        if p.up not in ups
+        and p.down not in downs
+        and cfg.near(p.on_w, on_w)
+        and cfg.near(p.off_w, off_w)
+        and rx.agree(p.q, q, cfg=rcfg)
     ]
     starts = [p.start for p in chain]
     for p in sorted(spare, key=lambda p: p.start):
@@ -498,6 +589,7 @@ def _model(chain: Sequence[_Pair], sig: Signal, edges: Sequence[float], cfg: Col
         run_s=statistics.fmean(lengths),
         pause_s=pause,
         cycles=len(chain),
+        reactive_var=_median_q(p.q for p in chain),
     )
 
 
@@ -506,18 +598,19 @@ def learn(
     points: Sequence[tuple[float, float]],
     quiet: Callable[[float, float], bool],
     cfg: ColdConfig = COLD,
+    rcfg: rx.ReactiveConfig = rx.REACTIVE,
 ) -> list[Model]:
     """The cold appliances the quiet stretches show: the regular groups of
     the low steps of ``steps``, the one with the most runs first."""
     ups, downs = _edges(steps)
-    pairs = _pairs(ups, downs, quiet, cfg)
-    chains = _merge(_dense(pairs, cfg), cfg)
+    pairs = _pairs(ups, downs, quiet, cfg, _reactive(steps), rcfg)
+    chains = _merge(_dense(pairs, cfg, rcfg), cfg, rcfg)
     taken = ({p.up for c in chains for p in c}, {p.down for c in chains for p in c})
     sig = Signal(points)
     edges = sorted(t for t, _ in [*ups, *downs])
     models = []
     for chain in chains:
-        model = _model(_adopt(chain, pairs, taken, cfg), sig, edges, cfg)
+        model = _model(_adopt(chain, pairs, taken, cfg, rcfg), sig, edges, cfg)
         if model is not None:
             models.append(model)
     models.sort(key=lambda m: -m.cycles)
@@ -578,16 +671,32 @@ class _Run:
     down: int | None = None
 
 
-def _candidates(model: Model, ups, downs, taken, sig: Signal, cfg: ColdConfig) -> list[_Run]:
+def _candidates(
+    model: Model,
+    ups,
+    downs,
+    taken,
+    sig: Signal,
+    cfg: ColdConfig,
+    rq: tuple[list[_Q], list[_Q]] | None = None,
+    rcfg: rx.ReactiveConfig = rx.REACTIVE,
+) -> list[_Run]:
     """Every run the steps allow: two steps of the model's sizes a usual
     length apart, or one step with the other edge found in the curve (or
-    placed by the mean run length)."""
+    placed by the mean run length). ``rq``: the reactive power of each
+    edge; a step whose own is not the model's is not one of its edges."""
     used_ups, used_downs = taken
+    up_q, down_q = rq if rq is not None else ([None] * len(ups), [None] * len(downs))
+    q = model.reactive_var
     mine_up = [
-        i for i, (_, w) in enumerate(ups) if i not in used_ups and cfg.near(w, model.on_w, cfg.track_tol)
+        i
+        for i, (_, w) in enumerate(ups)
+        if i not in used_ups and cfg.near(w, model.on_w, cfg.track_tol) and _is(up_q[i], q, rcfg)
     ]
     mine_down = [
-        j for j, (_, w) in enumerate(downs) if j not in used_downs and cfg.near(w, model.off_w, cfg.track_tol)
+        j
+        for j, (_, w) in enumerate(downs)
+        if j not in used_downs and cfg.near(w, model.off_w, cfg.track_tol) and _is(down_q[j], q, rcfg)
     ]
     out: list[_Run] = []
     up_ts = [ups[i][0] for i in mine_up]
@@ -597,6 +706,8 @@ def _candidates(model: Model, ups, downs, taken, sig: Signal, cfg: ColdConfig) -
         for j in mine_down:
             td = downs[j][0]
             length = td - t
+            if not _fits(up_q[i], down_q[j], rcfg):
+                continue  # two loads
             if any(cfg.same_length(length, m) for m in model.on_s):
                 out.append(_Run(t, td, cfg.score_detected, DETECTED, i, j))
             elif cfg.min_on_s <= length < model.period_s:
@@ -713,6 +824,7 @@ def follow(
     end: float,
     cfg: ColdConfig = COLD,
     taken: tuple[set, set] | None = None,
+    rcfg: rx.ReactiveConfig = rx.REACTIVE,
 ) -> Track:
     """``model`` through the low steps of ``steps``: its runs, and where it
     could not be followed within ``[start, end)``, the estimate. ``taken``:
@@ -721,7 +833,7 @@ def follow(
     ups, downs = _edges(steps)
     taken = taken if taken is not None else (set(), set())
     sig = Signal(points)
-    path = _best_path(model, _candidates(model, ups, downs, taken, sig, cfg), cfg)
+    path = _best_path(model, _candidates(model, ups, downs, taken, sig, cfg, _reactive(steps), rcfg), cfg)
     track = Track(model)
     mean_w = model.power_w * model.duty
 
@@ -777,6 +889,7 @@ def detect(
     known: Sequence[Mapping] = (),
     cfg: ColdConfig = COLD,
     edges: dict[float, str] | None = None,
+    rcfg: rx.ReactiveConfig = rx.REACTIVE,
 ) -> list[Track]:
     """The cold appliances of one analysis, the most energy first.
 
@@ -795,19 +908,21 @@ def detect(
     those of an ignored one included (:attr:`Track.edges`)."""
     stored = [m for m in (Model.from_dict(k) for k in known) if m is not None]
     models = []
-    for m in learn(steps, points, quiet, cfg):
-        near = [(d, k) for k in stored if (d := alike(m.to_dict(), k.to_dict(), cfg)) is not None]
+    for m in learn(steps, points, quiet, cfg, rcfg):
+        near = [(d, k) for k in stored if (d := alike(m.to_dict(), k.to_dict(), cfg, rcfg)) is not None]
         if near:
             match = min(near, key=lambda x: x[0])[1]
             if abs(m.period_s - match.period_s) > cfg.model_tol * match.period_s:
                 continue  # another rhythm than the one learned over the days: the stored model stays
             m.id, m.ignored = match.id, match.ignored
+            if m.reactive_var is None:  # not measured today: what the days before taught
+                m.reactive_var = match.reactive_var
             stored.remove(match)
         models.append(m)
     taken: tuple[set, set] = (set(), set())
     tracks = []
     for m in [*models, *stored]:
-        track = follow(m, steps, points, start, end, cfg, taken)
+        track = follow(m, steps, points, start, end, cfg, taken, rcfg)
         if track.evidence(start, end) < cfg.min_evidence:
             continue
         if m.ignored:

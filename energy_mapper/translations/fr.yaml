@@ -91,6 +91,25 @@ configuration:
       proposée à la revue. Là où il ne peut pas être suivi, son énergie est
       estimée d'après le rythme appris la nuit, et présentée comme une
       estimation. Désactivé par défaut.
+  reactive_power:
+    name: Puissance réactive du compteur
+    description: >-
+      Expérimental, demande le seuil adapté au bruit. Quand le compteur général
+      donne aussi son facteur de puissance (ou sa puissance réactive), chaque
+      petite variation de puissance reçoit une seconde mesure, qui distingue
+      un moteur, une résistance et une alimentation électronique : deux petits
+      appareils de même puissance ne sont plus confondus (un téléviseur et un
+      réfrigérateur), dans les petits usages, les appareils de froid et leurs
+      signatures. Le capteur est cherché sur l'appareil du capteur de
+      puissance du réseau. Un facteur de puissance dont le signe ne distingue
+      pas l'inductif du capacitif n'est pas utilisé. Désactivé par défaut.
+  reactive_entity:
+    name: Capteur de puissance réactive ou de facteur de puissance
+    description: >-
+      Facultatif. La puissance réactive (var) ou le facteur de puissance du
+      compteur général, quand il n'est pas trouvé sur l'appareil du capteur de
+      puissance du réseau (ou que cet appareil en a plusieurs). Lu seulement
+      avec l'option ci-dessus.
   peak_threshold_w:
     name: Seuil des pics (W)
     description: >-

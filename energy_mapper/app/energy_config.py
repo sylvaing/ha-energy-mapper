@@ -28,6 +28,9 @@ from nilm_core.steps import PV_LATE_S
 from statistic_ids import KIND_LOAD, KIND_SIGNATURE, is_own, kind_of, statistic_id
 
 POWER_UNITS = {"W": 1.0, "kW": 1000.0, "mW": 0.001, "MW": 1_000_000.0}
+# the reactive power of the grid meter (#112), to var
+REACTIVE_UNITS = {"var": 1.0, "kvar": 1000.0, "mvar": 0.001}
+REACTIVE_POWER, POWER_FACTOR = "reactive_power", "power_factor"
 UNAVAILABLE = {"unavailable", "unknown"}
 # domains whose on/off state tells when an estimated device runs
 SWITCH_DOMAINS = {"switch", "input_boolean"}
@@ -109,6 +112,10 @@ class DerivedConfig:
     findings: list[Finding] = field(default_factory=list)
     # power sensors teaching an appliance (#14): read, never subtracted
     teachers: list[str] = field(default_factory=list)
+    # the reactive power or power factor sensor of the grid meter (#112): the
+    # one set by hand, else the one found on the meter's device; read only
+    # with the ``reactive_power`` option
+    reactive_entity: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         c = self.config
@@ -119,6 +126,7 @@ class DerivedConfig:
             "pv_entity": c.pv_entity if c else None,
             "extra_pv_entities": c.extra_pv_entities if c else [],
             "battery_entity": c.battery_entity if c else None,
+            "reactive_entity": self.reactive_entity,
             "tracked": [t.to_dict() for t in self.tracked],
             "findings": [f.to_dict() for f in self.findings],
         }
@@ -129,6 +137,7 @@ class _Index:
         self.states = {s["entity_id"]: s for s in states}
         self.device_of = {r["entity_id"]: r.get("device_id") for r in registry}
         self.platform_of = {r["entity_id"]: r.get("platform") for r in registry}
+        self.unique_of = {r["entity_id"]: str(r.get("unique_id") or "") for r in registry}
         self.by_device: dict[str, list[str]] = {}
         for r in registry:
             if r.get("device_id"):
@@ -202,6 +211,52 @@ def power_for(energy_entity: str, idx: _Index) -> str | None:
     guess = "sensor." + stem + "_power"
     if guess in idx.states and idx.is_power(guess):
         return guess
+    return None
+
+
+def reactive_kind(entity_id: str, idx: _Index) -> str | None:
+    """What a sensor of the grid meter gives the analysis (#112):
+    ``reactive_power`` (var), ``power_factor``, or None (something else)."""
+    if not entity_id.startswith("sensor."):
+        return None
+    a = idx.attrs(entity_id)
+    unit = a.get("unit_of_measurement")
+    if a.get("device_class") == REACTIVE_POWER or unit in REACTIVE_UNITS:
+        return REACTIVE_POWER
+    if a.get("device_class") == POWER_FACTOR:
+        return POWER_FACTOR
+    return None
+
+
+def reactive_for(power_entity: str, idx: _Index) -> str | None:
+    """The reactive power sensor of the meter that reports ``power_entity``,
+    else its power factor sensor (#112): on the same device, the one whose
+    identifier or name is the closest to the power sensor's (a two-channel
+    meter has one per channel). None when the device has none, or when two
+    of them are as close: the wrong channel's would be worse than none, so
+    the user names it."""
+    dev = idx.device_of.get(power_entity)
+    if not dev:
+        return None
+    stem, tokens = _stem(power_entity), _tokens(power_entity)
+    uid = idx.unique_of.get(power_entity) or ""
+
+    def closeness(e: str) -> tuple[int, int, int]:
+        other = idx.unique_of.get(e) or ""
+        return (
+            _common_prefix(other, uid) if uid and other else 0,
+            len(_tokens(e) & tokens),
+            _common_prefix(_stem(e), stem),
+        )
+
+    for kind in (REACTIVE_POWER, POWER_FACTOR):
+        cands = [e for e in idx.by_device.get(dev, []) if e != power_entity and reactive_kind(e, idx) == kind]
+        if not cands:
+            continue
+        ranked = sorted(cands, key=closeness, reverse=True)
+        if len(ranked) > 1 and closeness(ranked[0]) == closeness(ranked[1]):
+            return None
+        return ranked[0]
     return None
 
 
@@ -528,6 +583,21 @@ def derive(
         cfg.night_step_threshold_w = float(options["night_step_threshold_w"])
     cfg.adaptive_threshold = bool(options.get("adaptive_threshold"))
     cfg.cold_appliances = bool(options.get("cold_appliances"))  # only acts with the adaptive threshold
+    # the reactive power (#112): the sensor set by hand, else the one of the
+    # grid meter's device (a single grid meter); read only with its option,
+    # which only acts with the adaptive threshold
+    manual = options.get("reactive_entity")
+    out.reactive_entity = manual or (reactive_for(grid, idx) if not extra_grids else None)
+    kind = reactive_kind(out.reactive_entity, idx) if out.reactive_entity else None
+    if manual and kind is None:
+        kind = POWER_FACTOR  # no unit that says var: a power factor
+    if options.get("reactive_power") and kind == REACTIVE_POWER:
+        cfg.reactive_entities = [out.reactive_entity]
+        scale = REACTIVE_UNITS.get(idx.attrs(out.reactive_entity).get("unit_of_measurement"), 1.0)
+        if scale != 1.0:
+            cfg.scales[out.reactive_entity] = scale
+    elif options.get("reactive_power") and kind == POWER_FACTOR:
+        cfg.power_factor_entity = out.reactive_entity
     if options.get("peak_threshold_w"):
         cfg.peak_threshold_w = float(options["peak_threshold_w"])
     out.config = cfg

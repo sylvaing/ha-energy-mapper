@@ -20,6 +20,10 @@ class Step:
     used: bool = False  # consumed by an activation
     # under the fixed threshold: kept only by the noise-adaptive threshold (#88)
     low: bool = False
+    # the change of the reactive power around the step and its uncertainty
+    # (var, #112, :mod:`.reactive`); None: not measured
+    reactive: float | None = None
+    reactive_u: float | None = None
 
 
 WINDOW_S = 20.0  # the detector's windows on a fast meter (see adapted_windows)
