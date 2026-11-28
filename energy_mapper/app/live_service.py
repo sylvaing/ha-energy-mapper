@@ -508,7 +508,11 @@ class _Session:
         svc._publish(update.samples, list(changed.values()), det, summary)
         elapsed = time.perf_counter() - t0
         svc._timings.append(elapsed * 1000.0)
-        svc._buffered = len(det.builder.grid.out.points) + sum(len(s.points) for s in det.builder.subs)
+        svc._buffered = (
+            len(det.builder.grid.out.points)
+            + (len(det.builder.house.out.points) if det.builder.house else 0)
+            + sum(len(s.points) for s in det.builder.subs)
+        )
         lag = max(min(self.batch_lags, default=0.0), elapsed)
         self.batch_lags = []
         svc._lag = lag

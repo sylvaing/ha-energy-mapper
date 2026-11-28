@@ -586,7 +586,8 @@ class LiveDetector:
     interval that sizes the detector windows (the night's is the median of
     the day; None estimates it from the last readings). A step is marked
     ``pv_moved`` when the PV median moved by at least ``pv_moved_w``
-    (default: half the step threshold) across it.
+    (default: half the step threshold) across it; never with a house meter
+    (#97), whose value does not hold the production.
 
     With the night threshold (``config.low_step_threshold()``, #77), smaller
     steps are kept where the PV production stays near zero around them, as
@@ -804,6 +805,10 @@ class LiveDetector:
         return statistics.median(self._pv_v[i:]) < PV_QUIET_W
 
     def _pv_moved(self, ts: float) -> bool:
+        if self.config.house_entity:
+            # a house meter (#97): the production is not in the house value,
+            # a cloud moves no step
+            return False
         w = self.stream.window_s
         i = bisect.bisect_left(self._pv_ts, ts - w)
         j = bisect.bisect_left(self._pv_ts, ts)

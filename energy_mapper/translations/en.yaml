@@ -55,7 +55,8 @@ configuration:
       Optional: a meter of the house itself (downstream of the battery and the
       solar inverter, e.g. at the input of the distribution board). The house
       curve then comes from it instead of grid + solar + battery, which are
-      still read for the day totals and the solar hours.
+      still read for the day totals and the solar hours. Every sub-meter that
+      is subtracted must be downstream of it.
   submeters:
     name: Sub-meters
     description: >-

@@ -1173,7 +1173,7 @@ def _pair(text: str, default: str) -> tuple[str, str]:
 
 def config_from_report(report: Mapping) -> dict:
     """What a daily report of the service says of its configuration, as the
-    options of this tool: ``{grid, grid_export, pv, battery, extra_grid,
+    options of this tool: ``{grid, grid_export, pv, battery, house, extra_grid,
     extra_pv, submeter, estimated, switch}``. The meters and the devices
     come from its ``config`` block (the devices whose role is ``submeter``
     or ``estimated``, by their power sensor), the switched loads from its
@@ -1186,6 +1186,7 @@ def config_from_report(report: Mapping) -> dict:
         "grid_export": c.get("grid_export_entity"),
         "pv": c.get("pv_entity"),
         "battery": c.get("battery_entity"),
+        "house": c.get("house_entity"),
         "extra_grid": list(c.get("extra_grid_entities") or []),
         "extra_pv": list(c.get("extra_pv_entities") or []),
         "submeter": [f"{t['power_entity']}={t['name']}" for t in tracked if t.get("role") == "submeter"],
@@ -1203,7 +1204,7 @@ def apply_report(args: argparse.Namespace, report: Mapping) -> None:
     a meter given on the command line wins, the devices and the switched
     loads given there are added to the report's."""
     found = config_from_report(report)
-    for key in ("grid", "grid_export", "pv", "battery"):
+    for key in ("grid", "grid_export", "pv", "battery", "house"):
         if getattr(args, key, None) is None:
             setattr(args, key, found[key])
     args.extra_grid, args.extra_pv = found["extra_grid"], found["extra_pv"]
@@ -1222,6 +1223,7 @@ def build_config(args: argparse.Namespace) -> AnalysisConfig:
         extra_grid_entities=list(getattr(args, "extra_grid", None) or []),
         extra_pv_entities=list(getattr(args, "extra_pv", None) or []),
         battery_entity=getattr(args, "battery", None),
+        house_entity=getattr(args, "house", None),
         submeters=submeters,
         switched_loads=[
             SwitchedLoadConfig(entity, entity, (state,))
@@ -1248,6 +1250,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--grid", help="grid power sensor (signed, or the import)")
     ap.add_argument("--grid-export", help="export power sensor, when the grid has two")
     ap.add_argument("--pv", help="solar power sensor")
+    ap.add_argument("--house", help="meter of the house itself (#97): the curve comes from it")
     ap.add_argument(
         "--submeter", action="append", default=[], metavar="ENTITY[=NAME]", help="measured device"
     )

@@ -9,9 +9,13 @@ import sys
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "energy_mapper" / "app"))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from energy_config import derive  # noqa: E402
-from nilm_core import AnalysisConfig, analyze  # noqa: E402
+from nilm_core import AnalysisConfig, analyze, replay  # noqa: E402
+from nilm_core.steps import CONFIRMED  # noqa: E402
+from service import derive_options  # noqa: E402
+from synth import Compressor, Steady, cold_day  # noqa: E402
 
 DAY0 = 1_700_000_000.0  # any midnight will do: the analysis covers [DAY0, DAY0 + 1 day)
 HOUR = 3600.0
@@ -90,6 +94,134 @@ class HouseMeterTest(unittest.TestCase):
         cfg = AnalysisConfig(grid_entity=GRID, pv_entity=PV, battery_entity=BAT, house_entity=HOUSE)
         report = analyze(hist, cfg, DAY0, DAY0 + 24 * HOUR)
         self.assertEqual(report["quality"]["solar_held"], 0)
+
+
+def stable(report: dict) -> dict:
+    out = dict(report)
+    out.pop("generated_at")
+    out["quality"] = {k: v for k, v in report["quality"].items() if k != "compute_s"}
+    return out
+
+
+def small_day():
+    """A day with a fridge (about 95 W, 9 minutes every 43) and a television
+    (100 W from 20:00 to 22:00), as a plain installation sees it on its grid
+    meter, and as an installation with a battery does: the battery takes
+    over the house at 19:00, the grid meter reports it 40 s late, and the
+    house meter reads the same curve as the plain installation's grid meter."""
+    loads = [
+        Compressor(DAY0 - 3 * HOUR, DAY0 + 24 * HOUR, 100, 90, 540, 2040, seed=1),
+        Steady(DAY0 + 20 * HOUR, DAY0 + 22 * HOUR, 100.0),
+    ]
+    plain = cold_day(loads, day0=DAY0, seed=11)
+    curve = [(ts, float(v)) for ts, v in plain[GRID]]
+    swap = DAY0 + 19 * HOUR
+    hist = {
+        HOUSE: plain[GRID],
+        GRID: [(ts + 2, f"{v - (3000.0 if ts >= swap + 40 else 0.0):.1f}") for ts, v in curve],
+        BAT: [(ts + 3, "3000.0" if ts >= swap else "0.0") for ts, _ in curve],
+    }
+    return plain, hist
+
+
+class CurveReadersTest(unittest.TestCase):
+    """What reads the curve after the detector (the adaptive threshold #88,
+    the cold appliances #89, the long small uses #110) reads a house
+    meter's curve as it reads a grid meter's."""
+
+    KEYS = ("activations", "small_uses", "cold", "signatures", "cycles", "known_loads", "max_house_w")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.plain_hist, cls.hist = small_day()
+        opts = {"adaptive_threshold": True, "cold_appliances": True}
+        cls.plain = analyze(cls.plain_hist, AnalysisConfig(grid_entity=GRID, **opts), DAY0, DAY0 + 24 * HOUR)
+        cls.cfg = AnalysisConfig(grid_entity=GRID, battery_entity=BAT, house_entity=HOUSE, **opts)
+        cls.report = analyze(cls.hist, cls.cfg, DAY0, DAY0 + 24 * HOUR)
+
+    def test_the_day_has_something_to_find(self):
+        self.assertTrue([u for u in self.plain["small_uses"] if u.get("long")])
+        self.assertTrue(self.plain["cold"])
+
+    def test_same_findings_as_on_a_grid_meter_with_the_same_curve(self):
+        for key in self.KEYS:
+            self.assertEqual(self.report[key], self.plain[key], key)
+        for key in ("steps", "low_steps", "samples"):
+            self.assertEqual(self.report["quality"][key], self.plain["quality"][key], key)
+        self.assertEqual(self.report["energy_kwh"]["house"], self.plain["energy_kwh"]["house"])
+
+    def test_without_the_house_meter_the_swap_is_in_the_curve(self):
+        cfg = AnalysisConfig(
+            grid_entity=GRID, battery_entity=BAT, adaptive_threshold=True, cold_appliances=True
+        )
+        rebuilt = analyze(self.hist, cfg, DAY0, DAY0 + 24 * HOUR)
+        self.assertGreater(rebuilt["max_house_w"], 3000)
+
+    def test_reactive_power_of_the_grid_meter_is_not_read(self):
+        """The reactive sensor is the grid meter's, the steps are the house
+        meter's (#112): not read, the report says why and is otherwise the
+        same."""
+        pf = "sensor.grid_power_factor"
+        hist = {**self.hist, pf: [(ts, "0.95") for ts, _ in self.hist[GRID]]}
+        for source, extra in (
+            ("power_factor", {"power_factor_entity": pf}),
+            ("reactive_power", {"reactive_entities": [pf]}),
+        ):
+            with self.subTest(source):
+                cfg = AnalysisConfig(**{**vars(self.cfg), **extra})
+                report = analyze(hist, cfg, DAY0, DAY0 + 24 * HOUR)
+                self.assertEqual(
+                    report["quality"].pop("reactive"),
+                    {"source": source, "usable": False, "reason": "house_meter"},
+                )
+                self.assertNotIn("reactive_var", repr(report))
+                self.assertEqual(stable(report), stable(self.report))
+
+
+class LiveHouseMeterTest(unittest.TestCase):
+    def events(self, cfg, hist):
+        return [e for e in replay(hist, cfg).events if e.state == CONFIRMED]
+
+    def test_a_cloud_does_not_mark_a_step_of_the_house_meter(self):
+        """A kettle starts while a cloud passes: with a house meter the
+        production is not in the curve, the step is not ``pv_moved`` (its
+        candidates are not penalised)."""
+        t_on = DAY0 + 600
+        ts = [DAY0 + 10 * i for i in range(150)]
+        hist = {
+            HOUSE: [(t, "2300" if t >= t_on else "300") for t in ts],
+            PV: [(t + 5, "0" if t >= t_on else "1500") for t in ts],
+            GRID: [(t + 2, "2300" if t >= t_on else "-1200") for t in ts],
+        }
+        cfg = AnalysisConfig(grid_entity=GRID, pv_entity=PV, house_entity=HOUSE)
+        (ev,) = self.events(cfg, hist)
+        self.assertEqual(round(ev.delta_w), 2000)
+        self.assertFalse(ev.pv_moved)
+        # grid + solar: the same step is in doubt, the production moved with it
+        rebuilt = self.events(AnalysisConfig(grid_entity=GRID, pv_entity=PV), hist)
+        self.assertTrue(rebuilt and all(e.pv_moved for e in rebuilt))
+
+
+class WithoutTheOptionTest(unittest.TestCase):
+    """Nothing changes for an installation that does not set ``house_entity``."""
+
+    def test_a_house_sensor_in_the_histories_is_not_read(self):
+        hist = battery_swap_day()
+        cfg = AnalysisConfig(
+            grid_entity=GRID, pv_entity=PV, battery_entity=BAT, adaptive_threshold=True, cold_appliances=True
+        )
+        self.assertNotIn(HOUSE, cfg.entities())
+        with_sensor = analyze(hist, cfg, DAY0, DAY0 + 24 * HOUR)
+        without = analyze({k: v for k, v in hist.items() if k != HOUSE}, cfg, DAY0, DAY0 + 24 * HOUR)
+        self.assertEqual(stable(with_sensor), stable(without))
+
+    def test_an_empty_option_is_no_house_meter(self):
+        self.assertNotIn("house_entity", derive_options({"house_entity": ""}))
+        self.assertNotIn("house_entity", derive_options({}))
+        states = [_state(GRID), _state(HOUSE)]
+        registry = [{"entity_id": e["entity_id"], "device_id": None, "platform": "test"} for e in states]
+        for options in ({"grid_entity": GRID}, {"grid_entity": GRID, "house_entity": ""}):
+            self.assertIsNone(derive(None, states, registry, options).config.house_entity)
 
 
 def _state(entity_id, value="500"):

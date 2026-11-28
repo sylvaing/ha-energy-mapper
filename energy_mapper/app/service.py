@@ -524,7 +524,8 @@ class Analyzer:
         grid = [ts for ts, _ in parse_numeric(histories.get(timeline, [])) if ts < end]
         in_day = [ts for ts in grid if ts >= start]
         if not in_day:
-            raise AnalysisError("no_data", f"{day}: no grid data in the recorder")
+            meter = "house meter" if cfg.house_entity else "grid"
+            raise AnalysisError("no_data", f"{day}: no {meter} data in the recorder")
         if min(grid) > start + MAX_START_GAP_S:
             raise AnalysisError("partial_day", f"{day}: the recorder history starts after midnight")
         tz = ctx.tz

@@ -24,6 +24,7 @@ from .quality import meter_quality
 from .reactive import (
     POWER_FACTOR,
     REACTIVE,
+    REACTIVE_POWER,
     Reactive,
     ReactiveConfig,
     Steady,
@@ -640,6 +641,15 @@ def reactive_of(histories: dict, config: AnalysisConfig, samples: list) -> React
     def series(entity):
         return scaled(parse_numeric(histories.get(entity, [])), config.scales.get(entity, 1.0))
 
+    source = (
+        REACTIVE_POWER if config.reactive_entities else POWER_FACTOR if config.power_factor_entity else None
+    )
+    if source and config.house_entity:
+        # the sensor is the grid meter's, the steps are the house meter's
+        # (#97): with a battery or an inverter between the two, a step of the
+        # house is not a step of the grid, and the two meters do not report
+        # together. No reactive step is better than a wrong one
+        return Reactive(source, cfg=config.reactive, reason="house_meter")
     if config.reactive_entities:
         return from_reactive_power(
             [s.ts for s in samples],

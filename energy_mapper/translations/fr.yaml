@@ -58,6 +58,7 @@ configuration:
       et de l'onduleur solaire, par exemple à l'entrée du tableau électrique).
       La courbe de la maison vient alors de lui au lieu de réseau + solaire +
       batterie, toujours lus pour les totaux du jour et les heures solaires.
+      Tous les sous-compteurs retirés doivent être en aval de lui.
   submeters:
     name: Sous-compteurs
     description: >-

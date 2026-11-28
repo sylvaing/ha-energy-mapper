@@ -376,7 +376,15 @@ flowchart TD
   threshold, and the peaks' breakdown. Meters polled at different instants (a cloud
   battery, a late inverter) then make no false step, so the solar doubt (§ 4.2,
   `hold_doubtful` / `SolarHold`) and `slow_solar_meter` are off; an unknown PV no longer
-  makes the house unknown. `derive()` drops a `house_entity` absent from the states
+  makes the house unknown. For the same reason the live detector marks no step `pv_moved`
+  (§ 9). What reads the curve after the detector (the small uses, the cold appliances,
+  § 4.12–4.14) reads this one unchanged; the night threshold and the cold appliances' quiet
+  hours still follow the production, although it no longer disturbs the curve (kept as it
+  is: lifting it is a separate, measured change). The reactive power (§ 4.15) is the grid
+  meter's while the steps are the house meter's: it is not read (`quality.reactive`:
+  `usable` false, `reason: "house_meter"`). The meter must sit upstream of every sub-meter
+  subtracted from it; nothing can check that. `derive()` still needs a grid power sensor
+  (`no_grid` otherwise), and drops a `house_entity` absent from the states
   (finding `unavailable`), back to grid + PV + battery. `SampleBuilder` follows the same
   rule (the night and live samples stay equal, tested).
 - **Unavailable sources**: PV keeps its last value for 5 minutes, then counts 0 if it was
