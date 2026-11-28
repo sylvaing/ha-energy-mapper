@@ -263,7 +263,9 @@ electronic power supply gives some back. `reactive_power` (add-on 0.20.0+,
 - **Nothing to configure about it.** Percent or fraction, its rounding, and
   which sign means inductive are read from its values. A power factor whose
   sign does not tell inductive from capacitive (always positive, or the sign
-  of the direction of the power) is not used; nor is the apparent power.
+  of the direction of the power) is not used; nor is the apparent power. A
+  house that never exports and stays capacitive (or inductive) a whole day
+  gives nothing to tell either: it is not read on that day.
 - **What it changes.** Two small power changes are no longer put together
   when their reactive power differs: the small uses are paired better, a
   cold appliance no longer takes the steps of another appliance of its

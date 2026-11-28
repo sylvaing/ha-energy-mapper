@@ -26,9 +26,19 @@ read from its values:
 * **the sign**: which sign is inductive does not matter, the engine only
   compares reactive steps with each other. What matters is that the sign
   tells the two apart at all: some meters give the power factor the sign
-  of the active power (negative when exporting), or none. The sign is the
-  reactive power's when both signs are seen while the active power keeps
-  its own. Otherwise only the size of the reactive power is known, its
+  of the active power (negative when exporting), or none. Such a sign has
+  one relation to the sign of the active power, always; the reactive
+  power's has both: the house is inductive at times and capacitive at
+  others while it imports, or keeps its side whether it imports or
+  exports (:func:`sign_is_reactive`). Only the readings whose sign says
+  something count: not those at about 100 % (the sign is noise there), nor
+  those where the active power is near zero or changes sign (the two
+  sensors may be from different instants). The rarer relation must be seen
+  on 20 readings and 0.2 % of them: a meter whose sign is the active
+  power's shows none, the reference installation 0.4 % on a day without
+  export and 4 to 19 % on the others. A house that never exports and never
+  changes side cannot be told from a meter without a sign, and is not
+  read. Otherwise only the size of the reactive power is known, its
   step changes sign whenever the house goes from inductive to capacitive,
   and the power factor is **not used** (:attr:`Reactive.usable` false): no
   reactive step is better than a wrong one. The apparent power has the
@@ -89,9 +99,15 @@ class ReactiveConfig:
     # uncertainties, or this share of the larger one
     tol_var: float = 20.0
     tol_share: float = 0.15
-    # the sign of a power factor is the reactive power's when its rarer sign
-    # is seen on at least this many readings, the active power keeping its own
-    min_sign_readings: int = 5
+    # the sign of a power factor is the reactive power's when both relations
+    # between it and the sign of the active power are seen (sign_is_reactive):
+    # the rarer one on this many readings, and this share of those that say
+    # something. A reading says something when the power factor is this many
+    # steps of its rounding under 1 and the active power at least this (W)
+    min_sign_readings: int = 20
+    min_sign_share: float = 0.002
+    sign_steps: float = 2.0
+    sign_power_w: float = 50.0
     default_resolution: float = 0.01  # of a power factor that is not rounded at all
     # with a solar meter, a reactive step is measured where the panels
     # produce nothing; with this, also where their production is steady
@@ -131,18 +147,56 @@ def resolution_of(values: Iterable[float], default: float | None = None) -> floa
     return default if default is not None else 1e-6
 
 
-def sign_is_reactive(pairs: Iterable[tuple[float, float]], cfg: ReactiveConfig = REACTIVE) -> bool:
-    """Whether the sign of a power factor is the reactive power's:
-    ``pairs`` are ``(active power, power factor)`` readings, and both signs
-    of the power factor are seen while the active power keeps one sign."""
-    counts = {(p > 0, f > 0): 0 for p in (True, False) for f in (True, False)}
-    for p, f in pairs:
-        if p and f:
-            counts[(p > 0, f > 0)] += 1
-    return any(
-        min(counts[(importing, True)], counts[(importing, False)]) >= cfg.min_sign_readings
-        for importing in (True, False)
-    )
+def sign_evidence(
+    pairs: Sequence[tuple[float, float]], resolution: float, cfg: ReactiveConfig = REACTIVE
+) -> tuple[int, int]:
+    """``(readings, against)``: the readings of ``pairs`` (``(active power,
+    power factor)``, in time order, the power factor as a fraction) whose
+    sign says something, and how many of them have the rarer of the two
+    relations between the sign of the power factor and the sign of the
+    active power (the same, or opposite). A reading says something when
+
+    * the power factor is at least ``sign_steps`` steps of its rounding
+      under 1 (at about 100 % its sign is noise);
+    * the active power is at least ``sign_power_w`` (near zero, neither
+      sign is known);
+    * the active power has the same sign, and is that large, at the reading
+      before and at the reading after: around a zero crossing the two
+      sensors may be from different instants."""
+    limit = 1.0 - cfg.sign_steps * resolution
+    floor = cfg.sign_power_w
+    same = opposite = 0
+    for k in range(1, len(pairs) - 1):
+        p, f = pairs[k]
+        if not f or abs(f) > limit or abs(p) < floor:
+            continue
+        before, after = pairs[k - 1][0], pairs[k + 1][0]
+        if min(before * p, after * p) <= 0 or min(abs(before), abs(after)) < floor:
+            continue
+        if (p > 0) == (f > 0):
+            same += 1
+        else:
+            opposite += 1
+    return same + opposite, min(same, opposite)
+
+
+def sign_is_reactive(
+    pairs: Sequence[tuple[float, float]], resolution: float = 0.01, cfg: ReactiveConfig = REACTIVE
+) -> bool:
+    """Whether the sign of a power factor is the reactive power's.
+
+    A power factor that takes the sign of the active power (negative when
+    exporting), or its opposite (a clamp the wrong way round), or none, has
+    one relation to the sign of the active power, always. The sign is the
+    reactive power's when both relations are seen (:func:`sign_evidence`):
+    the rarer one on at least ``min_sign_readings`` readings and
+    ``min_sign_share`` of those that say something. That is a house that
+    is inductive at times and capacitive at others while importing, or one
+    that keeps its side while it imports and while it exports. A house
+    that never exports and never changes side cannot be told from a meter
+    without a sign: it is not read."""
+    readings, against = sign_evidence(pairs, resolution, cfg)
+    return against >= max(cfg.min_sign_readings, cfg.min_sign_share * readings)
 
 
 class Reactive:
@@ -159,12 +213,15 @@ class Reactive:
         cfg: ReactiveConfig = REACTIVE,
         reason: str | None = None,
         resolution: float | None = None,
+        sign: tuple[int, int] | None = None,
     ):
         self.source = source
         self.ts, self.q, self.hw = list(ts), list(q), list(hw)
         self.cfg = cfg
         self.reason = reason
         self.resolution = resolution
+        # a power factor: the readings whose sign says something, and those of the rarer relation
+        self.sign = sign
 
     @property
     def usable(self) -> bool:
@@ -271,8 +328,9 @@ def from_power_factor(
     ts = [t for t, _ in grid]
     held = _held(power_factor, ts, cfg.align_s)
     pairs = [(p, f / scale) for (_, p), f in zip(grid, held, strict=True) if f is not None]
-    if not sign_is_reactive(pairs, cfg):
-        return Reactive(POWER_FACTOR, cfg=cfg, reason="unsigned", resolution=res)
+    evidence = sign_evidence(pairs, res, cfg)
+    if not sign_is_reactive(pairs, res, cfg):
+        return Reactive(POWER_FACTOR, cfg=cfg, reason="unsigned", resolution=res, sign=evidence)
     q: list[float | None] = []
     hw: list[float] = []
     for (_, p), f in zip(grid, held, strict=True):
@@ -284,7 +342,7 @@ def from_power_factor(
         q.append(math.copysign(_q_of(p, f), f))
         # what half a step of the rounding moves it by, on each side
         hw.append((_q_of(p, max(abs(f) - res / 2, res / 4)) - _q_of(p, abs(f) + res / 2)) / 2)
-    return Reactive(POWER_FACTOR, ts, q, hw, cfg, resolution=res)
+    return Reactive(POWER_FACTOR, ts, q, hw, cfg, resolution=res, sign=evidence)
 
 
 def from_reactive_power(

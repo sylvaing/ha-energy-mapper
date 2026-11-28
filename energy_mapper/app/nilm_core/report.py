@@ -673,6 +673,9 @@ def _reactive_quality(reactive: Reactive, steps: list[Step], start: float, end: 
         out["reason"] = reactive.reason
     if reactive.resolution is not None:
         out["resolution"] = round(reactive.resolution, 6)
+    if reactive.sign is not None:
+        # a power factor: what told (or did not tell) that its sign is the reactive power's
+        out["sign_readings"], out["sign_against"] = reactive.sign
     if reactive.usable:
         out["steps"] = sum(1 for s in day if s.reactive is not None)
         out["low_steps"] = sum(1 for s in day if s.low and s.reactive is not None)

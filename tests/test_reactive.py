@@ -150,11 +150,20 @@ class PowerFactorTest(unittest.TestCase):
     def test_next_to_a_big_load_it_is_not_measured(self):
         """The rounding of the power factor is worth more than the step
         when the house draws 3 kW."""
-        grid, pf = self.house(base_w=3000.0)
-        r = rx.from_power_factor(grid, pf)
+        quiet, _ = self.house()  # what tells that the sign is the reactive power's
+        busy = grid_of([(3000, 3600, 3000.0), (3600, 4200, 3100.0), (4200, 4800, 3000.0)])
+        grid = quiet + busy
+
+        def q_at(t):
+            if t >= 3000:
+                return -300.0 + (-40.0 if 3600 <= t < 4200 else 0.0)
+            return -300.0 + (-40.0 if 600 <= t < 1200 else 0.0) + (700.0 if 1800 <= t < 2100 else 0.0)
+
+        r = rx.from_power_factor(grid, pf_of(grid, q_at))
         self.assertTrue(r.usable)
-        self.assertIsNone(r.change(600, 30, 100))
-        step = Step(600.0, 100.0, 3000.0, 3100.0, low=True)
+        self.assertIsNotNone(r.change(600, 30, 100))  # the same load while the house draws 300 W
+        self.assertIsNone(r.change(3600, 30, 100))
+        step = Step(3600.0, 100.0, 3000.0, 3100.0, low=True)
         self.assertEqual(r.measure([step], 30), 0)
         self.assertIsNone(step.reactive)
 
@@ -184,6 +193,71 @@ class PowerFactorTest(unittest.TestCase):
         self.assertAlmostEqual(
             mirrored.change(600, 30)[0], -rx.from_power_factor(grid, pf).change(600, 30)[0]
         )
+
+    def solar_house(self):
+        """Two hours: importing 400 W, then exporting 600 W, back and forth
+        every ten minutes (clouds), the house capacitive throughout."""
+        grid = grid_of([(k * 600.0, (k + 1) * 600.0, 400.0 if k % 2 == 0 else -600.0) for k in range(12)])
+        return grid, pf_of(grid, lambda t: -300.0)
+
+    def test_the_sign_of_the_active_power_with_readings_from_another_instant(self):
+        """A power factor that takes the sign of the active power, each
+        reading held from the one before: at every zero crossing of the
+        grid power one reading has the wrong sign. Not the reactive power's."""
+        grid, pf = self.solar_house()
+        of_power = [(t, abs(f) if p > 0 else -abs(f)) for (t, f), (_, p) in zip(pf, grid, strict=True)]
+        late = [(t, of_power[max(k - 1, 0)][1]) for k, (t, _) in enumerate(of_power)]
+        pairs = [(p, f / 100) for (_, p), (_, f) in zip(grid, late, strict=True)]
+        # 11 crossings: 11 readings against, more than the 5 that were once enough
+        self.assertEqual(sum(1 for p, f in pairs if (p > 0) != (f > 0)), 11)
+        self.assertEqual(rx.sign_evidence(pairs, 0.01)[1], 0)
+        r = rx.from_power_factor(grid, late)
+        self.assertEqual((r.usable, r.reason), (False, "unsigned"))
+        self.assertEqual(r.sign[1], 0)
+        # the same clamp the wrong way round: the opposite sign, always
+        self.assertFalse(rx.from_power_factor(grid, [(t, -f) for t, f in late]).usable)
+        # the real thing: capacitive whether it imports or exports
+        real = rx.from_power_factor(grid, pf)
+        self.assertTrue(real.usable)
+        self.assertGreater(real.sign[1], 300)
+
+    def test_sign_flips_at_about_100_percent_are_not_enough(self):
+        """Next to a 3 kW heater the power factor is 99 or 100 % and its
+        sign is noise: fifty such readings tell nothing."""
+        grid = grid_of([(0, 3000, 300.0), (3000, 3500, 3300.0), (3500, 6000, 300.0)])
+        pf = pf_of(grid, lambda t: -300.0)
+        self.assertEqual({f for (t, f) in pf if 3000 <= t < 3500}, {-100.0})
+        noisy = [(t, -f if 3000 <= t < 3500 and int(t) % 20 == 0 else f) for t, f in pf]
+        self.assertEqual(sum(1 for _, f in noisy if f > 0), 25)
+        r = rx.from_power_factor(grid, noisy)
+        self.assertEqual((r.usable, r.reason, r.sign[1]), (False, "unsigned", 0))
+        # nor a few readings while the active power is near zero
+        grid = grid_of([(0, 3000, 300.0), (3000, 3500, 20.0), (3500, 6000, 300.0)])
+        pf = pf_of(
+            grid, lambda t: -300.0 if not 3000 <= t < 3500 else (300.0 if int(t) % 20 == 0 else -300.0)
+        )
+        self.assertFalse(rx.from_power_factor(grid, pf).usable)
+
+    def test_a_share_of_the_readings_not_a_handful(self):
+        grid = grid_of([(0, 90000, 300.0)])  # 9000 readings
+
+        def house(seconds):  # inductive for that long, capacitive the rest of the day
+            return pf_of(grid, lambda t: 300.0 if 40000 <= t < 40000 + seconds else -300.0)
+
+        self.assertFalse(rx.from_power_factor(grid, house(100)).usable)  # 10 readings: too few
+        self.assertTrue(rx.from_power_factor(grid, house(300)).usable)  # 30 readings, 0.3 %
+        long = grid_of([(0, 300000, 300.0)])  # 30000 readings: 30 are 0.1 % of them
+        few = pf_of(long, lambda t: 300.0 if 40000 <= t < 40300 else -300.0)
+        self.assertFalse(rx.from_power_factor(long, few).usable)
+
+    def test_a_house_that_never_changes_side_is_not_read(self):
+        """Capacitive all day and never exporting: nothing tells its meter
+        from one without a sign."""
+        grid = grid_of([(0, 6000, 300.0), (6000, 6600, 400.0), (6600, 9000, 300.0)])
+        r = rx.from_power_factor(grid, pf_of(grid, lambda t: -300.0))
+        self.assertEqual((r.usable, r.reason), (False, "unsigned"))
+        self.assertEqual(r.sign[1], 0)
+        self.assertGreater(r.sign[0], 800)  # though nearly every reading says something
 
     def test_no_reading(self):
         grid, _ = self.house()
@@ -286,6 +360,9 @@ class PairingTest(unittest.TestCase):
         self.assertEqual((q["source"], q["usable"], q["resolution"]), ("power_factor", True, 0.01))
         self.assertGreater(q["low_steps"], 0.9 * self.report["quality"]["low_steps"])
         self.assertGreaterEqual(q["steps"], q["low_steps"])
+        # the readings that told its sign is the reactive power's: the quarter of an hour of the pump
+        self.assertGreater(q["sign_readings"], 5000)
+        self.assertAlmostEqual(q["sign_against"], 90, delta=5)
 
     def test_a_long_use_keeps_its_reactive_power(self):
         report = report_of([fridge(), tv(), pump()], config(cold=True))

@@ -12,7 +12,10 @@
   power in var, else its power factor), or named with `reactive_entity`.
   Its unit, its rounding and its sign convention are read from its values;
   a power factor whose sign does not tell inductive from capacitive is not
-  used, and the report says so (`quality.reactive`).
+  used, and the report says so (`quality.reactive`). The sign is trusted
+  only when it is seen both with and against the sign of the active power,
+  on 20 readings and 0.2 % of those that say something (not at about 100 %,
+  not near zero power, not around a change of direction of the grid power).
 - Small uses: an on-step and an off-step whose reactive steps disagree are
   no longer paired (the off-step of a compressor no longer closes a
   television of its power). Cold appliances: a step of another reactive
