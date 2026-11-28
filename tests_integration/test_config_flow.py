@@ -455,11 +455,14 @@ def _no_setup():
 def test_reactive_power_settings() -> None:
     """The reactive power (#112): its sensor is stored only when it is not
     the one the add-on found, and nothing of it goes to an older add-on."""
-    form = {"thresholds": {"reactive_power": True, "reactive_entity": "sensor.other_power_factor"}}
-    assert settings_from_form(form, addon_settings()) == {
-        "reactive_power": True,
-        "reactive_entity": "sensor.other_power_factor",
-    }
+    chosen = {"reactive_power": True, "reactive_entity": "sensor.other_power_factor"}
+
+    def form(addon: dict) -> dict:
+        values = suggested_values(addon)  # the form as shown, the two fields changed
+        values["thresholds"] = {**values["thresholds"], **chosen}
+        return values
+
+    assert settings_from_form(form(addon_settings()), addon_settings()) == chosen
     old = addon_settings()
     old["defaults"] = {k: v for k, v in DEFAULTS.items() if k != "reactive_power"}
-    assert settings_from_form(form, old) == {}
+    assert settings_from_form(form(old), old) == {}
