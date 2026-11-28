@@ -26,6 +26,7 @@ from ha_client import HAError
 from nilm_core import analyze, parse_numeric
 from nilm_core.correlation import CorrelationConfig
 from nilm_core.correlation import suggest as correlate
+from nilm_core.groundtruth import runs_of
 from nilm_core.quality import visible_w
 from nilm_core.registry import (
     Matcher,
@@ -68,8 +69,9 @@ from suggest import (
     public_candidates,
     unrecorded,
 )
-from teaching import GROUND_TRUTH_KEY, STATE, day_state_truth, day_truth, program_signatures
+from teaching import GROUND_TRUTH_KEY, STATE, day_state_truth, day_truth, program_signatures, watch_of
 from teaching import apply as apply_teaching
+from teaching import attach as attach_taught
 from teaching import status as teaching_status
 
 _LOGGER = logging.getLogger(__name__)
@@ -536,9 +538,15 @@ class Analyzer:
         cfg.cold_models = cold_models(registry) if cfg.cold_config() is not None else []
         # the long small uses that came back (#110): activations of their signature today
         cfg.small_models = small_models(registry) if cfg.adaptive_threshold else []
-        report = analyze(
-            histories, cfg, start, end, local_hour=lambda ts: dt.datetime.fromtimestamp(ts, tz).hour
-        )
+        # the small appliances a plug is teaching (#80): observed on the house curve
+        cfg.taught_watch = self._taught_watch(cfg, histories, start, end, day, ctx)
+        try:
+            report = analyze(
+                histories, cfg, start, end, local_hour=lambda ts: dt.datetime.fromtimestamp(ts, tz).hour
+            )
+        finally:
+            cfg.taught_watch = []  # the self-test's hidden analyses do not observe
+        watched = report.pop("taught", None)
         findings = (
             ctx.derived.findings
             + tracking_gaps(report, ctx.derived.tracked, histories)
@@ -547,6 +555,7 @@ class Analyzer:
         )
         truth = self._ground_truth(cfg, histories, start, end, set(ctx.derived.teachers), report, ctx)
         if truth:
+            attach_taught(truth, watched)
             report[GROUND_TRUTH_KEY] = truth
         report.update(
             {
@@ -616,6 +625,31 @@ class Analyzer:
                 (ts, None if v is None else v * scale) for ts, v in parse_numeric(histories.get(entity, []))
             ]
             out.append(day_truth(appliance["key"], entity, points, start, end))
+        return out
+
+    def _taught_watch(self, cfg, histories, start: float, end: float, day: dt.date, ctx: Context) -> list:
+        """What the analysis must observe for the plugs that teach a small
+        appliance (#80, :func:`teaching.watch_of`): only with the adaptive
+        threshold, and for the plugs whose runs of the day are under the
+        smallest step tracked."""
+        if not cfg.adaptive_threshold:
+            return []
+        out = []
+        summaries = None
+        for appliance, teacher in teachers(self.appliances):
+            entity = teacher["entity_id"]
+            if teacher.get("mode") == STATE or entity not in ctx.derived.teachers:
+                continue
+            scale = cfg.scales.get(entity, 1.0)
+            points = [
+                (ts, None if v is None else v * scale) for ts, v in parse_numeric(histories.get(entity, []))
+            ]
+            runs = [r for r in runs_of(points, start, end)[0] if r.power_w < cfg.smallest_step_w()]
+            if not runs:
+                continue
+            if summaries is None:
+                summaries = self.store.summaries_all()
+            out.append(watch_of(appliance, runs, summaries, day.isoformat(), points))
         return out
 
     # -- nightly self-test (#15) ------------------------------------------------
@@ -756,6 +790,7 @@ class Analyzer:
                     self.smallest_step_w,
                     self.registry_config,
                     visible_w=self.visible_w(summaries),
+                    adaptive=bool(self.options.get("adaptive_threshold")),
                 )
                 for a, _ in teachers(self.appliances)
             ]
@@ -779,6 +814,7 @@ class Analyzer:
                 self.smallest_step_w,
                 self.registry_config,
                 self.visible_w(summaries),
+                adaptive=bool(self.options.get("adaptive_threshold")),
             )
             # the other programmes of a connected appliance (#79)
             others = program_signatures(appliance, learned, registry, self.clock(), self.registry_config)

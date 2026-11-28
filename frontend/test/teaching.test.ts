@@ -176,3 +176,68 @@ test("teachingLines of a connected appliance (#79)", () => {
     "The programme (Dryer programme) is not kept by the recorder of Home Assistant: one signature is learned for all programmes. Record it to learn one per programme.",
   ]);
 });
+
+// a small appliance (#80): under the smallest appliance tracked, searched with what the curve shows of it
+const TV_LEARNED = { ...status().learned!, band: "long", power_w: 93, duration_s: 7200, recognisable: false, visible: true };
+const TEMPLATE = { power_w: 100, on_w: 101.4, off_w: 98.6, tol_w: 12, min_s: 2700, max_s: 16200, reactive_var: -38.6, runs: 6, seen: 5, both: 4 };
+const BAR = { min_uses: 5, recall: 0.7, precision: 0.8 };
+const smallEvaluation = (found: number, correct: number, detections: number) => ({
+  uses: 6,
+  found,
+  detections,
+  correct,
+  precision: detections ? correct / detections : null,
+  recall: found / 6,
+  f1: null,
+  energy_ratio: 1,
+  inside_ratio: 0.92,
+  outside_ratio: detections ? (detections - correct) / detections : 0,
+});
+const tv = (small: TeachingStatus["small"]): TeachingStatus =>
+  status({ learned: TV_LEARNED, signature: null, evaluation: small?.evaluation ?? null, small });
+const smallState = (s: TeachingStatus) => teachState(listing([s]), OVEN) as Extract<ReturnType<typeof teachState>, { kind: "learning" }>;
+
+test("a small appliance: Finish only once its searches pass the bar", () => {
+  const waiting = tv({ state: "learning", template: null, observed: 2, seen: 1, evaluated_days: 0, evaluation: null, bar: BAR });
+  assert.equal(smallState(waiting).blocker, "small_learning");
+  assert.deepEqual(teachingLines(smallState(waiting), t, info, (k) => k), [
+    "6 days · 5 uses seen",
+    "Learned: 93 W appliance, ~2 h",
+    t("teach_small_experimental", { power: "93 W" }),
+    "The curve showed 1 of 2 uses so far; it is searched for once it showed three.",
+  ]);
+  const learning = tv({ state: "learning", template: TEMPLATE, observed: 6, seen: 5, evaluated_days: 1, evaluation: { ...smallEvaluation(2, 2, 2), uses: 2 }, bar: BAR });
+  const lines = teachingLines(smallState(learning), t, info, (k) => k);
+  assert.equal(lines[3], "On the curve: about +101 W at its start and −99 W at its end (5 of 6 uses seen). Reactive power: -39 var.");
+  assert.equal(lines[4], "Searched on the days after: 2 of 2 uses found, 2 of 2 detections right; 92 % of its energy found, 0 % that is not its own.");
+  assert.equal(lines[5], "Finish is offered once 5 uses have been searched for (2 so far) and enough of them are found.");
+  const ready = tv({ state: "ready", template: TEMPLATE, observed: 9, seen: 8, evaluated_days: 4, evaluation: smallEvaluation(6, 6, 6), bar: BAR });
+  assert.equal(smallState(ready).blocker, null);
+  assert.equal(teachingLines(smallState(ready), t, info, (k) => k).at(-1), t("teach_small_ready"));
+  // ready, but its signature belongs to another appliance
+  const owned = { ...ready, conflict: { id: "taught-100w", appliance: HEATER.key } };
+  assert.equal(smallState(owned).blocker, "conflict");
+  assert.equal(teachingLines(smallState(owned), t, info, () => HEATER.name).at(-1), "This signature already belongs to Water heater.");
+});
+
+test("a small appliance the curve cannot tell: keep the plug", () => {
+  const noReactive = { ...TEMPLATE, reactive_var: null };
+  const unreliable = tv({ state: "unreliable", template: noReactive, observed: 9, seen: 9, evaluated_days: 4, evaluation: smallEvaluation(6, 6, 12), bar: BAR });
+  assert.equal(smallState(unreliable).blocker, "small_unreliable");
+  const lines = teachingLines(smallState(unreliable), t, info, (k) => k);
+  assert.match(lines[3], /Its reactive power is not read: nothing tells it from another appliance of the same power\.$/);
+  assert.match(lines[4], /6 of 12 detections right; 92 % of its energy found, 50 % that is not its own\.$/);
+  assert.equal(lines[5], t("teach_small_unreliable", { recall: "70 %", precision: "80 %" }));
+  assert.match(lines[5], /Keep the plug as a sub-meter/);
+  const unseen = tv({ state: "unseen", template: null, observed: 8, seen: 1, evaluated_days: 0, evaluation: null, bar: BAR });
+  assert.equal(smallState(unseen).blocker, "small_unseen");
+  assert.deepEqual(teachingLines(smallState(unseen), t, info, (k) => k).slice(2), [
+    t("teach_small_experimental", { power: "93 W" }),
+    t("teach_small_unseen"),
+  ]);
+  const fr = teachingLines(smallState(unreliable), translator("fr"), localeInfo(undefined, "fr", "UTC"), (k) => k);
+  assert.match(fr[5], /Gardez la prise comme sous-compteur/);
+  // before add-on 0.22.0 (no `small`): as before
+  const old = status({ learned: TV_LEARNED, evaluation: null });
+  assert.equal(smallState(old).blocker, "too_small");
+});

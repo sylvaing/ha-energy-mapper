@@ -540,7 +540,11 @@ def _same(a: Activation, b: Activation, cfg: SmallConfig) -> bool:
 
 
 def pair_long(
-    edges: Sequence[Edge], level: Level, cfg: SmallConfig = SMALL, rcfg: rx.ReactiveConfig = rx.REACTIVE
+    edges: Sequence[Edge],
+    level: Level,
+    cfg: SmallConfig = SMALL,
+    rcfg: rx.ReactiveConfig = rx.REACTIVE,
+    taken: Sequence[Activation] = (),
 ) -> list[Activation]:
     """The long small uses two of ``edges`` make: every pair of an on-edge
     and a later off-edge of the same size, ``min_s`` to ``max_s`` apart,
@@ -549,7 +553,8 @@ def pair_long(
     are the same raised level seen twice (the steps of a compressor nothing
     follows, just before the on-step and just after the off-step, are a
     pair too), the shorter one is the one that says the least beyond what
-    the level shows. Their steps are ``used``."""
+    the level shows. Their steps are ``used``. Not those that are one of
+    ``taken`` (the uses of the taught appliances, found first)."""
     ups = [e for e in edges if e.delta > 0]
     downs = sorted((e for e in edges if e.delta < 0), key=lambda e: e.first)
     down_ts = [e.first for e in downs]
@@ -570,7 +575,7 @@ def pair_long(
         if u.used or d.used:
             continue
         use = _use(u.first, d.last, (u.size + d.size) / 2, u, d, (DETECTED, DETECTED))
-        if any(_same(use, other, cfg) for other in out):
+        if any(_same(use, other, cfg) for other in [*taken, *out]):
             continue
         u.take()
         d.take()
@@ -588,17 +593,20 @@ def find_stop(
     power_w: float,
     forward: bool,
     cfg: SmallConfig = SMALL,
+    near: float | None = None,
 ) -> tuple[float, str] | None:
     """Where the level raised by a step of ``power_w`` at ``ts`` stops:
     walking forwards from an on-step (backwards from an off-step), the last
     minute it is seen raised, and how that end is known: ``level`` (it
     stays back down after it) or, with ``open_end``, ``unknown`` (the
     level is not known for longer than ``hidden_gap_s`` beyond it). None
-    when the use cannot be kept (see the module)."""
+    when the use cannot be kept (see the module). ``near``: the floor on
+    the other side of the step when the caller knows it better than the
+    level there (a taught appliance, :mod:`.taught`)."""
     g = cfg.guard_s
-    if forward:
+    if near is None and forward:
         near = level.floor(ts - g - cfg.ref_s, ts - g, cfg.floor_q, cfg.min_ref)
-    else:
+    elif near is None:
         near = level.floor(ts + g, ts + g + cfg.ref_s, cfg.floor_q, cfg.min_ref)
     if near is None:
         return None
@@ -690,16 +698,21 @@ def long_uses(
     cfg: SmallConfig = SMALL,
     every: Sequence[Step] = (),
     rcfg: rx.ReactiveConfig = rx.REACTIVE,
+    first=None,
 ) -> tuple[list[Activation], Level]:
     """``(uses, level)``: the long small uses among ``steps`` (the free low
     steps, in time order), by start, and the level they were judged on.
     ``every``: every step of the analysis (those of the switched loads are
-    read)."""
+    read). ``first(edges, level)``: a search made before the blind one, on
+    the same edges and level (the taught appliances, :mod:`.taught`); the
+    uses it returns are among those returned, and the blind search does
+    not find them again."""
     level = level_of(points, acts, known, tracks, cfg, every)
     edges = edges_of(steps, cfg)
-    pairs = pair_long(edges, level, cfg, rcfg)
-    single = complete(edges, level, pairs, cfg)
-    return sorted([*pairs, *single], key=lambda a: a.start), level
+    taken = list(first(edges, level)) if first else []
+    pairs = pair_long(edges, level, cfg, rcfg, taken)
+    single = complete(edges, level, [*taken, *pairs], cfg)
+    return sorted([*taken, *pairs, *single], key=lambda a: a.start), level
 
 
 def how(a: Activation) -> str:
@@ -726,9 +739,14 @@ def model_of(
     the nearest within ``model_tol`` of its own power, or None. ``reactive``
     (#112): the reactive power of the use when it was measured; a signature
     that has another one (``reactive_var``) is not this use's, and of two
-    signatures as near in power, the nearest in reactive power is."""
+    signatures as near in power, the nearest in reactive power is. Never
+    the signature of a taught appliance (#80, one with a ``template``): its
+    uses are those its own search found (:mod:`.taught`), the others of
+    its power are another load's."""
     best, best_key = None, None
     for m in models:
+        if m.get("template"):
+            continue  # a taught appliance (#80): only the uses its own search found
         try:
             ref = float(m["power_w"])
             q = m.get("reactive_var")

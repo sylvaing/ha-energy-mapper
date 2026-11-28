@@ -26,6 +26,29 @@ already); each day keeps its runs measured from the house curve
 those of a measured device. A multi-phase appliance whose programme state is
 recorded learns one template per programme (:func:`program_signatures`).
 
+A **small appliance** (#80, with the adaptive threshold): one under the
+smallest step tracked that the curve can still show. Its steps are low
+steps, and it is a long small use (:mod:`nilm_core.small`): blind, the
+curve cannot tell it from the other loads of its power. So what is learned
+is what the **house curve** shows at the times the plug gives
+(:mod:`nilm_core.taught`), day after day:
+
+- each analysed day keeps, next to each run of the plug, what the curve
+  showed of it (``house``: its on-edge and off-edge, their reactive power,
+  the level) and what the template learned from the days **before** would
+  have found that day (``detections``; a rehearsal that changes nothing in
+  the analysis). :func:`watch_of` prepares it, :func:`attach` stores it;
+- :func:`small_status` learns the template from all the days and scores the
+  rehearsals against the plug: each day is judged with a template that had
+  not seen it. A use is found when one detection is that use (each covers
+  half of the other); a detection is right when the plug's runs cover half
+  of it. The energy of the detections is split in what lies inside the
+  plug's runs and what lies outside;
+- *Finish* (:func:`apply`) is refused until that score passes a bar
+  (:data:`SMALL_BAR`); then the appliance gets a signature of kind
+  ``small`` of its own, with the template, searched for specifically from
+  the next analysis. Under the bar the plug is better kept as a sub-meter.
+
 Pure (no I/O, no clock): the caller passes the summaries, the registry and
 ``now``.
 """
@@ -34,11 +57,15 @@ from __future__ import annotations
 
 import copy
 import math
+import statistics
 from collections.abc import Mapping, Sequence
 
 from nilm_core import cycles as mp
+from nilm_core import small as sm
+from nilm_core import taught as tg
 from nilm_core.groundtruth import (
     MULTIPHASE,
+    STEADY,
     GroundTruthConfig,
     Learned,
     Run,
@@ -54,6 +81,7 @@ from nilm_core.registry import (
     Matcher,
     RegistryConfig,
     expected_signature,
+    is_taught,
     nearest_signature,
 )
 
@@ -61,11 +89,23 @@ GROUND_TRUTH_KEY = "ground_truth"
 STATE = "state"  # a connected appliance's teacher: its operation state
 
 
+# a small appliance (#80) may be tracked from the curve once the rehearsals of
+# its template found this share of the plug's uses, with this share of right
+# detections, over at least this many uses. Precision first: a wrong use puts
+# another load's energy on the appliance, a missed one only leaves some of
+# its own in the rest; and under five uses a rate says nothing (as the
+# self-test's ``MIN_USES``)
+SMALL_BAR = {"min_uses": 5, "recall": 0.7, "precision": 0.8}
+# the states of a small appliance's learning
+LEARNING, READY, UNRELIABLE, UNSEEN = "learning", "ready", "unreliable", "unseen"
+
+
 class TeachingError(ValueError):
     """The learned signature cannot be linked. ``code``: ``not_learned`` (no
     use seen yet), ``not_recognisable`` (below the step threshold: the curve
-    cannot show it) or ``conflict`` (it belongs to another appliance,
-    ``signature_id``)."""
+    cannot show it), ``not_validated`` (a small appliance whose targeted
+    detection is not good enough yet, #80) or ``conflict`` (it belongs to
+    another appliance, ``signature_id``)."""
 
     def __init__(self, code: str, message: str, signature_id: str | None = None):
         super().__init__(message)
@@ -264,10 +304,13 @@ def status(
     config: RegistryConfig | None = None,
     gt_config: GroundTruthConfig | None = None,
     visible_w: float | None = None,
+    adaptive: bool = False,
 ) -> dict:
     """The learning status of a taught appliance: the days and uses seen,
     the learned signature, the registry signature it is, and the measured
-    recognition over the taught days."""
+    recognition over the taught days. ``adaptive``: the adaptive threshold
+    is on; an appliance under the smallest step tracked that the curve can
+    show is then learned as a small appliance (#80, ``small``)."""
     teacher = appliance["teacher"]
     key, entity = appliance["key"], teacher["entity_id"]
     days = truth_days(summaries, key, entity)
@@ -300,6 +343,27 @@ def status(
             program_recorded=_program_recorded(days) if teacher.get("program_entity") else None,
         )
     if learned is None:
+        return out
+    if is_small(learned, adaptive):
+        small = small_status(days)
+        sig = taught_signature(registry, key, entity)
+        owner = owner_of(sig, key)
+        if owner:
+            out["conflict"] = {"id": sig["id"], "appliance": owner}
+        linked = {s.get("id") for s in appliance.get("sources") or [] if s.get("type") == "signature"}
+        if sig is not None or small["template"] is not None:
+            out["signature"] = {
+                "id": sig["id"] if sig else small_id(registry, small["template"]["power_w"]),
+                "kind": sm.KIND,
+                "band": sm.BAND,
+                "power_w": sig.get("power_w") if sig else round(small["template"]["power_w"]),
+                "label": sig.get("label") if sig else None,
+                "in_registry": sig is not None,
+                "linked": bool(sig and sig["id"] in linked),
+            }
+        out["per_day"] = small.pop("per_day")
+        out["evaluation"] = small["evaluation"]
+        out["small"] = small
         return out
     sig = resolve(registry, learned, config)
     owner = owner_of(sig, key)
@@ -368,15 +432,22 @@ def apply(
     step_threshold_w: float = 300.0,
     config: RegistryConfig | None = None,
     visible_w: float | None = None,
+    adaptive: bool = False,
+    force: bool = False,
 ) -> tuple[dict, bool, dict]:
     """The signature to link to a taught appliance: ``(signature, created,
     learned)``. A new expected signature is added to ``registry`` (modified)
-    when it has none. Raises :class:`TeachingError`."""
+    when it has none. Raises :class:`TeachingError`. ``adaptive``: as
+    :func:`status`; a small appliance (#80) gets a signature of kind
+    ``small`` with its template once its targeted detection passes the bar
+    (``force``: whatever the score, for the benchmark)."""
     teacher = appliance["teacher"]
     days = truth_days(summaries, appliance["key"], teacher["entity_id"])
     learned = learn(_runs(days), step_threshold_w, visible_w=visible_w)
     if learned is None:
         raise TeachingError("not_learned", "no use of the appliance seen by its teacher yet")
+    if is_small(learned, adaptive):
+        return _apply_small(appliance, days, registry, learned, now, force)
     if not learned.recognisable:
         raise TeachingError(
             "not_recognisable",
@@ -455,3 +526,253 @@ def program_signatures(
             out.append((sig, True))
         taken.add(sig["id"])
     return out
+
+
+# ---------------------------------------------------------------------------
+# small appliances (#80)
+# ---------------------------------------------------------------------------
+def is_small(learned: Learned | None, adaptive: bool) -> bool:
+    """The learned appliance is a small one: steady, under the smallest
+    step tracked, above what the noise of the curve hides, and the adaptive
+    threshold (which keeps the low steps it is made of) is on."""
+    return bool(
+        adaptive
+        and learned is not None
+        and learned.kind == STEADY
+        and not learned.recognisable
+        and learned.visible
+    )
+
+
+def observations(days: Mapping[str, Mapping]) -> list[dict]:
+    """What the house curve showed of each run of the plug (``house``), over
+    the days analysed since it is recorded."""
+    return [
+        r["house"]
+        for gt in days.values()
+        for r in gt.get("runs") or []
+        if isinstance(r.get("house"), Mapping)
+    ]
+
+
+def watch_of(
+    appliance: Mapping,
+    runs: Sequence[Run],
+    summaries: Mapping[str, Mapping],
+    day: str,
+    points: Sequence[tuple[float, float | None]] = (),
+) -> dict:
+    """What the analysis of ``day`` must observe for a teaching plug
+    (``AnalysisConfig.taught_watch``): its ``runs`` of the day, with what
+    the plug's readings (``points``) say of their edges, and the template
+    learned from the stored days before it (None: not yet)."""
+    key, entity = appliance["key"], appliance["teacher"]["entity_id"]
+    earlier = {d: gt for d, gt in truth_days(summaries, key, entity).items() if d < day}
+    points = sorted(points)
+    return {
+        "key": key,
+        "runs": [tg.watched_run(r, points) for r in runs],
+        "template": tg.learn(observations(earlier)),
+    }
+
+
+def attach(truths: Sequence[dict], watched: Sequence[Mapping] | None) -> None:
+    """Store what the analysis observed (``report["taught"]``) in the
+    day's ground truths (modified): ``house`` next to each run, and the
+    rehearsal's ``detections`` when a template was rehearsed."""
+    by_key = {w.get("key"): w for w in watched or []}
+    for gt in truths:
+        w = by_key.get(gt.get("key"))
+        if w is None or gt.get("mode") == STATE:
+            continue
+        house = {(o["start"], o["end"]): o for o in w.get("observations") or []}
+        for r in gt.get("runs") or []:
+            o = house.get((r["start"], r["end"]))
+            if o is not None:
+                r["house"] = dict(o)
+        if w.get("detections") is not None:
+            gt["detections"] = [dict(d) for d in w["detections"]]
+
+
+def _shared(a0: float, a1: float, spans: Sequence[tuple[float, float]]) -> float:
+    return sum(max(0.0, min(a1, b1) - max(a0, b0)) for b0, b1 in spans)
+
+
+def evaluate_small(
+    runs: Sequence[Mapping],
+    detections: Sequence[Mapping],
+    covered: Sequence[tuple[float, float]],
+    usual_w: float | None = None,
+    same_power: float = tg.TAUGHT.same_power,
+    min_overlap: float = 0.5,
+) -> dict:
+    """The rehearsed detections of one day against the plug's runs.
+
+    The uses counted are the runs of the appliance's usual power (a run at
+    half its power is another mode of the appliance: the template is not
+    expected to find it, and a detection during it is not wrong). A use is
+    ``found`` when one detection is that use: each covers ``min_overlap``
+    of the other (a string of fragments, or a detection three times too
+    long, does not find it); it is ``covered`` when the detections cover
+    that share of it. A detection (inside the periods the plug reported) is
+    ``correct`` when the plug's runs cover that share of it. The energy of
+    the detections is split in what lies inside the plug's runs
+    (``inside_kwh``) and outside them (``outside_kwh``)."""
+    truth = [(float(r["start"]), float(r["end"])) for r in runs]
+    uses = [
+        r
+        for r in runs
+        if usual_w is None or abs(float(r.get("power_w") or 0.0) - usual_w) <= same_power * usual_w
+    ]
+    dets = []
+    for d in detections:
+        a, b = float(d["start"]), float(d["end"])
+        if b > a and _shared(a, b, covered) >= 0.5 * (b - a):
+            dets.append((a, b, float(d.get("power_w") or 0.0)))
+    found = covered_n = 0
+    for r in uses:
+        a, b = float(r["start"]), float(r["end"])
+        if any(
+            (o := max(0.0, min(b, y) - max(a, x))) >= min_overlap * (b - a) and o >= min_overlap * (y - x)
+            for x, y, _ in dets
+        ):
+            found += 1
+        if _shared(a, b, [(x, y) for x, y, _ in dets]) >= min_overlap * (b - a):
+            covered_n += 1
+    correct = sum(1 for x, y, _ in dets if _shared(x, y, truth) >= min_overlap * (y - x))
+    inside = sum(w * _shared(x, y, truth) for x, y, w in dets) / 3.6e6
+    total = sum(w * (y - x) for x, y, w in dets) / 3.6e6
+    return {
+        "uses": len(uses),
+        "found": found,
+        "covered": covered_n,
+        "missed": len(uses) - found,
+        "detections": len(dets),
+        "correct": correct,
+        "false": len(dets) - correct,
+        "truth_kwh": round(sum(float(r.get("energy_kwh") or 0.0) for r in runs), 4),
+        "detected_kwh": round(total, 4),
+        "inside_kwh": round(inside, 4),
+        "outside_kwh": round(max(total - inside, 0.0), 4),
+    }
+
+
+def merge_small(parts: Sequence[Mapping]) -> dict:
+    """:func:`evaluate_small` over several days, with the rates."""
+    counts = ("uses", "found", "covered", "missed", "detections", "correct", "false")
+    out: dict = {k: sum(int(p.get(k) or 0) for p in parts) for k in counts}
+    for k in ("truth_kwh", "detected_kwh", "inside_kwh", "outside_kwh"):
+        out[k] = round(sum(float(p.get(k) or 0.0) for p in parts), 3)
+    precision = out["correct"] / out["detections"] if out["detections"] else None
+    recall = out["found"] / out["uses"] if out["uses"] else None
+    f1 = None
+    if precision is not None and recall is not None:
+        f1 = 2 * precision * recall / (precision + recall) if precision + recall > 0 else 0.0
+    truth = out["truth_kwh"]
+    out.update(
+        precision=None if precision is None else round(precision, 3),
+        recall=None if recall is None else round(recall, 3),
+        f1=None if f1 is None else round(f1, 3),
+        energy_ratio=round(out["detected_kwh"] / truth, 3) if truth > 0 else None,
+        inside_ratio=round(out["inside_kwh"] / truth, 3) if truth > 0 else None,
+        outside_ratio=round(out["outside_kwh"] / truth, 3) if truth > 0 else None,
+    )
+    return out
+
+
+def small_status(days: Mapping[str, Mapping], bar: Mapping = SMALL_BAR) -> dict:
+    """The learning of a small appliance over its taught days: the
+    ``template`` of what the house curve showed (None: not enough yet), how
+    many runs were ``observed`` and ``seen`` by the curve, the
+    ``evaluation`` of the rehearsals (None before the first one) with one
+    per day (``per_day``), and the ``state``:
+
+    - ``learning``: no template yet, or fewer rehearsed uses than the bar
+      asks for;
+    - ``unseen``: the curve showed fewer than half of at least twice the
+      runs a template needs: it will not show the others better;
+    - ``ready``: the rehearsals pass the bar (:data:`SMALL_BAR`);
+    - ``unreliable``: they do not: the plug is better kept as a sub-meter."""
+    obs = observations(days)
+    template = tg.learn(obs)
+    usual = statistics.median(float(o["plug_w"]) for o in obs) if obs else None
+    seen = sum(1 for o in obs if o.get("on_w") is not None or o.get("off_w") is not None)
+    per_day = []
+    for day, gt in days.items():
+        if gt.get("detections") is None:
+            continue  # analysed before a template could be rehearsed
+        covered = [(float(a), float(b)) for a, b in gt.get("covered") or []]
+        per_day.append({"day": day, **evaluate_small(gt.get("runs") or [], gt["detections"], covered, usual)})
+    evaluation = merge_small(per_day) if per_day else None
+    if template is None:
+        unseen = len(obs) >= 2 * tg.TAUGHT.min_seen and seen < 0.5 * len(obs)
+        state = UNSEEN if unseen else LEARNING
+    elif evaluation is None or evaluation["uses"] < bar["min_uses"]:
+        state = LEARNING
+    elif evaluation["recall"] >= bar["recall"] and (evaluation["precision"] or 0.0) >= bar["precision"]:
+        state = READY
+    else:
+        state = UNRELIABLE
+    return {
+        "state": state,
+        "template": template,
+        "observed": len(obs),
+        "seen": seen,
+        "evaluated_days": len(per_day),
+        "evaluation": evaluation,
+        "bar": dict(bar),
+        "per_day": per_day,
+    }
+
+
+def taught_signature(registry: Mapping | None, key: str, entity_id: str) -> dict | None:
+    """The signature of kind ``small`` this appliance, or this plug, taught."""
+    for sig in (registry or {}).get("signatures") or []:
+        if is_taught(sig) and (sig.get("appliance") == key or sig["taught"].get("entity_id") == entity_id):
+            return sig
+    return None
+
+
+def small_id(registry: Mapping | None, power_w: float) -> str:
+    """``taught-90w``: an id of its own, next to the blind ``small-90w``."""
+    used = {s.get("id") for s in (registry or {}).get("signatures") or []}
+    base = f"taught-{int(round(power_w / 10) * 10)}w"
+    sid, n = base, 1
+    while sid in used:
+        n += 1
+        sid = f"{base}-{n}"
+    return sid
+
+
+def _apply_small(
+    appliance: Mapping, days: Mapping[str, Mapping], registry: dict, learned: Learned, now: float, force: bool
+) -> tuple[dict, bool, dict]:
+    small = small_status(days)
+    template = small["template"]
+    if template is None or (small["state"] != READY and not force):
+        ev = small["evaluation"] or {}
+        raise TeachingError(
+            "not_validated",
+            f"the targeted detection of {round(learned.power_w)} W is not validated ({small['state']}: "
+            f"{ev.get('found', 0)} of {ev.get('uses', 0)} use(s) found, "
+            f"{ev.get('correct', 0)} of {ev.get('detections', 0)} detection(s) right)",
+        )
+    key, entity = appliance["key"], appliance["teacher"]["entity_id"]
+    taught = {"entity_id": entity, "at": now, "template": template}
+    sig = taught_signature(registry, key, entity)
+    if sig is not None:
+        owner = owner_of(sig, key)
+        if owner:
+            raise TeachingError("conflict", f"{sig['id']} belongs to {owner}", sig["id"])
+        sig["taught"] = taught  # taught again: the new template replaces the old one
+        return sig, False, learned.to_dict()
+    sig = expected_signature(registry, sm.KIND, sm.BAND, template["power_w"], appliance["name"], now)
+    sig.pop("expected", None)  # nothing is expected: its uses are those its template finds
+    sig["id"] = small_id(registry, template["power_w"])
+    sig["appliance"] = key
+    sig["duration_s"] = round(learned.duration_s)
+    if template.get("reactive_var") is not None:
+        sig["reactive_var"] = template["reactive_var"]
+    sig["taught"] = taught
+    registry.setdefault("signatures", []).append(sig)
+    return sig, True, learned.to_dict()

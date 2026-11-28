@@ -419,7 +419,19 @@ phases of a dishwasher-like cycle), and how well the curve finds it: the uses fo
 and the share of right detections (precision). *Finish* (after a confirmation) links the
 learned signature to the appliance and removes the plug from its sources: unplug it, the
 appliance is now tracked from the curve. *Stop learning* drops what was learned. An appliance
-below the step threshold (300 W by default) cannot be learned this way.
+below the step threshold (300 W by default) cannot be learned this way, unless the
+*threshold adapted to the noise of the curve* is on: a **small appliance** the curve can
+still show is then learned, experimentally
+([#80](https://github.com/sylvaing/ha-energy-mapper/issues/80), add-on 0.22.0), from what the
+whole-house curve shows when the plug says it runs (its start and its stop as the house meter
+sees them, its reactive power when the meter reports it, how long it runs). Once the curve
+showed three uses, each night searches the day for it with what the days before taught, and the card
+says how many uses were found, how many detections were right, and how much of its energy
+was found or was another appliance's. *Finish* is only offered once five uses were searched
+for, 70 % of them found and 80 % of the detections right; otherwise the card advises keeping
+the plug as a sub-meter of the appliance. Expect it to work for an appliance that starts and
+stops on its own, in quiet hours, and whose meter reports a reactive power; a television
+switched on while the hob is running is not found.
 
 **Learn from a connected appliance** ([#79](https://github.com/sylvaing/ha-energy-mapper/issues/79)):
 many washing machines, dryers and dishwashers report in Home Assistant an **operation state**
@@ -1097,7 +1109,21 @@ cycle de lave-vaisselle) et la façon dont la courbe la retrouve : les utilisati
 (rappel) et la part de détections justes (précision). *Terminer* (après confirmation) relie la
 signature apprise à l'appareil et retire la prise de ses sources : débranchez-la, l'appareil
 est désormais suivi dans la courbe. *Arrêter l'apprentissage* oublie ce qui a été appris. Un
-appareil sous le seuil de marche (300 W par défaut) ne peut pas être appris ainsi.
+appareil sous le seuil de marche (300 W par défaut) ne peut pas être appris ainsi, sauf si le
+*seuil adapté au bruit de la courbe* est activé : un **petit appareil** que la courbe montre
+encore est alors appris, à titre expérimental
+([#80](https://github.com/sylvaing/ha-energy-mapper/issues/80), add-on 0.22.0), à partir de
+ce que la courbe de la maison montre quand la prise dit qu'il fonctionne (son démarrage et
+son arrêt tels que le compteur de la maison les voit, sa puissance réactive quand le compteur
+la donne, ses durées). Dès que la courbe a montré trois utilisations, chaque nuit le recherche
+dans la journée avec ce que les jours précédents ont appris, et la carte dit combien d'utilisations
+ont été retrouvées, combien de détections étaient justes, et quelle part de son énergie a été
+retrouvée ou appartenait à un autre appareil. *Terminer* n'est proposé qu'une fois cinq
+utilisations recherchées, 70 % d'entre elles retrouvées et 80 % des détections justes ; sinon
+la carte conseille de garder la prise comme sous-compteur de l'appareil. Cela fonctionne pour
+un appareil qui démarre et s'arrête seul, à des heures calmes, avec un compteur qui donne une
+puissance réactive ; un téléviseur allumé pendant que la plaque de cuisson fonctionne n'est
+pas retrouvé.
 
 **Apprendre d'un appareil connecté** ([#79](https://github.com/sylvaing/ha-energy-mapper/issues/79)) :
 beaucoup de lave-linge, sèche-linge et lave-vaisselle indiquent dans Home Assistant un **état de

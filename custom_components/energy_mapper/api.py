@@ -152,7 +152,7 @@ class EnergyMapperClient:
     async def apply_teaching(self, key: str) -> dict[str, Any]:
         """The signature learned for an appliance, created when needed:
         ``{"signature", "created", "learned"}``; errors ``not_found`` (404),
-        ``not_learned`` / ``not_recognisable`` (422), ``conflict`` (409)."""
+        ``not_learned`` / ``not_recognisable`` / ``not_validated`` (422), ``conflict`` (409)."""
         return await self._request("POST", "/api/teaching", json={"appliance": key})
 
     async def live(self, since: int | None = None, wait: float = LIVE_WAIT) -> dict[str, Any]:

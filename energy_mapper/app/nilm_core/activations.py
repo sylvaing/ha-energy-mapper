@@ -50,6 +50,9 @@ class Activation:
     # the reactive power of the load (var, #112): from the reactive steps of
     # its edges that were measured; None when none was
     reactive: float | None = None
+    # a long small use of a taught appliance (#80, :mod:`.taught`): the
+    # registry id of the signature whose template it fits
+    taught: str | None = None
     _on: tuple[list[float], list[float]] | None = field(default=None, init=False, repr=False, compare=False)
 
     @property

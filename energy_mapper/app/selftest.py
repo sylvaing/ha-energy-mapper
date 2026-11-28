@@ -18,7 +18,9 @@ curve-based recognition finds its uses again.
   expected signature it would be, added to a copy of the registry. The
   hidden day is evaluated with :func:`teaching.evaluate_days` (precision,
   recall, energy). A signature below the step threshold cannot be seen in the
-  curve: no hidden analysis is run for it.
+  curve: no hidden analysis is run for it, unless the device is the plug
+  that taught a small appliance (#80): the hidden day then holds the uses
+  its template found, and they are scored like the others.
 - **What is kept** (:func:`record`): one entry per test in
   ``<data>/self_test.json``, over a rolling window of ``WINDOW_DAYS``.
 - **What is shown** (:func:`summary`): per device, the merged evaluation of
@@ -39,7 +41,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 
 from nilm_core.groundtruth import GroundTruthConfig, Run, learn, runs_of
 from nilm_core.registry import RegistryConfig
-from teaching import evaluate_days, new_signature, resolve
+from teaching import evaluate_days, new_signature, resolve, taught_signature
 
 VERSION = 1
 DEFAULT_DEVICES = 1  # devices tested per night
@@ -151,10 +153,13 @@ def hide_and_find(
     if learned is None:
         test["status"] = NO_USE
         return test
-    if not learned.recognisable:
+    # a small appliance this very plug taught (#80): its template is searched
+    # in the hidden day as in any other, and its uses name its signature
+    taught = taught_signature(registry, appliance or "", entity_id)
+    if not learned.recognisable and taught is None:
         test["status"] = NOT_RECOGNISABLE
         return test
-    sig = resolve(registry, learned, config)
+    sig = taught or resolve(registry, learned, config)
     reg: Mapping | None = registry
     known = sig is not None
     if sig is None:

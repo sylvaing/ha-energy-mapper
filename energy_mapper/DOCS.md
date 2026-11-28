@@ -836,6 +836,57 @@ from the stored days taught by that sensor:
   periods the sensor reported are left out. `precision` = correct / detections,
   `recall` = found / uses.
 
+**Small appliance** (add-on 0.22.0+, #80, experimental; needs
+`adaptive_threshold`): an appliance under the smallest step tracked
+(`recognisable: false`) that the curve can still show (`visible: true`) is no
+longer refused. What is learned is what the **whole-house curve** shows when
+the plug says the appliance runs, and the status has a `small` block:
+
+```json
+"small": {"state": "learning",
+          "template": {"power_w": 91.2, "on_w": 93.0, "off_w": 89.4, "tol_w": 12.0,
+                       "reactive_var": -38.5, "min_s": 2700, "max_s": 16200,
+                       "runs": 6, "seen": 5, "both": 4},
+          "observed": 6, "seen": 5, "evaluated_days": 2,
+          "evaluation": {"uses": 3, "found": 3, "covered": 3, "detections": 3,
+                         "correct": 3, "precision": 1.0, "recall": 1.0,
+                         "inside_ratio": 0.97, "outside_ratio": 0.0, ...},
+          "bar": {"min_uses": 5, "recall": 0.7, "precision": 0.8}}
+```
+
+- **Template**: the on-step and the off-step of the house curve at the plug's
+  edges (they may differ, and differ from the plug's power), the tolerance on
+  them, the reactive power when the meter reports it (`reactive_power`), and
+  the durations searched (0.75 of the shortest use to 1.5 of the longest).
+  It exists once the curve showed a step of three uses (`seen` of `runs`).
+- **Evaluation**: from then on each night searches the day for the template
+  learned from the days **before**, without changing the analysis, and the
+  result is kept with the day. A use is `found` when one detection is that
+  use (each covers half of the other), a detection is `correct` when the
+  plug's uses cover half of it; `inside_ratio` and `outside_ratio` are the
+  detections' energy inside and outside the plug's uses, against the plug's.
+- **State**: `learning`; `unseen` (the curve shows fewer than half of the
+  uses: it cannot be learned); `ready` once at least 5 uses were searched for,
+  70 % of them found and 80 % of the detections right; `unreliable` otherwise.
+- `POST /api/teaching` answers `422 not_validated` until the state is
+  `ready`. It then creates a signature of kind `small` named
+  `taught-<power>w`, with the template: the daily analysis searches for it
+  before the blind search of the long small uses, its uses are activations
+  with `taught` (its id), and a blind signature of the same power keeps the
+  uses the template did not take. Its energy starts with the next analysed
+  day.
+- An edge whose reactive power agrees with the template's is trusted more
+  than the level of the curve; one whose reactive power is another one is
+  never the appliance's. Without a reactive power the template cannot tell
+  the appliance from another one of its power: the evaluation then shows
+  the wrong detections, and the state ends `unreliable`.
+- Under the bar, keep the plug as a sub-meter of the appliance (*Stop
+  learning*). On the reference installation a television of 93 W that is
+  mostly switched on while the hob runs stays under it: see
+  `docs/design.md`, § 4.16.
+- The nightly self-test covers the taught signature when its plug is kept as
+  a sub-meter of the appliance.
+
 **Connected appliance** (add-on 0.14.0+, #79): the teacher is an operation
 state (`mode: "state"`). Each period in one of `on_states` (pauses under 10
 minutes inside it) is a run, measured on the day's curve: the residual load

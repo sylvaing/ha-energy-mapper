@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.22.0
+
+- Teacher plug for small appliances (#80), with `adaptive_threshold`,
+  experimental. An appliance under the smallest step tracked that the curve
+  can still show (the floor is the measured noise of the curve, not a fixed
+  power) is no longer refused. What is learned is what the whole-house curve
+  shows when the plug says it runs: its on-step and its off-step as the house
+  meter sees them (they may differ, and differ from the plug's power), its
+  reactive power when `reactive_power` reads it, its durations.
+- Once the curve showed three uses, each night searches the day for the
+  template learned from the days before (the analysis is not changed), and
+  `GET /api/teaching` gives the result in `small`: uses found, right
+  detections, and the detections' energy inside and outside the plug's uses.
+  *Finish* is refused (`not_validated`) until five uses were searched for,
+  70 % of them found and 80 % of the detections right; under that the plug is
+  better kept as a sub-meter.
+- A taught appliance gets a signature of kind `small` of its own
+  (`taught-<power>w`) with its template. The daily analysis searches for it
+  before the blind search of the long small uses: its own tolerance on each
+  edge, its reactive power, its durations; more tolerant where an edge's
+  reactive power confirms it (an edge hidden by a big load, another load that
+  starts within a minute of the stop, a load of the same power that stops
+  during the use), and never an edge of another reactive power nor a duration
+  never seen. Its uses carry `taught`; a blind signature of the same power
+  keeps the others. Without a taught signature the reports are unchanged.
+- The nightly self-test covers a taught signature when its plug is kept as a
+  sub-meter.
+- `tools/benchmark.py --teach ENTITY[=NAME] --teach-days N`: a plug teaches
+  for its first days, is removed, and the days after are scored against it.
+  On the reference installation (a television of 93 W, 3 days of teaching,
+  4 days and 4 sessions after) the taught signature is the television's (2
+  detections, both right, 4 % of its energy outside its sessions, against 1
+  right in 12 and 70 % for the blind signature of that power) but finds no
+  more of it: no session whole either way, each one starting while the hob
+  or other big loads switch. See `docs/design.md`, § 4.16.
+
 ## 0.21.0
 
 - House meter (#97): the new option `house_entity` (also in the

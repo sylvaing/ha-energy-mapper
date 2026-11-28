@@ -46,6 +46,36 @@ export interface TeachingLearned {
   visible?: boolean;
 }
 
+/** What the whole-house curve shows of a small appliance (#80). */
+export interface TeachingTemplate {
+  power_w: number;
+  on_w: number;
+  off_w: number;
+  tol_w: number;
+  min_s: number;
+  max_s: number;
+  /** absent: its reactive power was not measured */
+  reactive_var?: number | null;
+  /** the plug's runs of its usual power, those the curve showed, and both edges of */
+  runs: number;
+  seen: number;
+  both: number;
+}
+
+/** The learning of a small appliance (#80, add-on 0.22.0+): one under the
+ * smallest appliance tracked, searched for with what the curve shows of it. */
+export interface TeachingSmall {
+  /** learning: not enough yet; unseen: the curve does not show it; ready:
+   * the searches pass the bar; unreliable: they do not */
+  state: "learning" | "ready" | "unreliable" | "unseen";
+  template: TeachingTemplate | null;
+  observed: number;
+  seen: number;
+  evaluated_days: number;
+  evaluation: (TeachingEvaluation & { inside_ratio?: number | null; outside_ratio?: number | null }) | null;
+  bar: { min_uses: number; recall: number; precision: number };
+}
+
 /** What a connected appliance's learning adds (#79). */
 export type TeachingLearnedFull = TeachingLearned & ConnectedLearned;
 
@@ -66,6 +96,8 @@ export interface TeachingStatus {
   signature: { id: string; in_registry: boolean; linked: boolean } | null;
   conflict: { id: string; appliance: string } | null;
   evaluation: TeachingEvaluation | null;
+  /** a small appliance (#80): absent for the others, and before add-on 0.22.0 */
+  small?: TeachingSmall | null;
 }
 
 export interface TeachingListing {
@@ -86,7 +118,7 @@ export type TeachState =
       kind: "learning";
       teacher: TeacherInfo;
       status: TeachingStatus | null;
-      blocker: "no_use" | "too_small" | "conflict" | null;
+      blocker: "no_use" | "too_small" | "conflict" | "small_learning" | "small_unreliable" | "small_unseen" | null;
     };
 
 export function teachState(listing: TeachingListing | null, appliance: ApplianceInfo | undefined): TeachState {
@@ -95,7 +127,13 @@ export function teachState(listing: TeachingListing | null, appliance: Appliance
   if (!teacher) return listing.supported ? { kind: "idle" } : { kind: "none" };
   const status = listing.teachers.find((s) => s.key === appliance.key && s.entity_id === teacher.entity_id) ?? null;
   const learned = status?.learned ?? null;
-  const blocker = !learned ? "no_use" : !learned.recognisable ? "too_small" : status?.conflict ? "conflict" : null;
+  const small = status?.small ?? null;
+  let blocker: Extract<TeachState, { kind: "learning" }>["blocker"] = null;
+  if (!learned) blocker = "no_use";
+  // a small appliance (#80): Finish only once its targeted detection passed the bar
+  else if (small && small.state !== "ready") blocker = `small_${small.state}`;
+  else if (!small && !learned.recognisable) blocker = "too_small";
+  else if (status?.conflict) blocker = "conflict";
   return { kind: "learning", teacher, status, blocker };
 }
 
@@ -145,6 +183,48 @@ export function learnedText(learned: TeachingLearned, t: Translate, info: Locale
   return phases ? `${name} (${phases})` : name;
 }
 
+/** The lines of a small appliance (#80): that it is experimental, what the
+ * curve shows of it, what the searches of the days after found, and what to
+ * do next. */
+export function smallLines(small: TeachingSmall, power_w: number, t: Translate, info: LocaleInfo): string[] {
+  const lines = [t("teach_small_experimental", { power: roundedPower(power_w, info) })];
+  const tpl = small.template;
+  if (tpl) {
+    const reactive =
+      tpl.reactive_var == null ? t("teach_small_no_reactive") : t("teach_small_reactive", { var: formatNumber(Math.round(tpl.reactive_var), info) });
+    lines.push(
+      `${t("teach_small_template", {
+        // to the watt: the two edges of an appliance differ by a few
+        on: `${formatNumber(Math.round(tpl.on_w), info)} W`,
+        off: `${formatNumber(Math.round(tpl.off_w), info)} W`,
+        seen: formatNumber(tpl.seen, info),
+        runs: formatNumber(tpl.runs, info),
+      })} ${reactive}`,
+    );
+  } else if (small.state !== "unseen") {
+    lines.push(t("teach_small_waiting", { seen: formatNumber(small.seen, info), observed: formatNumber(small.observed, info) }));
+  }
+  const ev = small.evaluation;
+  if (ev && ev.uses) {
+    lines.push(
+      t("teach_small_accuracy", {
+        found: formatNumber(ev.found, info),
+        uses: formatNumber(ev.uses, info),
+        correct: formatNumber(ev.correct, info),
+        detections: formatNumber(ev.detections, info),
+        inside: ev.inside_ratio == null ? "–" : formatPercent(ev.inside_ratio, info),
+        outside: ev.outside_ratio == null ? "–" : formatPercent(ev.outside_ratio, info),
+      }),
+    );
+  }
+  if (small.state === "ready") lines.push(t("teach_small_ready"));
+  else if (small.state === "unseen") lines.push(t("teach_small_unseen"));
+  else if (small.state === "unreliable")
+    lines.push(t("teach_small_unreliable", { recall: formatPercent(small.bar.recall, info), precision: formatPercent(small.bar.precision, info) }));
+  else if (tpl) lines.push(t("teach_small_learning", { uses: formatNumber(ev?.uses ?? 0, info), needed: formatNumber(small.bar.min_uses, info) }));
+  return lines;
+}
+
 /** The status lines of a card that is learning: what was seen, what was
  * learned, and how well the curve recognises it. */
 export function teachingLines(
@@ -161,6 +241,11 @@ export function teachingLines(
   const uses = !st.uses ? t("teach_no_use") : st.uses === 1 ? t("teach_uses_one") : t("teach_uses", { count: formatNumber(st.uses, info) });
   lines.push(`${days} · ${uses}`);
   if (st.learned) lines.push(t("teach_learned", { name: learnedText(st.learned, t, info) }));
+  if (st.small && st.learned) {
+    lines.push(...smallLines(st.small, st.learned.power_w, t, info));
+    if (state.blocker === "conflict" && st.conflict) lines.push(t("teach_conflict", { name: applianceName(st.conflict.appliance) }));
+    return lines;
+  }
   if (state.blocker === "too_small" && st.learned) {
     // too low for the curve's noise, or seen by it but under what is tracked
     const key = st.learned.visible ? "teach_small_untracked" : "teach_too_small";

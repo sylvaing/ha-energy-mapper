@@ -75,6 +75,15 @@ part. The cold appliances keep the reactive power of their model the same
 way (:func:`.cold.alike` tells two of them apart on it). For the other
 signatures it is only recorded.
 
+Taught small appliances (#80): a signature of kind ``small`` a plug taught
+carries ``taught`` (``{entity_id, at, template}``, the template being what
+the house curve shows of the appliance, :mod:`.taught`). It goes back to
+the daily analysis with its template (:func:`small_models`), which searches
+it specifically; the uses found that way name it (``taught``: its id) and
+are its own, whatever their power: they are not clustered with the other
+long small uses, and those are never given to it. A blind signature of the
+same power lives next to it, with the uses the template did not take.
+
 Everything here is pure (no I/O, no clock): the caller passes the day
 summaries, the previous registry and ``now``.
 """
@@ -156,6 +165,7 @@ class _Act:
     weight: float
     small: bool = False  # a long small use (#110)
     reactive: float | None = None  # its reactive power when measured (var, #112)
+    taught: str | None = None  # ... of a taught appliance (#80): the id of its signature
 
     @property
     def group(self) -> tuple[str, str]:
@@ -359,6 +369,9 @@ def update(
 
     # 1. activations, weighted by age
     groups: dict[tuple[str, str], list[_Act]] = {}
+    # the taught small appliances (#80): their uses name them
+    taught_ids = {s["id"] for s in prev_sigs.values() if is_taught(s)}
+    taught_acts: dict[str, list[_Act]] = {}
     for d in days:
         # with the long small uses (#110): those of a known signature are
         # activations (``small``), the others are in the day's list (``long``)
@@ -377,13 +390,17 @@ def update(
                     weight=decay(now - float(x["start"]), hl),
                     small=bool(x.get("small") or x.get("long")),
                     reactive=None if x.get("reactive_var") is None else float(x["reactive_var"]),
+                    taught=x.get("taught") if x.get("taught") in taught_ids else None,
                 )
             except (KeyError, TypeError, ValueError):
                 continue
             if x.get("multiphase"):
                 continue  # a recognised cycle: its signature is learned from the candidates
             if a.power > 0 and a.end > a.start:
-                groups.setdefault(a.group, []).append(a)
+                if a.taught:  # the use of a taught appliance: its signature's, not clustered
+                    taught_acts.setdefault(a.taught, []).append(a)
+                else:
+                    groups.setdefault(a.group, []).append(a)
 
     # 2. cluster each group, then give each cluster the id of the previous
     # signature it matches (same group, power within tolerance)
@@ -397,7 +414,7 @@ def update(
             clusters = [part for m in clusters for part in _by_reactive(m, config.reactive)]
         clusters.sort(key=lambda m: -sum(a.weight for a in m))
         centers = [weighted_median((a.power, a.weight) for a in m) for m in clusters]
-        olds = [s for s in prev_sigs.values() if _group_of(s["kind"], s["band"]) == g]
+        olds = [s for s in prev_sigs.values() if _group_of(s["kind"], s["band"]) == g and not is_taught(s)]
         vars_ = [_reactive_of(m) if g == SMALL else None for m in clusters]
 
         def fits(i: int, s: Mapping, centers=centers, vars_=vars_) -> bool:
@@ -455,6 +472,17 @@ def update(
                 not absorbed and (sig["weight"] >= config.forget_weight or is_ignored(sig))
             ):
                 out.append(sig)
+    for sid in sorted(taught_ids):
+        old, members = prev_sigs[sid], taught_acts.get(sid)
+        if members:
+            sig = _stats(sid, SMALL, members, old, now, days_w, config, local_hour)
+            sig["occurrences"] = occ.of(members, old)
+        else:
+            sig = _carried(old, carry, days_w)
+            sig["occurrences"] = occ.window(old)
+        # what the plug taught stays as it was taught; kept as long as it is there
+        sig.update({k: old[k] for k in ("taught", "appliance") if k in old})
+        out.append(sig)
     out += _multiphase(summaries, days, prev_sigs, used_ids, now, days_w, carry, occ, config, local_hour)
     out += _cold(summaries, day_weight, prev_sigs, used_ids, now, days_w, carry, occ, config, local_hour)
     out = _cap_faded_ignored(out, config.forget_weight)
@@ -482,6 +510,17 @@ def update(
         "days": sum(1 for d in maxima if _in_window(d, today, config.peak_window_days)),
     }
     return registry
+
+
+def is_taught(sig: Mapping) -> bool:
+    """A signature of kind ``small`` a plug taught (#80): it has the
+    template the daily analysis searches (:mod:`.taught`)."""
+    taught = sig.get("taught")
+    return (
+        _group_of(sig.get("kind"), sig.get("band")) == SMALL
+        and isinstance(taught, Mapping)
+        and isinstance(taught.get("template"), Mapping)
+    )
 
 
 def is_ignored(sig: Mapping) -> bool:
@@ -962,10 +1001,12 @@ def small_models(registry: Mapping | None) -> list[dict]:
     (``AnalysisConfig.small_models``): ``{id, power_w}``, with
     ``reactive_var`` when the signature has one (#112). The uses of their
     power are activations of the day; an ignored one too (it is hidden by
-    the review, as any ignored signature)."""
+    the review, as any ignored signature). A taught one (#80) comes with
+    its ``template``, and is searched for instead (:mod:`.taught`)."""
     return [
         {"id": s["id"], "power_w": s["power_w"]}
         | ({} if s.get("reactive_var") is None else {"reactive_var": s["reactive_var"]})
+        | ({"template": dict(s["taught"]["template"])} if is_taught(s) else {})
         for s in (registry or {}).get("signatures") or []
         if _group_of(s.get("kind"), s.get("band")) == SMALL and (s.get("power_w") or 0) > 0
     ]
@@ -1112,8 +1153,12 @@ class Matcher:
             s["id"] for s in registry.get("signatures") or [] if _group_of(s["kind"], s["band"]) == MULTIPHASE
         }
         self.colds = [s for s in registry.get("signatures") or [] if _group_of(s["kind"], s["band"]) == COLD]
-        self.smalls = small_models(registry)
+        # the taught small appliances (#80) are matched by their uses' own mark only
+        self.taught = {s["id"] for s in registry.get("signatures") or [] if is_taught(s)}
+        self.smalls = [m for m in small_models(registry) if m["id"] not in self.taught]
         for s in registry.get("signatures") or []:
+            if s["id"] in self.taught:
+                continue
             self.centers.setdefault(_group_of(s["kind"], s["band"]), []).append(
                 (float(s["power_w"]), s["id"])
             )
@@ -1129,6 +1174,8 @@ class Matcher:
             power = float(activation["power_w"])
         except (KeyError, TypeError, ValueError):
             return None
+        if group == SMALL and activation.get("taught") in self.taught:
+            return activation["taught"]
         if group == SMALL and any("reactive_var" in m for m in self.smalls):
             # the signature of its power and of its reactive power (#112)
             cfg = sm.SmallConfig(model_tol=self.tol)
@@ -1235,7 +1282,11 @@ def nearest_signature(registry: Mapping | None, kind: str, band: str, power_w: f
     registry = registry or {}
     tol = float(registry.get("power_tol") or RegistryConfig.power_tol)
     group = _group_of(kind, band)
-    sigs = {s["id"]: s for s in registry.get("signatures") or [] if _group_of(s["kind"], s["band"]) == group}
+    sigs = {
+        s["id"]: s
+        for s in registry.get("signatures") or []
+        if _group_of(s["kind"], s["band"]) == group and not is_taught(s)
+    }
     centers = sorted((float(s["power_w"]), sid) for sid, s in sigs.items() if s.get("power_w"))
     sid = _nearest(centers, float(power_w), tol)
     return sigs.get(sid) if sid else None

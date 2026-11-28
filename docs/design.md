@@ -1833,6 +1833,140 @@ the production moves; the report is the same without a sensor, with one that has
 or no sign, and without the adaptive threshold; the sensor is found on the meter's device,
 by its identifier on a two-channel meter, not at all when nothing tells which; the benchmark.
 
+### 4.16 Taught small appliances (`taught.py`, #80)
+
+Blind, a long small use is "about 100 W for hours" (§ 4.14), and a house has several loads
+like that: on the reference installation the signature of 90 W holds the television and
+whatever else draws 90 W, and nothing in the curve says which use is whose. A plug on the
+appliance for a few days does. It gives the times and the truth; what is learned is what the
+**whole-house meter** shows at those times, because that is what is searched once the plug is
+gone (a freezer's plug says 65 W where the house curve has +87 W and -72 W).
+
+**The observation** of one run of the plug (`observe`), made by the daily analysis on its own
+steps and on the level of § 4.14:
+
+- its **on-edge** and its **off-edge**: an edge of the house curve (one step, or two of the
+  same sign within a minute) between the plug's last reading before its own edge and the
+  reading that shows it (a plug is read every 40 s or so and Home Assistant records a reading
+  only when it changes: 5 minutes before at most, 20 s after), of about what the plug's power
+  changed by there (within 50 %); the nearest in time of those within 25 %, else of the
+  others. Their sizes, which may differ, and their reactive power when it is read (§ 4.15).
+  An appliance that stops in stages minutes apart (the plug loses half its power, then the
+  rest a quarter of an hour later) has no off-edge of its full power: the edge of a stage is
+  not kept. A step something measured explains is not an edge;
+- what the **level** does there (`rise_w`, `fall_w`: kept for the reader, not used).
+
+An edge that is not there (a cooking session hides it) is simply missing.
+
+**The template** (`learn`), from the runs of the plug's usual power (within 30 %; a run at
+half the power is another mode), once the curve showed an edge of **3** of them: the median
+on-edge and off-edge, the power between the two, the tolerance on an edge (twice the robust
+spread of the edges seen, at least 12 % of the power and 10 W, at most 30 %), the reactive
+power (the median of the edges that were measured, 2 at least; none otherwise), and the
+durations searched (from 0.75 of the shortest run to 1.5 of the longest: short uses are where
+the other loads are, and a longer evening than those seen is likely).
+
+**The targeted search** (`find`), in `small_uses` on the edges and the level of § 4.14,
+**before** the blind search (what it takes is no longer free; a blind use that is the same
+raised level is not reported again):
+
+- an edge is the template's when its size is within the tolerance of the template's own
+  on-edge or off-edge and its reactive power, when both are known, agrees with the template's
+  (§ 4.15). One whose reactive power is measured and is another one is never the template's.
+  An edge whose reactive power agrees is **confirmed**;
+- a use lasts what the template lasts;
+- **with a confirmed edge the search is more tolerant than the blind one**, because the edge
+  itself says which appliance it is. A pair needs the level to show the use at one of its ends
+  only (another load that starts within a minute of the off-step hides that end). A pair of
+  two confirmed edges comes before any other, the shortest first, and what the level does
+  between them is not asked: another load of that power that was on before the use and stops
+  during it brings the level down to where it was before the on-edge, and the level alone
+  would end the use there. A single confirmed edge is followed (`find_stop`) from the lower of
+  the floor on its other side and of the level on its own side minus the power;
+- **without one it is as strict as the blind search** (`pair_ok` on both ends), and a single
+  edge is not followed at all when the template has a reactive power: nothing then tells the
+  appliance from another load of its power. A template without a reactive power follows a
+  single edge as the blind search does.
+
+A use both edges of which are hidden is not searched. The search only reads the low steps, so
+it is for appliances under the smallest step tracked (the night threshold when there is one):
+one between the two thresholds is learned as before (§ 8.6), and tracked at night only.
+
+**In the report and the registry.** A use the template found is an activation with `small`
+and `taught` (the registry id of its signature), with its energy in the curve. The registry
+keeps the signature apart (`is_taught`: kind `small` with `taught.template`): its uses are
+those that carry its id, whatever their power, never clustered with the other long small
+uses; a blind use is never matched to it (`Matcher`, `small.model_of`, `nearest_signature`);
+it keeps `taught` and `appliance` through the updates and is carried when it has no use. A
+blind signature of the same power lives next to it with the uses the template did not take.
+While the plug teaches, the appliance's uses are blind long small uses like the others, and
+may have made a blind signature of their own: it fades once the taught one takes them.
+
+**While the plug teaches** (`AnalysisConfig.taught_watch`, § 8.6) the analysis observes each
+run and **rehearses** the template learned from the days before: the search is run on the
+day's edges, its uses are listed (`taught` in the report, stored with the ground truth) and
+its steps given back (`release`). The report is otherwise the one without the plug.
+
+**Measured, held out** (reference installation, the add-on's conditions: `--from-report`,
+night threshold 150 W, adaptive threshold, cold appliances; § 8.11 `--teach`). The
+television's plug reported on 7 days: 9 sessions, 8 at about 93 W and one at 50 W. It teaches
+on its first 3 days (5 sessions) and is then removed; the 4 following days (4 sessions:
+4 h 35, 1 h 29, 38 min and 1 h 35) only score. Teaching one day more changes nothing (no
+session on the fourth day). The template: +93 W / -87 W within 19 W, -15 var with the power
+factor read (none without), 28 minutes to 5 h 21; the curve showed an edge of each of the 4
+sessions at the usual power, both edges of one.
+
+| The 4 days after the teaching, 4 sessions | Blind: every use of its power (§ 4.14) | Taught, active power only | Taught, power factor read |
+|---|---|---|---|
+| Sessions found whole | 0 | 0 | 0 |
+| Detections (those that are the television) | 12 (1) | 4 (1) | 2 (2) |
+| Their energy inside its sessions, against the plug's | 11 % | 9 % | 23 % |
+| Their energy outside its sessions | 70 % | 34 % | 4 % |
+| Cold appliances, hidden devices, 50 ordinary signatures, shares of the house energy | – | equal | equal |
+
+Without a taught signature the 14 daily reports and the registry are those of the engine
+before, byte for byte.
+
+**What it says.** The taught signature is the television's: with the reactive power, what it
+holds is the television and nothing else (2 detections, both inside the one evening session
+it finds a part of, 41 % of it), where the blind signature of that power is 1 right use in
+12. It does **not** find more of the television than the blind search: no session whole
+either way. Four sessions are a small sample, but each one is missed for a reason the
+template cannot repair:
+
+- all four **start under other loads**: three in the evening while a hob switches 1.3 to
+  1.7 kW every half minute, one at midday among steps of 500 to 1000 W. There is no on-edge
+  of 90 W in the curve, and next to such loads the reactive power derived from a power factor
+  is known to 100 var or worse (§ 4.15);
+- two **stop with something else**: the house loses 114 W (two steps 41 s apart) and 133 W
+  (86 W then 47 W) where the plug loses 93 W, more than the tolerance of an off-edge learned
+  from sessions where the television stopped alone; and in the second the reactive power of
+  the larger step is another one;
+- two have a clean off-edge (79 W by day, in the solar hours, and 100 W in the evening) whose
+  reactive step is **not measured**: a single edge nothing confirms is not followed, and
+  behind it the level is that of the loads the session started under.
+
+So on this house the answer for the television is the plug: its learning stays `learning`
+(the template exists after the third day, and five rehearsed uses are needed), and had it
+gone on it would have ended `unreliable`. What would change it is in the data: a meter that
+reports the reactive power itself (not a power factor, whose uncertainty grows with the
+active power) could show a small electronic load under a resistive one; an off-edge learned
+with what switches off together with the appliance; nothing in the active power alone.
+
+Tests (`tests/test_taught.py`, synthetic): the template (not before three runs seen; the
+curve's power, not the plug's; the tolerance from the edges seen; the durations; the reactive
+power from two measured edges; a run at half the power; the edge between the plug's two
+readings, nearest in time; a stage's edge and an explained step are not edges); the search in
+a day with a compressor of the same power (the use names its signature; a fan of the same
+power and another reactive power is left to the blind search, and is taken without a
+reactive power; a duration never seen and another power are not the appliance; an on-edge
+hidden by a 2 kW load; a load that starts within a minute of the off-step; a lamp of the
+same power that stops during the use; an unconfirmed single edge); the blind search is
+unchanged (a template that finds nothing, the other uses, a blind signature of the same
+power, the adaptive threshold off, watching); 180 W under a 300 W threshold beside a
+compressor of that power, without and with panels; the teaching, the score, the registry,
+the self-test, the add-on's nights and the benchmark (§ 8.6, § 8.7, § 8.11).
+
 ## 5. Using the Energy dashboard
 
 `energy_config.derive()` turns `energy/get_prefs`, `get_states` and
@@ -1981,14 +2115,14 @@ summary with `curve: []` and `curve_pruned: true`.
 | `curve` | Per-minute rows `{t, house, grid, pv, submetered, estimated, base, known: {name: W}, signatures: {daily id: W}, other}` |
 | `peaks` | `{start, end, max_ts, house_w, grid_w, pv_w, parts: [{kind: submetered\|estimated\|known\|signature, name, power_w, since?, registry_id?}], unexplained_w, notable}` |
 | `known_loads` | Switched loads: `{name, entity_id, power_w, transitions, matched, on_states, inverted, on_s}`; an operation-state load (add-on 0.14.0+) adds `mode: "run"` and `runs` |
-| `activations` | `{start, end, power_w, cycling, duty, on_s, period_s, signature, registry_id}`; a burst series (add-on 0.16.0+, § 4.5) is `cycling` and adds `blocks` (`[[start, end]]`: when it was on, bursts less than 2 minutes apart as one); a recognised multi-phase cycle (add-on 0.10.0+) adds `multiphase: true` and `phases`, its `power_w` is its mean power and its `signature` the registry id of its template; a long small use of a known signature (add-on 0.19.0+, § 4.14) adds `small: true`, `how`, `on`, `off` |
+| `activations` | `{start, end, power_w, cycling, duty, on_s, period_s, signature, registry_id}`; a burst series (add-on 0.16.0+, § 4.5) is `cycling` and adds `blocks` (`[[start, end]]`: when it was on, bursts less than 2 minutes apart as one); a recognised multi-phase cycle (add-on 0.10.0+) adds `multiphase: true` and `phases`, its `power_w` is its mean power and its `signature` the registry id of its template; a long small use of a known signature (add-on 0.19.0+, § 4.14) adds `small: true`, `how`, `on`, `off` A long small use found by the template of a taught appliance (add-on 0.22.0+, § 4.16) also has `taught`, the registry id of that signature. |
 | `small_uses` | Only with the noise-adaptive threshold (add-on 0.17.0+, § 4.2): the uses under the fixed thresholds, `{start, end, power_w, on_w, off_w}` (`on_w` / `off_w`: the size of its two steps). Kept apart: never in `activations`, `signatures`, the curve's breakdown nor the registry. A long one (add-on 0.19.0+, § 4.14) adds `long: true`, `how: detected\|completed`, `on` and `off` (`detected\|level`); the registry reads those, and once they are a signature of kind `small` its uses are activations instead |
 | `cold` | Only with the cold appliances (add-on 0.18.0+, § 4.13): per appliance `{id, on_w, off_w, power_w, on_s, on_modes_s, run_s, pause_s, period_s, duty, learned_cycles, cycles: [{start, end, how: detected\|completed\|placed\|filled}], counts, estimated: [{start, end, power_w}], energy_kwh, estimated_kwh, model?, registry_id}`; `estimated_kwh` is the part of `energy_kwh` estimated from the duty where the appliance was not followed |
 | `reactive_var` | Only with the reactive power (add-on 0.20.0+, § 4.15), on a small use, an activation made of two steps, a cold appliance, where it was measured: the reactive power of the load, var. `quality.reactive`: `{source: power_factor\|reactive_power, usable, reason?, resolution, sign_readings?, sign_against?, steps, low_steps}` |
 | `cycles` | Candidate multi-phase cycles (add-on 0.10.0+): `{start, end, power_w (heating), energy_kwh, phases: [{kind: heat\|motor, offset_s, duration_s, power_w}], members, template, distance}` |
 | `signatures` | Daily signatures: `{id, kind, band, power_w, count, duration_s, energy_kwh, hours, on_s, period_s, duty, examples, registry_id}`, and `phases` for kind `multiphase`; a cold appliance (add-on 0.18.0+) is one of kind `cold` with `estimated_kwh`; the long small uses of a known signature (add-on 0.19.0+) make one of kind `small` |
 | `quality` | `{samples, steps, submeters, pv_unknown_s, max_gap_s, compute_s}`; `steps` leaves out those the sub-meters' reports made, and `submeters` (add-on 0.16.0+, § 4.12) lists, per sub-meter that measures and has something to say, `{entity_id, name, explained_steps, changes, located, lag_s, lag_min_s, lag_max_s}`; with a PV meter (add-on 0.16.0+, § 4.2) `solar_held` (samples set aside by the solar doubt) and `solar_interval_s` (how long the solar meter takes to tell a change, `null` when not measured); `meters` (add-on 0.17.0+, § 4.2 and 8.11): `{grid: {median_s, p90_s}, solar: {median_s, p90_s} \| null, window_s, noise_w: {no_solar, solar}, visible_w}`, the meters' reporting intervals, the detector's window, the noise of the residual load apart from and during the solar hours, and the smallest step the curve can show; with the noise-adaptive threshold, `low_steps` (the steps kept under the fixed thresholds) |
-| `ground_truth` | Only while an appliance learns from a sensor (add-on 0.11.0+, § 8.6): `[{key, entity_id, runs: [{start, end, energy_kwh, power_w, max_w, kind, duty, on_s?, period_s?, phases?}], covered: [[start, end]], covered_s, energy_kwh}]`; from a connected appliance (0.14.0+) also `mode: "state"`, `program_recorded?`, and per run `source: "state"`, `baseline_w`, `program?`, `counter_kwh?`, `named_phases?` |
+| `ground_truth` | Only while an appliance learns from a sensor (add-on 0.11.0+, § 8.6): `[{key, entity_id, runs: [{start, end, energy_kwh, power_w, max_w, kind, duty, on_s?, period_s?, phases?}], covered: [[start, end]], covered_s, energy_kwh}]`; from a connected appliance (0.14.0+) also `mode: "state"`, `program_recorded?`, and per run `source: "state"`, `baseline_w`, `program?`, `counter_kwh?`, `named_phases?` For a small appliance (add-on 0.22.0+, § 4.16), each run also has `house` (`{start, end, plug_w, on_w?, off_w?, on_var?, off_var?, rise_w?, fall_w?}`: what the house curve showed of it), and the entry has `detections` (`[{start, end, power_w, on_w, off_w, how, on, off, reactive_var?}]`) once a template learned from the days before was rehearsed on that day. |
 | `config` | Sensors used: `grid_entity`, `extra_grid_entities`, `grid_export_entity`, `pv_entity`, `extra_pv_entities`, `battery_entity`, `tracked` (`{name, energy_entity, power_entity, role, source_entity}`), `findings` |
 | `findings` | `{kind, entity_id, detail, params}` (derive findings and tracking gaps); `params` (add-on 0.11.0+) per kind in § 5 *Findings*, `detail` the English fallback |
 
@@ -2013,8 +2147,8 @@ JSON in and out; request bodies are limited to 64 KB (413 above).
 | `GET /api/review` | `200 {"criteria": {min_uses, min_days, wait_days, wait_factor}, "now", "counts": {proposed, waiting, ignored, validated}, "signatures": [...], "suggest": {computed_at, days, candidates, attribute_candidates, min_score, unrecorded_domains, unrecorded_entities}}`: the registry signatures `proposed` (most weighted energy first), `waiting` and `ignored`, each with its `review_state` (§ 8.3) and, when some entity matches, its `suggestions` (§ 8.4) |
 | `POST /api/review` | `{"id", "action": "validate" \| "wait" \| "ignore" \| "restore", "appliance"?}`: `200 {"signature"}` with its `review_state`; `404 not_found`; `400 invalid_review` (`validate` needs `appliance`) |
 | `POST /api/signatures` | `{"kind", "band", "power_w", "label"}`: the signature of an appliance not seen yet: `200 {"signature", "created"}` (an existing unnamed signature at that power is returned, `created: false`); `409 {"error": "conflict", "message", "id"}` when that signature belongs to another appliance; `400 invalid_signature` |
-| `GET /api/teaching` | `200 {"teachers": [...]}`: per appliance with a teacher, `{key, name, entity_id, since, days, first_day, last_day, uses, energy_kwh, learned, signature: {id, kind, band, power_w, label, in_registry, linked}, conflict: {id, appliance} \| null, evaluation, per_day}` (§ 8.6) |
-| `POST /api/teaching` | `{"appliance": <key>}`: `200 {"signature", "created", "learned", "programs"}` (`programs`, 0.14.0+: the other programmes' signatures of a connected appliance, `[{signature, created}]`); `404 not_found` (no appliance with a teacher), `422 not_learned` / `not_recognisable`, `409 conflict` (`id`), `400 invalid_teaching` |
+| `GET /api/teaching` | `200 {"teachers": [...]}`: per appliance with a teacher, `{key, name, entity_id, since, days, first_day, last_day, uses, energy_kwh, learned, signature: {id, kind, band, power_w, label, in_registry, linked}, conflict: {id, appliance} \| null, evaluation, per_day}` (§ 8.6) A small appliance (add-on 0.22.0+, § 8.6) adds `small`: `{state: learning / ready / unreliable / unseen, template, observed, seen, evaluated_days, evaluation, bar: {min_uses, recall, precision}}`, and its `evaluation` (also `covered`, `inside_kwh`, `outside_kwh`, `inside_ratio`, `outside_ratio`) is that of the rehearsals. |
+| `POST /api/teaching` | `{"appliance": <key>}`: `200 {"signature", "created", "learned", "programs"}` (`programs`, 0.14.0+: the other programmes' signatures of a connected appliance, `[{signature, created}]`); `404 not_found` (no appliance with a teacher), `422 not_learned` / `not_recognisable`, `409 conflict` (`id`), `400 invalid_teaching` `422 not_validated` (0.22.0+): a small appliance whose rehearsals do not pass the bar. |
 | `GET /api/self_test` | `200 {"enabled", "devices_per_night", "window_days", "min_uses", "last_day", "devices": [...]}`: per tested device `{entity_id, name, appliance, state, tests, nights, first_day, last_day, uses, found, detections, correct, recall, precision, truth_kwh, detected_kwh, energy_ratio, rate, trend, learned, signature, history}` (§ 8.7) |
 | `GET /api/live?since=<seq>&wait=<s>` | The live view's long-poll (§ 8.8): `200 {"seq", "session", "available": true, "reset", "history_s", "threshold_w", "night_threshold_w", "time_zone", "curve", "events", "now"}`, or `200 {"seq", "available": false, "reason", "error"?, "retry_at"?}`; `400 invalid_query` |
 | `GET /api/live/stats` | `200` the live view's state, counters and timings (§ 8.8); does not start it |
@@ -2698,6 +2832,43 @@ it pushes the appliances and records `validate` with the appliance's key. *Stop 
 (without `use`) only clears the teacher: the sensor is subtracted again if it is still a
 source.
 
+**A small appliance** (#80, add-on 0.22.0+; `teaching.is_small`). An appliance under the
+smallest step tracked was refused (`not_recognisable`). With the adaptive threshold on, one
+that the curve can still show (`visible`, the floor being the measured noise of the curve,
+§ 4.2: no fixed power) is learned as a small appliance (§ 4.16), experimentally:
+
+- **each night** (`service._taught_watch`, `teaching.watch_of`), for a plug whose runs of the
+  day are under the smallest step tracked, the analysis gets the runs with what the plug's
+  readings say of their edges, and the template learned from the stored days **before** that
+  day (none until the curve showed three runs). It gives back what the house curve showed of
+  each run and what that template found (`report["taught"]`), which `teaching.attach` stores
+  in the day's ground truth (`house` in each run, `detections`). The analysis itself is
+  unchanged: the appliance's uses stay long small uses like the others;
+- **the status** (`teaching.small_status`) learns the template from all the days and scores
+  the rehearsals against the plug (`evaluate_small`, `merge_small`): every day is judged with
+  a template that had not seen it. The uses counted are the runs of the usual power. A use is
+  `found` when one detection is that use, each covering half of the other (a string of
+  fragments, or a detection three times too long, does not find it; `covered` counts the
+  uses half covered); a detection, inside the periods the plug reported, is `correct` when
+  the plug's runs cover half of it; the detections' energy is split in what lies inside the
+  plug's runs and outside them, against the plug's energy (`inside_ratio`, `outside_ratio`).
+  `state`: `learning` (no template yet, or fewer rehearsed uses than the bar asks for),
+  `unseen` (the curve showed fewer than half of at least six runs), `ready`, `unreliable`;
+- **the bar** (`SMALL_BAR`): at least **5** rehearsed uses, **70 %** of them found and
+  **80 %** of the detections right, the figures the issue proposed. Precision first: a wrong
+  use puts another load's energy on the appliance, a missed one only leaves some of its own
+  in the rest; and under five uses a rate says nothing (the self-test's `min_uses`). With one
+  use a day the template exists after three days and the bar can be passed after eight;
+- **Finish** (`teaching._apply_small`) is refused until the state is `ready`
+  (`not_validated`). It then adds a signature of kind `small` of its own, `taught-<power>w`,
+  labelled with the appliance, with `taught: {entity_id, at, template}` and the template's
+  reactive power, searched for from the next analysis (§ 4.16). The stored days hold no use
+  of it (they were rehearsals): its statistic starts with the next analysed day. Finishing
+  again replaces the template. Under the bar, the card says to keep the plug as a sub-meter:
+  *Stop learning*, and the plug is subtracted again.
+
+Without the adaptive threshold nothing changes: the appliance is refused as before.
+
 **Panel** (Appliances tab, `frontend/src/teaching.ts`, unit tested). Administrators get *Learn
 from a plug* next to *Settings* on a card that is not learning (an add-on before 0.11.0: not
 offered): a picker of the power sensors (`device_class: power` or a W/kW unit) not used by
@@ -2708,7 +2879,13 @@ learned signature (its provisional name, § 3, and the phases of a multi-phase o
 it from being finished (too low for the curve, owned by another appliance) and "Found from the
 curve: 4 of 5 uses (recall 80 %), precision 100 %". Administrators get *Stop learning* and
 *Finish* (disabled until a recognisable signature without conflict is learned), each with its
-confirmation inside the card. Nothing changes before the confirmation.
+confirmation inside the card. Nothing changes before the confirmation. For a small
+appliance (#80, `smallLines`) the card says that it is experimental, what the curve shows of
+it (its on-step and off-step to the watt, how many uses were seen, its reactive power or that
+none is read), what the searches of the days after found (uses, right detections, energy
+found and energy that is not its own) and what to do: how many searched uses are still
+needed, that it can be finished, or that the plug is better kept as a sub-meter (*Finish* is
+disabled until the state is `ready`).
 
 **Connected appliances** (#79). A connected appliance teaches from its operation state:
 `teacher: {entity_id, since, mode: "state", on_states, phase_entity?, energy_entity?,
@@ -2838,6 +3015,14 @@ red below), "Found again 83 % of the time" with the trend (↗ Improving, → St
 worse), then "6 tests · 10 of 12 uses · precision 90 % · energy 97 %". A device without enough
 uses shows "Not enough data yet (2 of 5 uses)" and no rate; one below the step threshold "Too
 low for the whole-house curve (90 W)"; one that never ran "No use seen yet".
+
+**A taught small appliance** (#80, add-on 0.22.0+). A device under the step threshold is
+`not_recognisable` and is not hidden, unless it is the plug that taught a small appliance
+(the registry has a signature whose `taught.entity_id` is that sensor, or whose appliance is
+the device's): the hidden day is then analysed with the template like any other day, and the
+uses it found are scored against the plug as those of any signature. Keeping the plug as a
+sub-meter after *Finish* is how the taught signature stays checked: once the plug is
+unplugged nothing tells the truth any more.
 
 **Left for later**: a self-test for the switched loads (hide the relay, look for its steps),
 several nights' hidden reports to measure the signatures the registry would learn for the
@@ -3237,6 +3422,19 @@ after.
   that power, or false uses). The signature of kind `small` of that power is given. With `--adaptive` the days are analysed
   in order, as with `--cold`: a long small use that came back is a signature, and its uses
   are activations from the next day (`small`, `long_small_uses_per_day`, the `small` share).
+- **A plug that teaches, then goes away** (`--teach ENTITY[=NAME]`, `--teach-days N`, with
+  `--adaptive`; #80, § 4.16): the held-out replay of what a user does. For the first `N`
+  days its plug reported (4 by default) the days are analysed as the add-on analyses them
+  while a plug teaches (observation, rehearsal of the template of the days before, the same
+  functions: `teaching.watch_of`, `attach`, `status`); after the last of them the learning
+  is finished whatever its score (`apply(force=True)`: the result says the state, so whether
+  the add-on would have offered *Finish*) and the plug is removed. `taught[]` gives the
+  template, the score of the rehearsals, and for the days after the teaching (`held_out`)
+  the add-on's own score of the taught signature's uses against the plug, each of the plug's
+  runs (`sessions`: found, share covered) and the detections that are not the appliance
+  (`false_uses`). The hidden analyses of the measured devices are made with the taught
+  signature too, so what it takes from them shows. Give the same plug to `--truth` for every
+  use of its power (`truths[]` now lists `sessions` and `per_day`, to sum over some days).
 - **The reactive power** (`--power-factor ENTITY` or `--reactive ENTITY`, with `--adaptive`;
   #112, § 4.15): the analysis reads it, and a truth plug also gets its score with it
   (`reactive` of `truths[]`, a second line of the table). The reactive power of the appliance
@@ -3358,7 +3556,9 @@ cannot be read).
   found where the curve is quiet (about half of a freezer's cycles on the reference
   installation) and only listed in the report (`small_uses`): they are not named, tracked nor
   counted in the breakdown, except the regular ones the cold appliances (§ 4.13) make
-  signatures of and the long ones that came back (§ 4.14: a small appliance on for hours is
+  signatures of, the appliances a plug taught (§ 4.16: found when one of their edges shows
+  and its reactive power is read; a use that starts under a cooking session and stops with
+  other loads is not) and the long ones that came back (§ 4.14: a small appliance on for hours is
   found when the level of the curve shows it from start to end; it is cut short or missed
   when another load of its power stops while it is on, when both its steps are hidden, or
   when its off comes in several steps; two appliances of the same power are one signature). Its

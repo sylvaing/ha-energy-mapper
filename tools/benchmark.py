@@ -87,6 +87,23 @@ detections, and the detections that have another one are left out, as
 they are another signature for the registry. The detections that were not
 measured stay.
 
+``--teach ENTITY[=NAME]`` (with ``--adaptive``) replays what a user does
+with a plug on a small appliance (#80), held out: for the first
+``--teach-days`` days its plug reported, the plug **teaches** as in the
+add-on (the appliance stays in the curve; each day keeps what the house
+curve showed of the plug's runs, and the rehearsal of the template learned
+from the days before). After the last of them the learning is finished
+whatever its score (the result says whether the add-on would have offered
+it) and the plug is **removed**: the following days are analysed with the
+taught signature alone, and the plug is only the truth again. The result
+gives the template, the score of the rehearsals, and on the days after the
+teaching each of the plug's runs with what the taught signature found of
+it, the detections that are not the appliance, and the energy inside and
+outside the plug's runs. Give the same plug to ``--truth`` to compare with
+every use of its power the analysis has. The hidden analyses of the
+measured devices are made with the taught signature too, so that what it
+takes from the others shows.
+
 **Measure what the service does.** The figures only mean something for an
 installation when the analysis is the one its add-on makes:
 
@@ -124,10 +141,12 @@ from collections.abc import Mapping, Sequence
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "energy_mapper" / "app"))
 
 import selftest  # noqa: E402
+import teaching  # noqa: E402
 from nilm_core import AnalysisConfig, SubmeterConfig, SwitchedLoadConfig, analyze  # noqa: E402
 from nilm_core.cold import GROUP as COLD  # noqa: E402
 from nilm_core.cold import alike  # noqa: E402
-from nilm_core.groundtruth import merge_evaluations, runs_of  # noqa: E402
+from nilm_core.groundtruth import Run, merge_evaluations, runs_of  # noqa: E402
+from nilm_core.quality import visible_w  # noqa: E402
 from nilm_core.reactive import agree as same_reactive  # noqa: E402
 from nilm_core.registry import cold_models, small_models  # noqa: E402
 from nilm_core.registry import update as update_registry  # noqa: E402
@@ -342,25 +361,140 @@ def _solar_hours(report: Mapping):
 # ---------------------------------------------------------------------------
 # cold appliances (#89)
 # ---------------------------------------------------------------------------
-def _in_order(windows, config, days, hour, log=None) -> tuple[dict[str, dict], dict]:
+@dataclasses.dataclass
+class Teach:
+    """A plug that teaches a small appliance for its first ``days`` days,
+    then goes away (#80)."""
+
+    entity: str
+    name: str
+    days: int
+    points: list  # its readings, W
+
+    @property
+    def appliance(self) -> dict:
+        return {"key": self.name, "name": self.name, "teacher": {"entity_id": self.entity}}
+
+
+def _in_order(windows, config, days, hour, log=None, teach=(), taught=None) -> tuple[dict[str, dict], dict]:
     """``(reports, registry)``: the days analysed in order, each one with
     the cold appliances the days before it taught and the long small uses
-    that came back in them (#110)."""
+    that came back in them (#110). ``teach``: the plugs that teach first
+    (:class:`Teach`), as the add-on does it; ``taught`` (a dict) receives,
+    per plug, its days of teaching, its learning status at the end of them
+    and the signature made."""
     reports: dict[str, dict] = {}
     summaries: dict[str, dict] = {}
     registry = None
+    seen = {t.entity: [] for t in teach}  # the days each plug taught
     for day, start, end in days:
+        truths = []
+        watch = []
+        for t in teach:
+            if len(seen[t.entity]) >= t.days:
+                continue  # the plug is gone
+            gt = teaching.day_truth(t.name, t.entity, t.points, start, end)
+            if not gt["covered_s"]:
+                continue
+            runs = [Run.from_dict(r) for r in gt["runs"]]
+            small = [r for r in runs if r.power_w < config.smallest_step_w()]
+            watch.append(teaching.watch_of(t.appliance, small, summaries, day, t.points))
+            truths.append(gt)
+            seen[t.entity].append(day)
         cfg = dataclasses.replace(
             config,
             cold_models=cold_models(registry) if config.cold_config() is not None else [],
             small_models=small_models(registry),
+            taught_watch=watch,
         )
         reports[day] = analyze(windows[day], cfg, start, end, local_hour=hour)
+        watched = reports[day].pop("taught", None)
+        if truths:
+            teaching.attach(truths, watched)
+            reports[day][teaching.GROUND_TRUTH_KEY] = truths
         summaries[day] = {k: v for k, v in reports[day].items() if k != "curve"}
         registry = update_registry(registry, summaries, end, local_hour=hour)
+        for t in teach:
+            if not (seen[t.entity] and seen[t.entity][-1] == day and len(seen[t.entity]) == t.days):
+                continue
+            # the last day of teaching: finished whatever the score, the plug goes away
+            floor = visible_w(list(summaries.values()))
+            args = (t.appliance, summaries, registry, end, config.smallest_step_w())
+            info = {"days": list(seen[t.entity])}
+            info["status"] = teaching.status(*args, visible_w=floor, adaptive=True)
+            try:
+                sig, _, _ = teaching.apply(*args, visible_w=floor, adaptive=True, force=True)
+                info["signature"] = sig["id"]
+            except teaching.TeachingError as err:
+                info["error"] = err.code
+            if taught is not None:
+                taught[t.entity] = info
         if log:
             log(f"{day}: analysed in {reports[day]['quality']['compute_s']} s")
     return reports, registry or {}
+
+
+def taught_score(t: Teach, info: Mapping | None, days, reports: Mapping[str, Mapping]) -> dict:
+    """A taught appliance over the export (#80): what its teaching gave, and
+    on the days after it (the plug only the truth again) each run of the
+    plug against the uses its taught signature found (the rule of the
+    add-on's own score, :func:`teaching.evaluate_small`)."""
+    info = dict(info or {})
+    status = info.get("status") or {}
+    small = status.get("small") or {}
+    out = {
+        "entity_id": t.entity,
+        "name": t.name,
+        "teach_days": info.get("days") or [],
+        "learned": status.get("learned"),
+        "state": small.get("state"),
+        "template": small.get("template"),
+        "observed": small.get("observed"),
+        "seen": small.get("seen"),
+        "rehearsal": small.get("evaluation"),
+        "signature": info.get("signature"),
+        "error": info.get("error"),
+    }
+    sid = info.get("signature")
+    if not sid:
+        return out
+    usual = (small.get("template") or {}).get("power_w")
+    plug_w = (status.get("learned") or {}).get("power_w")
+    parts, sessions, false = [], [], []
+    for day, start, end in days:
+        if day <= out["teach_days"][-1]:
+            continue
+        gt = teaching.day_truth(t.name, t.entity, t.points, start, end)
+        if not gt["covered_s"]:
+            continue
+        dets = [a for a in reports[day].get("activations") or [] if a.get("taught") == sid]
+        covered = [(float(a), float(b)) for a, b in gt["covered"]]
+        parts.append({"day": day, **teaching.evaluate_small(gt["runs"], dets, covered, plug_w)})
+        spans = [(d["start"], d["end"]) for d in dets]
+        for r in gt["runs"]:
+            one = teaching.evaluate_small([r], dets, covered)
+            sessions.append(
+                {
+                    "start": r["start"],
+                    "end": r["end"],
+                    "power_w": r["power_w"],
+                    "found": bool(one["found"]),
+                    "covered": round(_covered(r["start"], r["end"], spans) / (r["end"] - r["start"]), 3),
+                }
+            )
+        truth = [(r["start"], r["end"]) for r in gt["runs"]]
+        for d in dets:
+            if _covered(d["start"], d["end"], truth) < FREE_COVER * (d["end"] - d["start"]):
+                false.append({k: d.get(k) for k in ("start", "end", "power_w", "reactive_var", "how")})
+    out["held_out"] = {
+        "days": [p["day"] for p in parts],
+        **teaching.merge_small(parts),
+        "per_day": parts,
+        "sessions": sessions,
+        "false_uses": false,
+        "template_power_w": usual,
+    }
+    return out
 
 
 def _cold_energy_kwh(item: Mapping, a: float, b: float) -> tuple[float, float]:
@@ -521,15 +655,27 @@ def truth_score(
         out["all"][what] += 1
         out["solar" if solar(ts) else "no_solar"][what] += 1
 
+    sessions = []
     for r in runs:
         count(r.start, "uses")
         near = [u for u in uses if _similar(u["power_w"], r.power_w)]
         spans = [x for u in near for x in _spans(u)]
-        if _covered(r.start, r.end, spans) >= FREE_COVER * (r.end - r.start):
+        part = _covered(r.start, r.end, spans) / (r.end - r.start)
+        if part >= FREE_COVER:
             count(r.start, "found")
         this = {"start": r.start, "end": r.end, "power_w": r.power_w}
-        if any(_same(u, this) for u in near):  # the power compared with the run's, as for found
+        whole = any(_same(u, this) for u in near)  # the power compared with the run's, as for found
+        if whole:
             count(r.start, "whole")
+        sessions.append(
+            {
+                "start": round(r.start),
+                "end": round(r.end),
+                "power_w": round(r.power_w),
+                "whole": whole,
+                "covered": round(part, 3),
+            }
+        )
     truth = [(r.start, r.end) for r in runs]
     a, b = span or (report["start"], report["end"])
     energy = small = 0.0
@@ -573,6 +719,7 @@ def truth_score(
     out["outside_kwh"] = sum(w * (y - x - _covered(x, y, truth)) for x, y, w in kept) / 3.6e6
     out["signature_kwh"] = small
     out["truth_kwh"] = sum(r.energy_kwh for r in runs)
+    out["sessions"] = sessions  # each run of the plug: found whole, and the share covered
     return out
 
 
@@ -635,6 +782,17 @@ def _truth_merge(parts: Sequence[Mapping], signature: Mapping | None) -> dict:
         "signature_kwh": round(sum(p["signature_kwh"] for p in parts), 3),
         "signature": signature,
         **reactive,
+        # each run of the plug, and each day's energies (to sum over some of the days)
+        "sessions": [s for p in parts for s in p.get("sessions") or ()],
+        "per_day": [
+            {
+                "day": p["day"],
+                **{k: p["all"][k] for k in ("uses", "found", "whole", "detections", "true")},
+                **{k: round(p[k], 4) for k in ("truth_kwh", "inside_kwh", "outside_kwh")},
+            }
+            for p in parts
+            if "day" in p
+        ],
     }
 
 
@@ -718,11 +876,15 @@ def run(
     devices: Sequence[str] | None = None,
     log=None,
     truths: Sequence[tuple[str, str]] = (),
+    teach: Sequence[tuple[str, str]] = (),
+    teach_days: int = 4,
 ) -> dict:
     """Analyse every whole day of ``hist``, then hide each measured device
     of ``config`` (``devices``: only those) on each day and score it.
     ``truths``: ``(entity, name)`` of the plugs that are only the truth
-    (appliances left in the curve, #110), scored on the real analysis."""
+    (appliances left in the curve, #110), scored on the real analysis.
+    ``teach``: ``(entity, name)`` of the plugs that teach a small appliance
+    for their first ``teach_days`` days, then go away (#80)."""
     log = log or (lambda *_: None)
 
     def hour(ts: float) -> int:
@@ -741,8 +903,21 @@ def run(
         # the window the service analyses a day on (``service._run_day``): its
         # context before the day, nothing after its end
         windows[day] = window(hist, start - config.context_s, end)
+    plan = [
+        Teach(
+            entity,
+            name,
+            teach_days,
+            [
+                (t, None if v is None else v * config.scales.get(entity, 1.0))
+                for t, v in parse_numeric(hist.get(entity, ()))
+            ],
+        )
+        for entity, name in (teach if config.adaptive_threshold else ())
+    ]
+    taught: dict[str, dict] = {}
     if ordered:  # in order: each day with what the days before it taught
-        reports, _ = _in_order(windows, config, days, hour, log)
+        reports, taught_registry = _in_order(windows, config, days, hour, log, plan, taught)
     else:
         for day, start, end in days:
             reports[day] = analyze(windows[day], config, start, end, local_hour=hour)
@@ -750,7 +925,8 @@ def run(
     quality = {day: r["quality"]["meters"] for day, r in reports.items()}
     summaries = {d: {k: v for k, v in r.items() if k != "curve"} for d, r in reports.items()}
     now = days[-1][2] if days else 0.0
-    registry = update_registry(None, summaries, now, local_hour=hour)
+    # with a taught appliance, the registry is the one the days built in order: it has its signature
+    registry = taught_registry if plan else update_registry(None, summaries, now, local_hour=hour)
 
     # 2. the truth: each device's runs, day by day
     truth: dict[str, dict[str, list]] = {}
@@ -773,7 +949,9 @@ def run(
         every = [r for runs in truth[entity].values() for r in runs]
         usual = statistics.median(r.power_w for r in every) if every else None
         # with the cold appliances, the hidden analyses are made in order too
-        hidden_reports, hidden_registry = _in_order(windows, hidden, days, hour) if ordered else ({}, {})
+        hidden_reports, hidden_registry = (
+            _in_order(windows, hidden, days, hour, teach=plan) if ordered else ({}, {})
+        )
         for day, start, end in days:
             others = [r for d, runs in truth[entity].items() if d != day for r in runs]
             # the hidden analysis of the day, made once
@@ -846,6 +1024,7 @@ def run(
             parts.append(
                 truth_score(by_day[day], usual, shortest, span, reports[day], _solar_hours(reports[day]), own)
             )
+            parts[-1]["day"] = day
         sig = next((s for s in _small_signatures(registry) if _similar(s["power_w"], usual)), None)
         out_truths.append(
             {
@@ -896,6 +1075,7 @@ def run(
             else {}
         ),
         **({"truths": out_truths} if out_truths else {}),
+        **({"taught": [taught_score(t, taught.get(t.entity), days, reports) for t in plan]} if plan else {}),
         "steps_per_day": round(statistics.mean(r["quality"]["steps"] for r in reports.values()), 1)
         if reports
         else None,
@@ -1087,7 +1267,63 @@ def table(result: Mapping) -> str:
                     f"{q['detections']:7d} {_pct(q['precision']):>7} {'':15} {'':7} "
                     f"{_pct(q['inside_ratio']):>7} {_pct(q['outside_ratio']):>7}"
                 )
+    for t in result.get("taught") or []:
+        lines += ["", *_taught_lines(t)]
     return "\n".join(lines)
+
+
+def _clock(ts: float) -> str:
+    return dt.datetime.fromtimestamp(ts).strftime("%d %H:%M")
+
+
+def _taught_lines(t: Mapping) -> list[str]:
+    """A taught appliance (#80) as text."""
+    days = t.get("teach_days") or []
+    lines = [
+        f"taught appliance {t['name']}: its plug taught on {len(days)} day(s)"
+        + (f" ({days[0]} .. {days[-1]})" if days else "")
+    ]
+    tpl, ev = t.get("template"), t.get("rehearsal")
+    if tpl:
+        q = f", {tpl['reactive_var']:g} var" if tpl.get("reactive_var") is not None else ", no reactive power"
+        lines.append(
+            f"  template from the house curve: +{tpl['on_w']:g} W / -{tpl['off_w']:g} W"
+            f" (within {tpl['tol_w']:g} W){q}, {round(tpl['min_s'] / 60)} to {round(tpl['max_s'] / 60)} min;"
+            f" the curve showed {tpl['seen']} of {tpl['runs']} run(s), both edges of {tpl['both']}"
+        )
+    else:
+        lines.append(f"  no template: the curve showed {t.get('seen')} of {t.get('observed')} run(s)")
+    if ev:
+        lines.append(
+            f"  rehearsals while teaching: {ev['found']} of {ev['uses']} use(s) found, "
+            f"{ev['correct']} of {ev['detections']} detection(s) right, energy inside "
+            f"{_pct(ev['inside_ratio']).strip()} / outside {_pct(ev['outside_ratio']).strip()}"
+        )
+    lines.append(
+        f"  state at the end of the teaching: {t.get('state')}"
+        + (" (Finish offered)" if t.get("state") == teaching.READY else " (Finish not offered)")
+    )
+    h = t.get("held_out")
+    if not h:
+        lines.append(f"  no signature ({t.get('error')}): nothing to search afterwards")
+        return lines
+    lines.append(
+        f"  afterwards, plug removed ({len(h['days'])} day(s)), signature {t['signature']}:"
+        f" {h['found']} of {h['uses']} use(s) found whole, {h['correct']} of {h['detections']}"
+        f" detection(s) right, energy inside {_pct(h['inside_ratio']).strip()}"
+        f" / outside {_pct(h['outside_ratio']).strip()} of the plug's"
+    )
+    for s in h["sessions"]:
+        lines.append(
+            f"    {_clock(s['start'])} - {_clock(s['end'])} {s['power_w']:4g} W:"
+            f" {'found whole' if s['found'] else 'not found'}, {_pct(s['covered']).strip()} covered"
+        )
+    for f in h["false_uses"]:
+        lines.append(
+            f"    not the appliance: {_clock(f['start'])} - {_clock(f['end'])} {f['power_w']:g} W"
+            + (f", {f['reactive_var']:g} var" if f.get("reactive_var") is not None else "")
+        )
+    return lines
 
 
 def _free_part(part: Mapping) -> str:
@@ -1285,6 +1521,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="plug on an appliance left in the curve: only the truth, never declared (#110)",
     )
     ap.add_argument(
+        "--teach",
+        action="append",
+        default=[],
+        metavar="ENTITY[=NAME]",
+        help="plug that teaches a small appliance for its first days, then goes away (#80; needs --adaptive)",
+    )
+    ap.add_argument("--teach-days", type=int, default=4, help="days the --teach plugs teach (default 4)")
+    ap.add_argument(
         "--power-factor",
         metavar="ENTITY",
         help="power factor of the grid meter: the reactive power is derived from it (#112; needs --adaptive)",
@@ -1303,8 +1547,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.cold and not args.adaptive:
         ap.error("--cold needs --adaptive")
-    if args.truth and not args.adaptive:
-        ap.error("--truth needs --adaptive")
+    if (args.truth or args.teach) and not args.adaptive:
+        ap.error("--truth and --teach need --adaptive")
+    if args.teach_days < 1:
+        ap.error("--teach-days: at least 1")
     if (args.power_factor or args.reactive) and not args.adaptive:
         ap.error("--power-factor and --reactive need --adaptive")
 
@@ -1320,7 +1566,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     tz = zoneinfo.ZoneInfo(args.tz) if args.tz else None
     truths = [_pair(s, s.partition("=")[0]) for s in args.truth]
-    result = run(hist, config, tz, args.device, log=lambda m: print(m, file=sys.stderr), truths=truths)
+    teach = [_pair(s, s.partition("=")[0]) for s in args.teach]
+    result = run(
+        hist,
+        config,
+        tz,
+        args.device,
+        log=lambda m: print(m, file=sys.stderr),
+        truths=truths,
+        teach=teach,
+        teach_days=args.teach_days,
+    )
     print(table(result))
     if args.compare:
         print()

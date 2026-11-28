@@ -158,6 +158,19 @@ const en = {
   teach_accuracy: "Found from the curve: {found} of {uses} uses (recall {recall}), precision {precision}",
   teach_too_small: "{power} is too low for the whole-house curve: it cannot be tracked from it.",
   teach_small_untracked: "{power}: the whole-house curve shows it, but appliances this small are not tracked yet.",
+  teach_small_experimental:
+    "{power}: under the smallest appliance tracked. It is learned from what the whole-house curve shows when the plug says it runs (experimental).",
+  teach_small_template: "On the curve: about +{on} at its start and −{off} at its end ({seen} of {runs} uses seen).",
+  teach_small_reactive: "Reactive power: {var} var.",
+  teach_small_no_reactive: "Its reactive power is not read: nothing tells it from another appliance of the same power.",
+  teach_small_waiting: "The curve showed {seen} of {observed} uses so far; it is searched for once it showed three.",
+  teach_small_accuracy:
+    "Searched on the days after: {found} of {uses} uses found, {correct} of {detections} detections right; {inside} of its energy found, {outside} that is not its own.",
+  teach_small_learning: "Finish is offered once {needed} uses have been searched for ({uses} so far) and enough of them are found.",
+  teach_small_ready: "Found well enough to be tracked from the whole-house curve: you can finish.",
+  teach_small_unreliable:
+    "Not found well enough from the curve (needed: {recall} of the uses found, {precision} of the detections right). Keep the plug as a sub-meter of this appliance: stop learning.",
+  teach_small_unseen: "The whole-house curve does not show when this appliance starts and stops. Keep the plug as a sub-meter of this appliance: stop learning.",
   examples_small_untracked: "Labelled examples at {power}: the whole-house curve shows them, but appliances this small are not tracked yet.",
   examples_small_untracked_one: "Labelled example at {power}: the whole-house curve shows it, but appliances this small are not tracked yet.",
   examples_too_small: "Labelled examples at {power}: too low for the whole-house curve, they cannot be tracked from it.",
@@ -739,6 +752,19 @@ const fr: Table = {
   teach_accuracy: "Retrouvé dans la courbe : {found} utilisations sur {uses} (rappel {recall}), précision {precision}",
   teach_too_small: "{power}, c'est trop faible pour la courbe de la maison : l'appareil ne peut pas y être suivi.",
   teach_small_untracked: "{power} : la courbe de la maison le montre, mais les appareils aussi petits ne sont pas encore suivis.",
+  teach_small_experimental:
+    "{power} : en dessous du plus petit appareil suivi. Il est appris à partir de ce que la courbe de la maison montre quand la prise dit qu'il fonctionne (expérimental).",
+  teach_small_template: "Sur la courbe : environ +{on} au démarrage et −{off} à l'arrêt ({seen} utilisations vues sur {runs}).",
+  teach_small_reactive: "Puissance réactive : {var} var.",
+  teach_small_no_reactive: "Sa puissance réactive n'est pas lue : rien ne le distingue d'un autre appareil de même puissance.",
+  teach_small_waiting: "La courbe a montré {seen} utilisations sur {observed} pour l'instant ; il est recherché dès qu'elle en a montré trois.",
+  teach_small_accuracy:
+    "Recherché les jours suivants : {found} utilisations retrouvées sur {uses}, {correct} détections justes sur {detections} ; {inside} de son énergie retrouvée, {outside} qui n'est pas la sienne.",
+  teach_small_learning: "« Terminer » est proposé dès que {needed} utilisations ont été recherchées ({uses} pour l'instant) et qu'assez d'entre elles sont retrouvées.",
+  teach_small_ready: "Assez bien retrouvé pour être suivi dans la courbe de la maison : vous pouvez terminer.",
+  teach_small_unreliable:
+    "Pas assez bien retrouvé dans la courbe (il faut {recall} des utilisations retrouvées et {precision} des détections justes). Gardez la prise comme sous-compteur de cet appareil : arrêtez l'apprentissage.",
+  teach_small_unseen: "La courbe de la maison ne montre pas les démarrages et les arrêts de cet appareil. Gardez la prise comme sous-compteur de cet appareil : arrêtez l'apprentissage.",
   examples_small_untracked: "Exemples étiquetés à {power} : la courbe de la maison les montre, mais les appareils aussi petits ne sont pas encore suivis.",
   examples_small_untracked_one: "Exemple étiqueté à {power} : la courbe de la maison le montre, mais les appareils aussi petits ne sont pas encore suivis.",
   examples_too_small: "Exemples étiquetés à {power} : c'est trop faible pour la courbe de la maison, l'appareil ne peut pas y être suivi.",

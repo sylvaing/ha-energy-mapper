@@ -55,6 +55,8 @@ from .steps import (
     solar_doubt_limit,
 )
 from .submeters import SubmeterEchoes
+from .taught import TAUGHT, TaughtConfig, Template, observe, release, templates_of
+from .taught import find as find_taught
 
 REPORT_VERSION = 1
 
@@ -113,6 +115,14 @@ class AnalysisConfig:
     # the uses of their power are activations, the others are only listed
     small_models: list[dict] = field(default_factory=list)
     small: SmallConfig = SMALL
+    # taught small appliances (#80): a signature of ``small_models`` with a
+    # ``template`` is searched for specifically, before the blind search
+    # (:mod:`.taught`). ``taught_watch``: the appliances a plug is teaching,
+    # ``{key, runs: [(start, end, power)], template?}``: the report then
+    # says what the curve shows of each run, and what the template learned
+    # so far would have found (a rehearsal: the analysis is not changed)
+    taught: TaughtConfig = TAUGHT
+    taught_watch: list[dict] = field(default_factory=list)
     # the reactive power (#112, with the adaptive threshold): the power factor
     # of the grid meter (derived with the grid power of the same reading; a
     # single grid meter), or its reactive power itself (var, one sensor per
@@ -299,6 +309,7 @@ def small_uses(
     tracks: list[Track] | None = None,
     taken: set[float] | None = None,
     explained: bool = False,
+    watched: list[dict] | None = None,
 ) -> list[Activation]:
     """The small uses (#88, #110): what the low steps make, among
     themselves or with a step of the fixed thresholds that nothing else
@@ -323,6 +334,12 @@ def small_uses(
        must pass the same test of the level, or it is dropped (two
        unrelated steps hours apart).
 
+    The appliances a plug taught (#80: the ``small_models`` with a
+    template) are searched first, on the same edges and level
+    (:func:`.taught.find`); their uses come back with ``taught`` set. Those
+    a plug is teaching (``config.taught_watch``) are observed, and their
+    template rehearsed, into ``watched``.
+
     They exist only because of the adaptive threshold. All are reported
     apart, but the long ones of a signature the registry knows
     (:func:`analyze`).
@@ -331,11 +348,33 @@ def small_uses(
         explain_low_steps_of(steps, points, samples, config, window_s, histories, known, until)
     taken = taken or set()
     low = sorted((s for s in steps if s.low and not s.explained_by and s.ts not in taken), key=lambda s: s.ts)
-    if not low:
+    watch = config.taught_watch if watched is not None else []
+    if not low and not watch:
         return []
     cfg = config.small
     rcfg = config.reactive
-    long, level = long_uses(low, points, acts or (), known or (), tracks or (), cfg, steps, rcfg)
+    templates = templates_of(config.small_models)
+    rehearsed: dict[str, list[Activation]] = {}
+
+    def taught_first(edges, level) -> list[Activation]:
+        for w in watch:  # what the template learned so far would find, on the edges as they are
+            t = Template.from_dict(w["key"], w.get("template") or {})
+            if t is not None:
+                rehearsed[w["key"]] = find_taught(edges, level, [t], cfg, rcfg)
+                release(rehearsed[w["key"]])
+        return find_taught(edges, level, templates, cfg, rcfg)
+
+    first = taught_first if templates or watch else None
+    long, level = long_uses(low, points, acts or (), known or (), tracks or (), cfg, steps, rcfg, first)
+    for w in watch:
+        watched.append(
+            {
+                "key": w["key"],
+                "observations": observe(w.get("runs") or (), steps, level, config.taught, cfg),
+                # None: no template yet, nothing was searched
+                "detections": [_small_use(a) for a in rehearsed[w["key"]]] if w["key"] in rehearsed else None,
+            }
+        )
     free = [
         s
         for s in steps
@@ -520,9 +559,10 @@ def analyze(
             )
         # then the small uses, from the low steps the cold appliances left (#110)
         taken = {t for t, how in edges.items() if how in config.small.cold_steps}
+        watched: list[dict] = []
         small = small_uses(
             every_step, read, read_from, config, base_est, window_s, acts=every, known=known,
-            tracks=tracks, taken=taken, explained=True,
+            tracks=tracks, taken=taken, explained=True, watched=watched,
         )  # fmt: skip
         small = [a for a in small if a.end > start and a.start < end]
         # the long ones of a signature the registry knows are activations
@@ -530,6 +570,11 @@ def analyze(
         small_sigs = _small_signatures(known_small, config, local_hour)
         acts = [*acts, *known_small]
         adaptive = {"small_uses": [_small_use(a) for a in small if a.signature is None]}
+        if config.taught_watch:  # only while a plug teaches (#80)
+            for w in watched:
+                if w["detections"] is not None:
+                    w["detections"] = [d for d in w["detections"] if d["end"] > start and d["start"] < end]
+            adaptive["taught"] = watched
         if cold_cfg is not None:
             adaptive["cold"] = [track_dict(t, start, end) for t in tracks]
 
@@ -702,7 +747,10 @@ def _reactive_quality(reactive: Reactive, steps: list[Step], start: float, end: 
 
 def _small_model(a: Activation, config: AnalysisConfig):
     """The known signature a long small use is of (its power, and its
-    reactive power when both have one)."""
+    reactive power when both have one); for a use of a taught appliance
+    (#80), the signature whose template found it."""
+    if a.taught:
+        return next((m for m in config.small_models if m.get("id") == a.taught), None)
     return model_of(a.power_w, config.small_models, config.small, a.reactive, config.reactive)
 
 
@@ -779,6 +827,8 @@ def _activation(a) -> dict:
     if getattr(a, "small", False):
         # a long small use of a known signature (#110), and how it was found
         out.update({"small": True, "how": small_how(a), "on": a.ends[0], "off": a.ends[1]})
+        if a.taught:  # ... by the template of a taught appliance (#80): its registry id
+            out["taught"] = a.taught
     if getattr(a, "blocks", None):
         # a burst series (#87): when it was on, the bursts closer than the
         # session gap as one block
