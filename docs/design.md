@@ -1399,8 +1399,36 @@ runs of the cold appliances the curve showed (detected or completed; a placed or
 filled run is where the model expects it, and subtracting it would dig a hole). Some minutes
 are **unknown** (`masks_of`): one minute around each step of those uses and loads, and the
 whole of what cannot be subtracted (a cycling session, each burst of a burst series, a
-multi-phase cycle, a load measured by its runs). The **floor** of a stretch is the 20th
+multi-phase cycle). The **floor** of a stretch is the 20th
 percentile of its known minutes: the level once the short-lived loads on top are left out.
+
+**Beside a load measured by its runs** (#115; an appliance followed by its state, § 4.3: a
+dishwasher, a dryer). Its state lasts two to four hours, most of them at nothing: the drying
+of a dishwasher, the pauses between two phases. The level was first unknown from the start of
+the state to its end, which on a real installation hides a quarter of the waking hours and
+loses a use that starts three minutes **after** a cycle (the half hour before its on-step,
+where the floor is read, was all unknown). The rule now:
+
+- the level is unknown in the minutes where the load **draws**: those whose median power
+  above the run's baseline (its `profile`) is over `SmallConfig.idle_w`, 30 W, with a minute
+  on each side (`active_spans`). 30 W is under the smallest step the adaptive threshold keeps
+  (40 W): a phase of the load that can make a low step is always hidden, so the load's own
+  consumption cannot come out as a long small use. The median of the minute, not each
+  reading: by day the curve's noise would hide every other minute. The other minutes of the
+  state are read like any other;
+- **what the house draws above the baseline during the state is the load's** (it is its
+  energy in the split, § 4.3). A small appliance that starts during the state raises that
+  excess: those minutes are not idle ones, and no use is made from them. It is found when
+  it starts once the state is over;
+- **no use across a stretch where the load draws for more than a quarter of an hour**
+  (`hidden_gap_s`, the tolerance on a hidden end; `Level.block`): a pair with such a stretch
+  between its steps is refused, and a use followed on the level stops being followed there
+  (with `open_end` it is kept as far as it was seen). What the level did for an hour under a
+  dryer is not known, and a use that "spans" it is two steps hours apart with nothing in
+  between. On the reference installation this is what removes the one long use the narrower
+  mask alone added (82 W over 5 h 26, across a dishwasher's cycle and a dryer's).
+
+`idle_w = None` gives the first rule back. Without such a load nothing changes.
 
 Between its two sizes a subtracted load follows a **settling curve** (`_Runs.power`,
 `SmallConfig.settle_s`, 25 minutes; a straight line for a run much shorter than that). A
@@ -1494,9 +1522,35 @@ take their energy in the curve as the others do, and reach the hourly statistics
 `Matcher` (`activation_group` knows the flag). The days analysed before the signature existed
 keep their report until they are analysed again.
 
-**Measured** (`tools/benchmark.py --adaptive --cold --truth`, § 8.11; reference
-installation, 14 days, 150 W night threshold; a ~93 W television on a plug that is **not**
-declared to the analysis, 7 sessions of 37 minutes to 4 h 35 over the last 6 days). "First
+**Measured, in the service's conditions** (#115; `tools/benchmark.py --from-report ...
+--adaptive --cold --truth`, § 8.11; reference installation, 14 days, 150 W night threshold; a
+~93 W television on a plug that is **not** declared to the analysis, 7 sessions of 37 minutes
+to 4 h 35 over the last 6 days). The configuration is the one of the installation's add-on,
+read from one of its reports: with its dishwasher and its dryer followed by their state, and
+each day on the service's window. These are the figures to keep; the table further down was
+measured without the two connected appliances and is too good.
+
+| | #110 as merged | With the rule of #115 |
+|---|---|---|
+| Sessions found whole | 2 of 7 | 3 of 7 |
+| Sessions half covered by uses of that power | 5 of 7 | 5 of 7 |
+| Long small uses of that power while the plug reported: the appliance's / others | 2 / 4 | 3 / 4 |
+| Energy of the uses of that power against the plug's: inside its sessions | 15 % | 37 % |
+| ... outside them | 49 % | 50 % |
+| Small uses a day (of which long) | 15.1 (2.6) | 15.4 (3.0) |
+| Signatures of kind `small` | 5 | 6 |
+| Cold appliances (2 signatures, 1 025 runs, energy), pump (71 % / 80 %), ordinary signatures (52) | | equal |
+
+The add-on's own reports of the six days give the same 2 of 7 as the first column. The
+session that comes back starts three minutes after a dishwasher's cycle. Still missed: one
+session with a dryer's cycle inside it (during a run, what the house draws above the baseline
+is the dryer's), and those the level cannot give in any conditions (below). Over the six
+days with the plug, the only ones where both states are in the export, no long use overlaps
+a run of the two connected appliances.
+
+**Measured without the connected appliances** (the benchmark's first configuration: no
+dishwasher nor dryer declared, half an hour of history after midnight; kept for the
+comparison of the versions of the rule, not as what an installation gets). "First
 version": pairs and one hidden step on a level where each load is taken out at one power;
 "now": with the settling curve and the edges of two steps.
 
@@ -1698,8 +1752,28 @@ such a use has the reactive power of its other end only. Remembering from one da
 that the sign of a power factor is the reactive power's. The panel does not show the reactive
 power yet.
 
-**On the reference installation** (14 days, a power factor in whole percent every 15 s; the
-truth is a plug on a 93 W television, 7 sessions, never declared to the analysis):
+**On the reference installation, in the service's conditions** (#115: the configuration of
+the installation's add-on, with its two appliances followed by their state; 14 days, a power
+factor in whole percent every 15 s; the truth is a plug on a 93 W television, 7 sessions,
+never declared to the analysis). These are the figures to keep:
+
+| | without | with the reactive power |
+|---|---|---|
+| Television: sessions found whole | 3 of 7 | 3 of 7 |
+| Uses of its power: energy inside its sessions / outside them | 37 % / 50 % | 37 % / 49 % |
+| Uses of its power **and of its reactive power**: detections, of which true | 17, 4 | 4, 2 |
+| ... energy inside its sessions / outside them | | 29 % / 14 % |
+| Pump (recall, precision), ordinary signatures | 71 %, 80 %; 52 | 71 %, 80 %; 52 |
+
+Before the rule of #115 (§ 4.14) the same run gave 2 of 7 sessions, 15 % inside and 49 %
+outside, and with the reactive power 6 % inside and 14 % outside. The reactive power does
+what it did: the energy given to the television outside its sessions falls from 50 % to
+14 %, at the price of a fifth of what is found inside them. The freezer is no longer hidden
+in these conditions (its plug is not read by the add-on), so its cold score is not measured
+here.
+
+**Without the connected appliances** (the benchmark's first configuration, too good: no
+dishwasher nor dryer declared):
 
 | | without | with the reactive power |
 |---|---|---|
@@ -3066,8 +3140,24 @@ after.
   files `{entity_id: [[timestamp, state], ...]}`; the meters, sub-meters, estimates, switched
   loads, unit factors and thresholds are options. Such exports stay **outside the
   repository**. Days are the whole local days of the export (`--tz`).
-- **Real analysis**: each day is analysed with every sub-meter subtracted (on the day's own
-  slice of the history, with its 3 hours of context), and a registry is built from those days.
+- **Real analysis**: each day is analysed with every sub-meter subtracted, on **the window the
+  service analyses it on** (`service._run_day`): its 3 hours of context before the day and
+  nothing after its end (#115). The tool used to add half an hour on each side; a load that
+  runs across midnight was then closed in the benchmark and not in the service, which on one
+  day of the reference installation changed the pairing of the whole evening. The benchmark
+  moved, not the service: giving the service a margin after midnight would change every
+  report of every installation, for a gain that was not measured. A registry is built from
+  those days.
+- **The installation's configuration** (#115). The figures mean something for an installation
+  only with the configuration its add-on has, in particular the switched loads **followed by
+  a state** (`--switch sensor.<state>=run`): the level of the long small uses is unknown
+  while they draw (§ 4.14). `--from-report FILE` takes the meters, the measured and estimated
+  devices (the `tracked` of its `config` block whose role is `submeter` or `estimated`) and
+  the switched loads (its `known_loads`, with the state in which each consumes) from a daily
+  report of the service (`GET /api/report/<day>`); a meter given on the command line wins,
+  devices and loads given there are added. The thresholds and the options are still given by
+  hand: the report does not carry them. A device the add-on no longer reads (role
+  `unavailable`) is not a sub-meter, as in the service.
 - **Hide and find**: for each measured device (`selftest.candidates`: not the estimates), its
   runs of each day (`groundtruth.runs_of`), then `selftest.hide_and_find` with the runs of the
   **other** days as the previous ones: the signature looked for is the one a perfect teacher

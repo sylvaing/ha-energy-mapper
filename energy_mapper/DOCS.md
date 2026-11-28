@@ -196,7 +196,10 @@ measured noise:
   steps, the other end is where the raised level stops, if that is known
   within a quarter of an hour and the house is then back where it was. A use
   that fails these tests is not reported: missing one is preferred to
-  inventing one. Such a use is first only listed (`small_uses`, `long`).
+  inventing one. While an appliance followed by its state (a dishwasher,
+  a dryer) draws, the curve cannot be read for this (add-on 0.20.1+: only
+  while it draws, no longer during its whole state): a small appliance that
+  starts during such a cycle is not found that time. Such a use is first only listed (`small_uses`, `long`).
   When it comes back, 4 uses on 3 different days at the same power, it
   becomes a **signature of kind `small`** (`small-90w`), proposed for review
   like any other: name it, validate it, make it an appliance. From the next

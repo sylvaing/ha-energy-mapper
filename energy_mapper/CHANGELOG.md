@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.20.1
+
+- Long small uses beside a connected appliance (#115). While an appliance
+  followed by its state (a dishwasher, a dryer) was in that state, the
+  level the long small uses are read on was unknown from the start of the
+  state to its end, two to four hours a day on some installations: a small
+  appliance that started three minutes after a cycle was not found, the
+  half hour before it being unknown. The level is now unknown only in the
+  minutes where the appliance draws more than 30 W above its baseline; the
+  minutes where it idles (the drying of a dishwasher) are read.
+- No long small use is made across a stretch where such an appliance draws
+  for more than a quarter of an hour, and what the house draws above the
+  baseline during the state stays the appliance's: a use that starts
+  during it is not reported. The appliance's own phases are never a long
+  small use.
+- `tools/benchmark.py` analyses each day on the window the add-on uses (no
+  history after the end of the day), and `--from-report FILE` takes the
+  meters, the devices and the switched loads from a daily report of the
+  add-on. The figures given for the long small uses and the reactive power
+  were measured without the connected appliances of the installation and
+  were too good: the design document gives them again in the add-on's
+  conditions.
+
 ## 0.20.0
 
 - Reactive power (#112), with `adaptive_threshold` and the new option

@@ -6,6 +6,7 @@ days only (no real data)."""
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import dataclasses
 import io
@@ -20,7 +21,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import benchmark  # noqa: E402
 from appliances import validate as validate_appliances  # noqa: E402
-from nilm_core import AnalysisConfig, analyze  # noqa: E402
+from nilm_core import AnalysisConfig, SwitchedLoadConfig, analyze  # noqa: E402
 from nilm_core import small as sm  # noqa: E402
 from nilm_core.hourly import hourly_breakdown  # noqa: E402
 from nilm_core.registry import annotate_report, expected_signature, small_models  # noqa: E402
@@ -312,6 +313,94 @@ class EdgesAndLoadsTest(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+# beside an appliance followed by its state (#115)
+# ---------------------------------------------------------------------------
+STATE = "sensor.dishwasher_state"
+
+
+def dishwasher(at=8.0) -> tuple[list, tuple[float, float]]:
+    """A cycle followed by its state for 3 h 30: two heatings of 2 kW, a
+    70 W motor from the first to 20 minutes after the second (2 h 35 in
+    all), then 50 minutes of drying that draw nothing. Its loads and the
+    ``(start, end)`` of its state."""
+    t0 = DAY0 + at * HOUR
+    loads = [
+        Steady(t0 + 300, t0 + 1500, 2000),
+        Steady(t0 + 7200, t0 + 8400, 2000),
+        Steady(t0 + 300, t0 + 9600, 70),
+    ]
+    return loads, (t0, t0 + 12600)
+
+
+def beside_dishwasher(loads, cfg_small=None, at=8.0, **kwargs) -> dict:
+    cycle, (a, b) = dishwasher(at)
+    hist = cold_day([*cycle, *loads], seed=11)
+    hist[STATE] = [(DAY0 - 3 * HOUR, "ready"), (a, "run"), (b, "ready")]
+    cfg = config(cold=False, switched_loads=[SwitchedLoadConfig(STATE, "Dishwasher", ("run",))], **kwargs)
+    if cfg_small is not None:
+        cfg.small = cfg_small
+    return analyze(hist, cfg, START, END, local_hour=HOUR_OF)
+
+
+class BesideAStateFollowedLoadTest(unittest.TestCase):
+    WHOLE_RUN = dataclasses.replace(sm.SMALL, idle_w=None)  # the rule of before #115
+
+    def test_a_use_that_starts_minutes_after_the_run_is_found(self):
+        """The state ends at 11:30 and the television starts at 11:33: the
+        half hour before its on-step, where the floor is read, is the
+        drying of the cycle. Unknown during the whole run, it left nothing
+        to read."""
+        (use,) = long_uses(beside_dishwasher([tv(at=11.55)]))
+        self.assertAlmostEqual(use["start"], DAY0 + 11.55 * HOUR, delta=60)
+        self.assertAlmostEqual(use["end"], DAY0 + 13.55 * HOUR, delta=60)
+        self.assertEqual(use["how"], "detected")
+        self.assertEqual(long_uses(beside_dishwasher([tv(at=11.55)], self.WHOLE_RUN)), [])
+
+    def test_a_use_that_starts_during_the_state_is_the_loads(self):
+        """The television starts at 11:00, in the drying, and stops at
+        13:00. While the state lasts, what the house draws above the run's
+        baseline is measured as the load's (its energy in the split): those
+        minutes are not idle ones, and no use is made from them."""
+        report = beside_dishwasher([tv(at=11.0)])
+        self.assertEqual(long_uses(report), [])
+        self.assertEqual([a for a in report["activations"] if a.get("small")], [])
+
+    def test_no_use_is_made_across_the_part_where_the_load_runs(self):
+        """From 07:00 to 12:00, with the whole cycle inside: the level says
+        nothing of the 2 h 35 the cycle draws, so nothing is reported. Nor
+        for a use that starts while it draws."""
+        self.assertEqual(long_uses(beside_dishwasher([tv(at=7.0, hours=5.0)])), [])
+        self.assertEqual(long_uses(beside_dishwasher([tv(at=9.0, hours=3.5)])), [])
+
+    def test_the_load_itself_is_never_a_long_small_use(self):
+        """Its 70 W motor runs for 2 h 35: that is the load's, measured by
+        its state. Reported neither with the rule nor with the whole run
+        unknown."""
+        for rule in (None, self.WHOLE_RUN):
+            report = beside_dishwasher([], rule)
+            self.assertEqual(long_uses(report), [], rule)
+            (load,) = report["known_loads"]
+            self.assertEqual((load["mode"], load["runs"]), ("run", 1))
+            self.assertGreater(load["power_w"], 200)
+
+    def test_the_minutes_a_load_draws(self):
+        profile = [
+            (60.0 * k, 60.0 * (k + 1), w) for k, w in enumerate([0, 5, 80, 90, 20, 70, 0, 0, 2000, 10])
+        ]
+        self.assertEqual(sm.active_spans(profile, 30.0), [(120.0, 240.0), (300.0, 360.0), (480.0, 540.0)])
+        self.assertEqual(sm.active_spans(profile, 100.0), [(480.0, 540.0)])
+        # one reading out of several in a minute is not that minute
+        noisy = [(10.0 * k, 10.0 * (k + 1), 200.0 if k == 3 else 4.0) for k in range(12)]
+        self.assertEqual(sm.active_spans(noisy, 30.0), [])
+
+    def test_without_such_a_load_nothing_changes(self):
+        loads = [fridge(), tv(), Steady(DAY0 + 12 * HOUR, DAY0 + 12 * HOUR + 600, 2000)]
+        new = report_of(loads)
+        old = report_of(loads, config(small=self.WHOLE_RUN))
+        self.assertEqual(stable(new), stable(old))
+
+
+# ---------------------------------------------------------------------------
 # what is not a long small use
 # ---------------------------------------------------------------------------
 class UnrelatedStepsTest(unittest.TestCase):
@@ -589,9 +678,82 @@ class BenchmarkTest(unittest.TestCase):
         self.assertRegex(text, r"Television\s+93 W\s+5\s+5\s+5\s+100%")
         self.assertIn("left in the curve", benchmark.compare(self.result, self.result))
 
+    def test_each_day_is_analysed_on_the_window_of_the_service(self):
+        """Its context before the day, nothing after its end (#115)."""
+        seen = []
+        real = benchmark.analyze
+
+        def spy(histories, cfg, start, end, **kwargs):
+            ts = [t for rows in histories.values() for t, _ in rows]
+            seen.append((min(ts) - (start - cfg.context_s), max(ts) - end))
+            return real(histories, cfg, start, end, **kwargs)
+
+        benchmark.analyze = spy
+        try:
+            benchmark.run(self.hist, self.cfg, TZ)
+        finally:
+            benchmark.analyze = real
+        self.assertEqual(len(seen), 4)
+        for before, after in seen:
+            self.assertLessEqual(after, 0)
+            self.assertGreater(after, -60)
+            self.assertLess(abs(before), 60)
+
+    def test_the_configuration_of_a_report(self):
+        report = {
+            "config": {
+                "grid_entity": "sensor.grid",
+                "pv_entity": "sensor.pv",
+                "extra_grid_entities": ["sensor.grid_2"],
+                "tracked": [
+                    {"name": "Pump", "power_entity": "sensor.pump_power", "role": "submeter"},
+                    {"name": "Lamp", "power_entity": "sensor.lamp_power", "role": "estimated"},
+                    {"name": "Gone", "power_entity": "sensor.gone_power", "role": "unavailable"},
+                    {"name": "Meter", "power_entity": None, "role": "energy_only"},
+                ],
+            },
+            "known_loads": [
+                {"entity_id": "switch.heater", "on_states": ["off"]},
+                {"entity_id": "sensor.dishwasher_state", "on_states": ["run"], "mode": "run"},
+            ],
+        }
+        found = benchmark.config_from_report(report)
+        self.assertEqual((found["grid"], found["pv"]), ("sensor.grid", "sensor.pv"))
+        self.assertEqual(found["extra_grid"], ["sensor.grid_2"])
+        self.assertEqual(found["submeter"], ["sensor.pump_power=Pump"])
+        self.assertEqual(found["estimated"], ["sensor.lamp_power=Lamp"])
+        self.assertEqual(found["switch"], ["switch.heater=off", "sensor.dishwasher_state=run"])
+        # a meter given by hand wins, the devices and loads given by hand are added
+        args = argparse.Namespace(
+            grid=None,
+            grid_export=None,
+            pv="sensor.other_pv",
+            battery=None,
+            scale=[],
+            threshold=300.0,
+            night_threshold=None,
+            submeter=["sensor.plug_power=Plug"],
+            estimated=[],
+            switch=["switch.heater=on"],
+        )
+        benchmark.apply_report(args, report)
+        cfg = benchmark.build_config(args)
+        self.assertEqual((cfg.grid_entity, cfg.pv_entity), ("sensor.grid", "sensor.other_pv"))
+        self.assertEqual(cfg.extra_grid_entities, ["sensor.grid_2"])
+        self.assertEqual(
+            [(m.entity_id, m.estimated) for m in cfg.submeters],
+            [("sensor.pump_power", False), ("sensor.plug_power", False), ("sensor.lamp_power", True)],
+        )
+        loads = {x.entity_id: (x.on_states, x.measure) for x in cfg.switched_loads}
+        self.assertEqual(
+            loads, {"sensor.dishwasher_state": (("run",), "run"), "switch.heater": (("on",), "step")}
+        )
+
     def test_command_line(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             benchmark.main(["x.csv", "--grid", GRID, "--truth", PLUG])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            benchmark.main(["x.csv"])  # neither --grid nor --from-report
 
 
 if __name__ == "__main__":

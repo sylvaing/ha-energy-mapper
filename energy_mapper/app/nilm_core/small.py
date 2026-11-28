@@ -19,7 +19,14 @@ watts under everything that runs with it), and the runs of the cold
 appliances the curve showed (detected or completed, :mod:`.cold`). Some
 minutes are *unknown*: around the steps of those uses
 and loads (their edges are not known to the second), and during what
-cannot be subtracted (a cycling session, a multi-phase cycle). The
+cannot be subtracted (a cycling session, a multi-phase cycle). A load
+measured by its runs (an appliance followed by its state, a dishwasher or
+a dryer) hides the level only in the minutes where it draws more than
+``idle_w`` above its baseline: its state lasts hours, most of them at
+nothing (:func:`active_spans`). What the house draws above that baseline
+during the state is the load's, so a use that starts then is not seen, and
+no use is followed or paired across a stretch of more than
+``hidden_gap_s`` where the load draws (:meth:`Level.block`). The
 **floor** of a stretch is a low quantile of its known minutes: what
 the house draws there once the short-lived loads on top (a compressor
 nothing follows, a lamp) are left out.
@@ -129,6 +136,10 @@ class SmallConfig:
     hidden_gap_s: float = 900.0  # ... the stop being known within this
     min_ref: int = 5  # known minutes a floor needs
     min_cover: float = 0.5  # share of the minutes of a use that must be known
+    # a load measured by its runs (a connected appliance followed by its state) hides the
+    # level only in the minutes where it draws more than this above its baseline: under
+    # the smallest step the adaptive threshold keeps. None: during its whole runs
+    idle_w: float | None = 30.0
     mask_margin_s: float = 60.0  # unknown around a step of the fixed thresholds or of a switched load
     # the steps of these runs of the cold appliances are theirs: not paired here
     cold_steps: tuple[str, ...] = (DETECTED, COMPLETED)
@@ -170,6 +181,7 @@ class Level:
         bucket_s: float = 60.0,
     ):
         self.bucket_s = bucket_s
+        self.blocked: list[bool] | None = None  # see :meth:`block`
         self.t0 = points[0][0] if points else 0.0
         n = int((points[-1][0] - self.t0) // bucket_s) + 1 if points else 0
         groups: list[list[float]] = [[] for _ in range(n)]
@@ -182,6 +194,19 @@ class Level:
 
     def __len__(self) -> int:
         return len(self.values)
+
+    def block(self, start: float, end: float) -> None:
+        """No use may be followed or paired across ``[start, end]``."""
+        if self.blocked is None:
+            self.blocked = [False] * len(self.values)
+        for k in range(max(self.index(start), 0), min(self.index(end), len(self.values) - 1) + 1):
+            self.blocked[k] = True
+
+    def crosses(self, start: float, end: float) -> bool:
+        """Whether ``[start, end]`` holds a blocked bucket."""
+        if self.blocked is None:
+            return False
+        return any(self.blocked[max(self.index(start), 0) : max(self.index(end) + 1, 0)])
 
     def index(self, ts: float) -> int:
         return int((ts - self.t0) // self.bucket_s)
@@ -212,13 +237,41 @@ def _steady(a: Activation) -> bool:
     return not a.cycling and not getattr(a, "multiphase", False)
 
 
-def masks_of(acts: Iterable[Activation], known: Iterable, margin_s: float) -> list[tuple[float, float]]:
+def active_spans(
+    profile: Iterable[tuple[float, float, float]], idle_w: float, bucket_s: float = 60.0
+) -> list[tuple[float, float]]:
+    """When a load measured by its runs draws something: the minutes whose
+    median power above its baseline (``profile``: ``(start, end, power)``,
+    one segment per reading) is over ``idle_w``, the neighbouring ones
+    joined. The other minutes of its runs are those where it idles (the
+    drying of a dishwasher, a pause between two phases)."""
+    buckets: dict[int, list[float]] = {}
+    for a, _, w in profile:
+        buckets.setdefault(int(a // bucket_s), []).append(w)
+    active = sorted(k for k, v in buckets.items() if statistics.median(v) > idle_w)
+    out: list[tuple[float, float]] = []
+    for k in active:
+        if out and k * bucket_s <= out[-1][1]:
+            out[-1] = (out[-1][0], (k + 1) * bucket_s)
+        else:
+            out.append((k * bucket_s, (k + 1) * bucket_s))
+    return out
+
+
+def masks_of(
+    acts: Iterable[Activation],
+    known: Iterable,
+    margin_s: float,
+    idle_w: float | None = None,
+    bucket_s: float = 60.0,
+) -> list[tuple[float, float]]:
     """When the level is unknown: around the two steps of a use of the
     fixed thresholds and around the transitions of a switched load (their
     power in between is subtracted, :func:`explained_power`); during a
     cycling session, each burst of a burst series and a multi-phase cycle,
     whose power at a given minute is not known well enough; while a load
-    measured by its runs is on."""
+    measured by its runs draws more than ``idle_w`` above its baseline
+    (:func:`active_spans`; None: during its whole runs)."""
     out: list[tuple[float, float]] = []
 
     def edges(a: float, b: float) -> None:
@@ -233,7 +286,10 @@ def masks_of(acts: Iterable[Activation], known: Iterable, margin_s: float) -> li
             out.append((a.start - margin_s, a.end + margin_s))
     for k in known:
         if getattr(k, "profile", None):
-            out += [(s - margin_s, e + margin_s) for s, e in k.intervals]
+            if idle_w is None:
+                out += [(s - margin_s, e + margin_s) for s, e in k.intervals]
+            else:
+                out += [(s - margin_s, e + margin_s) for s, e in active_spans(k.profile, idle_w, bucket_s)]
         elif getattr(k, "power_w", 0) > 0:
             for s, e in k.intervals:
                 edges(s, e)
@@ -345,7 +401,16 @@ def level_of(
     acts = list(acts)
     known = list(known)
     runs = _Runs(explained_power(acts, known, tracks, steps, cfg.ramp), cfg.settle_s)
-    return Level(points, masks_of(acts, known, cfg.mask_margin_s), runs if runs.runs else None, cfg.bucket_s)
+    masks = masks_of(acts, known, cfg.mask_margin_s, cfg.idle_w, cfg.bucket_s)
+    level = Level(points, masks, runs if runs.runs else None, cfg.bucket_s)
+    if cfg.idle_w is not None:
+        # what a load measured by its runs hides for longer than the stop of a
+        # use may stay unknown: no use is followed, nor paired, across it
+        for k in known:
+            for a, b in active_spans(getattr(k, "profile", None) or (), cfg.idle_w, cfg.bucket_s):
+                if b - a > cfg.hidden_gap_s:
+                    level.block(a, b)
+    return level
 
 
 # ---------------------------------------------------------------------------
@@ -425,6 +490,8 @@ def pair_ok(
     made of two steps (``start`` and ``end`` are then the inner ones)."""
     g = cfg.guard_s
     first, last = span or (start, end)
+    if level.crosses(first, last):
+        return False  # a connected appliance ran in between: what the level did then is not known
     inside = level.known(start + g, end - g)
     total = level.buckets(start + g, end - g)
     if total <= 0 or len(inside) < max(cfg.min_ref, cfg.min_cover * total):
@@ -542,7 +609,11 @@ def find_stop(
     raised_at: int | None = None  # the last bucket seen raised
     down: list[int] = []  # the buckets back down since
     known = 0
+    hidden = False  # the walk reached a stretch no use is followed across
     while 0 <= k < len(level) and (k <= last if forward else k >= last):
+        if level.blocked is not None and level.blocked[k]:
+            hidden = True
+            break
         v = level.values[k]
         if v is not None:
             if v >= bar:
@@ -563,8 +634,8 @@ def find_stop(
     total = abs(raised_at - level.index(ts)) or 1
     if not cfg.min_s <= duration <= cfg.max_s or known < max(cfg.min_ref, cfg.min_cover * total):
         return None
-    first_down = level.start(down[0]) if forward else level.start(down[0] + 1)
-    if abs(first_down - stop) > cfg.hidden_gap_s:
+    first_down = None if hidden else level.start(down[0]) if forward else level.start(down[0] + 1)
+    if first_down is None or abs(first_down - stop) > cfg.hidden_gap_s:
         # the other end is somewhere in minutes that are not known: with
         # ``open_end`` the use is kept as far as it was seen
         return (stop, OPEN) if cfg.open_end else None

@@ -87,6 +87,21 @@ detections, and the detections that have another one are left out, as
 they are another signature for the registry. The detections that were not
 measured stay.
 
+**Measure what the service does.** The figures only mean something for an
+installation when the analysis is the one its add-on makes:
+
+- each day is analysed on the service's window: its context before the day
+  and nothing after its end;
+- the configuration must be the installation's, in particular the switched
+  loads **followed by a state** (a dishwasher, a dryer: ``--switch
+  sensor.dishwasher_state=run``). While such a load runs, the long small
+  uses cannot be read (#115): leaving them out gives better figures than
+  the service will ever have. ``--from-report FILE`` takes the meters, the
+  measured and estimated devices and the switched loads from a daily report
+  of the service (``GET /api/report/<day>`` of the add-on); the thresholds
+  and the options (``--night-threshold``, ``--adaptive``, ``--cold``...)
+  are still given by hand, as the report does not carry them.
+
 Standard library only, not shipped in the add-on image.
 """
 
@@ -125,7 +140,6 @@ VERSION = 1
 BELOW_THRESHOLD = "below_threshold"
 FREE_POWER_TOL = 0.3  # the registry-free score: an activation of similar power
 FREE_COVER = 0.5  # ... covering this share of a use finds it
-MARGIN_S = 1800.0  # history kept after a day (a run ending after midnight, baselines)
 
 Histories = dict[str, list[tuple[float, str]]]
 
@@ -724,7 +738,9 @@ def run(
     windows: dict[str, Histories] = {}
     reports: dict[str, dict] = {}
     for day, start, end in days:
-        windows[day] = window(hist, start - config.context_s - MARGIN_S, end + MARGIN_S)
+        # the window the service analyses a day on (``service._run_day``): its
+        # context before the day, nothing after its end
+        windows[day] = window(hist, start - config.context_s, end)
     if ordered:  # in order: each day with what the days before it taught
         reports, _ = _in_order(windows, config, days, hour, log)
     else:
@@ -1155,6 +1171,47 @@ def _pair(text: str, default: str) -> tuple[str, str]:
     return key, value or default
 
 
+def config_from_report(report: Mapping) -> dict:
+    """What a daily report of the service says of its configuration, as the
+    options of this tool: ``{grid, grid_export, pv, battery, extra_grid,
+    extra_pv, submeter, estimated, switch}``. The meters and the devices
+    come from its ``config`` block (the devices whose role is ``submeter``
+    or ``estimated``, by their power sensor), the switched loads from its
+    ``known_loads`` (``ENTITY=STATE``, the first state in which the load
+    consumes): the relays and the appliances followed by a state alike."""
+    c = report.get("config") or {}
+    tracked = [t for t in c.get("tracked") or [] if t.get("power_entity")]
+    return {
+        "grid": c.get("grid_entity"),
+        "grid_export": c.get("grid_export_entity"),
+        "pv": c.get("pv_entity"),
+        "battery": c.get("battery_entity"),
+        "extra_grid": list(c.get("extra_grid_entities") or []),
+        "extra_pv": list(c.get("extra_pv_entities") or []),
+        "submeter": [f"{t['power_entity']}={t['name']}" for t in tracked if t.get("role") == "submeter"],
+        "estimated": [f"{t['power_entity']}={t['name']}" for t in tracked if t.get("role") == "estimated"],
+        "switch": [
+            f"{k['entity_id']}={(k.get('on_states') or ['on'])[0]}"
+            for k in report.get("known_loads") or []
+            if k.get("entity_id")
+        ],
+    }
+
+
+def apply_report(args: argparse.Namespace, report: Mapping) -> None:
+    """Fill the options from a report of the service (``--from-report``):
+    a meter given on the command line wins, the devices and the switched
+    loads given there are added to the report's."""
+    found = config_from_report(report)
+    for key in ("grid", "grid_export", "pv", "battery"):
+        if getattr(args, key, None) is None:
+            setattr(args, key, found[key])
+    args.extra_grid, args.extra_pv = found["extra_grid"], found["extra_pv"]
+    for key in ("submeter", "estimated", "switch"):
+        given = {s.partition("=")[0] for s in getattr(args, key)}
+        setattr(args, key, [s for s in found[key] if s.partition("=")[0] not in given] + getattr(args, key))
+
+
 def build_config(args: argparse.Namespace) -> AnalysisConfig:
     submeters = [SubmeterConfig(*_pair(s, s.partition("=")[0])) for s in args.submeter]
     submeters += [SubmeterConfig(*_pair(s, s.partition("=")[0]), estimated=True) for s in args.estimated]
@@ -1162,6 +1219,9 @@ def build_config(args: argparse.Namespace) -> AnalysisConfig:
         grid_entity=args.grid,
         grid_export_entity=args.grid_export,
         pv_entity=args.pv,
+        extra_grid_entities=list(getattr(args, "extra_grid", None) or []),
+        extra_pv_entities=list(getattr(args, "extra_pv", None) or []),
+        battery_entity=getattr(args, "battery", None),
         submeters=submeters,
         switched_loads=[
             SwitchedLoadConfig(entity, entity, (state,))
@@ -1180,7 +1240,12 @@ def build_config(args: argparse.Namespace) -> AnalysisConfig:
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("history", help="CSV export, or a folder of .json / .json.gz files")
-    ap.add_argument("--grid", required=True, help="grid power sensor (signed, or the import)")
+    ap.add_argument(
+        "--from-report",
+        metavar="FILE",
+        help="a daily report of the service (JSON): its meters, devices and switched loads are used",
+    )
+    ap.add_argument("--grid", help="grid power sensor (signed, or the import)")
     ap.add_argument("--grid-export", help="export power sensor, when the grid has two")
     ap.add_argument("--pv", help="solar power sensor")
     ap.add_argument(
@@ -1239,6 +1304,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         ap.error("--truth needs --adaptive")
     if (args.power_factor or args.reactive) and not args.adaptive:
         ap.error("--power-factor and --reactive need --adaptive")
+
+    if args.from_report:
+        apply_report(args, json.loads(pathlib.Path(args.from_report).read_text()))
+    if not args.grid:
+        ap.error("--grid is required (or --from-report with a report that names the grid meter)")
 
     hist = load(args.history)
     config = build_config(args)
