@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.26.0
+
+- Variable loads (#16). A switched load can be declared variable
+  (`switched_loads[].variable: true` in the settings, `variable` on an
+  appliance's switched-load source): an EV charger, an inverter heat pump
+  whose entity (a relay, a charging state, a compressor sensor) tells when it
+  runs. It is measured over each run from the curve like an operation state
+  (mode `variable`, runs up to 12 hours), and it claims every step (and low
+  step) within a minute of its runs: its modulation is no longer paired into
+  uses of nothing real nor proposed for review. Its power is taken out of the
+  multi-phase candidates and of the variable blocks. A use of another
+  appliance inside one of its runs is counted in it.
+- A named variable appliance: the `variable` signatures (#109) an appliance
+  names or the review validated are looked for even without
+  `variable_blocks`, and a block of their power absorbs the simple and
+  cycling uses inside it (not above 1.25 times its power): they leave the
+  activations and the daily signatures, and the block is measured again with
+  them. Nothing moves before the user named it.
+- Integration 0.23.0: *Power varies while it runs* when adding or linking an
+  appliance driven by a switch, and on the switched loads of the options;
+  English and French.
+
 ## 0.25.0
 
 - Blocks of variable power (#109), option `variable_blocks`, off by default,

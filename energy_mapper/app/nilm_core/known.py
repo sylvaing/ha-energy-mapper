@@ -18,6 +18,14 @@ Two ways to measure it (#79):
   The load is *transparent* to the detection: it marks no step and claims no
   power from the multi-phase candidates, so the curve can still learn the
   appliance's own signature; in the breakdown it takes the room first.
+
+A third, ``variable`` (#16): a load whose power varies while it runs (an EV
+charger, an inverter heat pump), declared so on its switched-load entry. It is
+measured over its runs as a ``run`` load (runs up to ``variable_max_run_s``:
+an overnight charge), but it **claims its steps**: every step inside one of
+its runs is its own (``explained_by``), so its modulation is never paired into
+uses of nothing real, and its power is taken out before the multi-phase
+candidates and the variable blocks.
 """
 
 from __future__ import annotations
@@ -30,7 +38,8 @@ from dataclasses import dataclass, field
 from .steps import Step
 
 UNAVAILABLE = {"unavailable", "unknown", ""}
-STEP, RUN = "step", "run"
+STEP, RUN, VARIABLE = "step", "run", "variable"
+PROFILED = (RUN, VARIABLE)  # the modes measured from the residual load over their runs
 Segment = tuple[float, float, float]  # [t0, t1) at a constant power (W)
 
 
@@ -44,6 +53,8 @@ class RunMeasureConfig:
     trim: float = 0.2  # the highest share of the baseline readings left out
     min_run_s: float = 60.0
     max_run_s: float = 8 * 3600.0  # longer runs are not measured (too much else runs)
+    variable_max_run_s: float = 12 * 3600.0  # ... for a variable load (an overnight charge)
+    variable_margin_s: float = 60.0  # the steps this close to one of its runs are its own
     min_w: float = 50.0  # a run drawing less on average used no power
     max_gap_s: float = 600.0  # a shorter pause (another state) stays inside the run
     # the two sides of the baseline disagree by more than this: the lower one
@@ -64,9 +75,14 @@ class SwitchedLoadConfig:
     # ``step`` | ``run``; None: ``run`` for a ``sensor`` (an operation state),
     # ``step`` for everything else (relays)
     mode: str | None = None
+    # a load whose power varies while it runs (#16): measured over its runs
+    # and claiming the steps inside them (``variable``, whatever ``mode``)
+    variable: bool = False
 
     @property
     def measure(self) -> str:
+        if self.variable:
+            return VARIABLE
         if self.mode in (STEP, RUN):
             return self.mode
         return RUN if self.entity_id.startswith("sensor.") else STEP
@@ -83,13 +99,13 @@ class KnownLoad:
     on_states: tuple[str, ...] = ("on",)  # states in which it consumes
     inverted: bool = False  # True when found opposite to the configuration
     mode: str = STEP
-    # run mode: what each run drew above its baseline, piecewise constant
+    # run and variable modes: what each run drew above its baseline, piecewise constant
     profile: list[Segment] = field(default_factory=list)
 
     @property
     def claims(self) -> bool:
         """Its power is taken out before the multi-phase candidates (step
-        mode); a run-mode load is transparent to the detection."""
+        and variable modes); a run-mode load is transparent to the detection."""
         return self.mode != RUN
 
     def active_at(self, ts: float) -> bool:
@@ -100,13 +116,13 @@ class KnownLoad:
 
     def energy_ws(self, start: float, end: float) -> float:
         """Energy (W.s) attributed to the load within ``[start, end)``."""
-        if self.mode != RUN:
+        if self.mode not in PROFILED:
             return self.power_w * self.overlap(start, end)
         return sum(w * max(0.0, min(b, end) - max(a, start)) for a, b, w in self.profile)
 
     def power_at(self, ts: float) -> float:
         """Power attributed to the load at ``ts`` (0 when off)."""
-        if self.mode != RUN:
+        if self.mode not in PROFILED:
             return self.power_w if self.active_at(ts) else 0.0
         i = bisect.bisect_right([a for a, _, _ in self.profile], ts) - 1
         if i >= 0 and self.profile[i][0] <= ts < self.profile[i][1]:
@@ -166,6 +182,10 @@ def resolve_switched_load(
     states = sorted(states, key=lambda x: x[0])
     if cfg.measure == RUN and points is not None:
         return resolve_state_load(cfg, states, points, until, run_config)
+    if cfg.measure == VARIABLE and points is not None:
+        load = resolve_state_load(cfg, states, points, until, run_config, variable=True)
+        mark_inside(load, steps, (run_config or RunMeasureConfig()).variable_margin_s)
+        return load
     load, marked = _either_polarity(cfg, states, steps, until, threshold, window_s)
     for s in marked:
         s.explained_by = cfg.name
@@ -214,9 +234,12 @@ def explain_low_steps(
 
     The load itself is left as it is: its power, its on-periods and its
     energy are still those of the steps of the fixed thresholds. A
-    run-mode load marks no step (it is transparent to the detection)."""
+    run-mode load marks no step (it is transparent to the detection); a
+    variable one (#16) marks every low step inside its runs."""
     if cfg.measure == RUN:
         return []
+    if cfg.measure == VARIABLE:
+        return mark_inside(load, low, window_s * 2) if load is not None else []
     states = sorted(states, key=lambda x: x[0])
     threshold = 2 * tol_w  # the tolerance of _resolve is half the threshold it is given
     if load is not None and load.matched and load.power_w > 0:
@@ -354,12 +377,30 @@ def measure_run(
     return base, excess(points, start, end, base, times)
 
 
+def mark_inside(load: KnownLoad, steps: Iterable[Step], margin_s: float) -> list[Step]:
+    """The free steps within ``margin_s`` of one of the runs of a variable
+    load (#16), marked ``explained_by`` it and returned: its modulation is
+    its own, never a use of its own."""
+    runs = sorted(load.intervals)
+    starts = [a for a, _ in runs]
+    marked = []
+    for s in steps:
+        if s.explained_by:
+            continue
+        i = bisect.bisect_right(starts, s.ts + margin_s) - 1
+        if i >= 0 and s.ts <= runs[i][1] + margin_s:
+            s.explained_by = load.name
+            marked.append(s)
+    return marked
+
+
 def resolve_state_load(
     cfg: SwitchedLoadConfig,
     states: Sequence[tuple[float, str]],
     points: Sequence[tuple[float, float]],
     until: float,
     config: RunMeasureConfig | None = None,
+    variable: bool = False,
 ) -> KnownLoad:
     """An operation-state load measured from its runs: each on-period
     (pauses shorter than ``max_gap_s`` inside it) of ``min_run_s`` to
@@ -376,11 +417,14 @@ def resolve_state_load(
             periods[-1] = (periods[-1][0], b)  # a pause: still the same run
         else:
             periods.append((a, b))
-    load = KnownLoad(cfg.name, cfg.entity_id, 0.0, on_states=tuple(cfg.on_states), mode=RUN)
+    load = KnownLoad(
+        cfg.name, cfg.entity_id, 0.0, on_states=tuple(cfg.on_states), mode=VARIABLE if variable else RUN
+    )
+    max_run_s = rc.variable_max_run_s if variable else rc.max_run_s
     load.transitions = len(periods) + sum(1 for _, b in periods if b < until)
     means = []
     for a, b in periods:
-        if not rc.min_run_s <= b - a <= rc.max_run_s:
+        if not rc.min_run_s <= b - a <= max_run_s:
             continue
         _, segs = measure_run(points, a, b, rc, times)
         if not segs:

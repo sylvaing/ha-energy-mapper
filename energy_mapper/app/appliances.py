@@ -86,7 +86,7 @@ def _source(where: str, item) -> dict:
     if kind not in SOURCE_TYPES:
         raise AppliancesError(f"{where}.type: expected one of {', '.join(SOURCE_TYPES)}")
     allowed = {
-        "switched_load": {"type", "entity_id", "on_states"},
+        "switched_load": {"type", "entity_id", "on_states", "variable"},
         "signature": {"type", "id", "kind", "band", "power_w"},
         "submeter": {"type", "entity_id"},
     }[kind]
@@ -104,6 +104,11 @@ def _source(where: str, item) -> dict:
             states = list(dict.fromkeys(_text(f"{where}.on_states", s) for s in states))
             if states:
                 out["on_states"] = states
+        variable = item.get("variable")  # its power varies while it runs (#16)
+        if variable is not None and not isinstance(variable, bool):
+            raise AppliancesError(f"{where}.variable: expected true or false")
+        if variable:
+            out["variable"] = True
         return out
     sid = item.get("id")
     if not isinstance(sid, str) or not SIGNATURE_ID_RE.match(sid):
@@ -320,6 +325,8 @@ def analysis_options(options: dict, appliances: list[Mapping]) -> dict:
         load["name"] = a["name"]
         if s.get("on_states"):
             load["on_states"] = list(s["on_states"])
+        if s.get("variable"):  # its power varies while it runs (#16)
+            load["variable"] = True
     if loads:
         out["switched_loads"] = list(loads.values())
     extra = [(s["entity_id"], a["name"]) for a, s in sources(appliances, "submeter")]

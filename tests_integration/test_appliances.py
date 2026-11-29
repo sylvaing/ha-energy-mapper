@@ -485,6 +485,16 @@ async def test_manual_add(
         "sources": [{"type": "switched_load", "entity_id": "switch.pool_pump", "on_states": ["on"]}],
     }
     assert "load:switch.pool_pump" in {a["key"] for a in pushed(aioclient_mock)[-1]}
+    # a variable load (#16): an EV charger whose power varies while it charges
+    result = await add(
+        hass, entry, "add_relay", {"name": "EV charger", "entity_id": "switch.ev", "variable": True}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert subentries(entry)["load:switch.ev"].data["sources"] == [
+        {"type": "switched_load", "entity_id": "switch.ev", "variable": True}
+    ]
+    ev = next(a for a in pushed(aioclient_mock)[-1] if a["key"] == "load:switch.ev")
+    assert ev["sources"][0]["variable"] is True
     # the same relay twice is refused
     result = await add(hass, entry, "add_relay", {"name": "Heater 2", "entity_id": "switch.water_heater"})
     assert result["type"] is FlowResultType.FORM

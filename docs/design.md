@@ -661,6 +661,24 @@ a day without operation-state loads is unchanged. A load running during the run 
 oven) is counted in it, as a low load next to a multi-phase cycle is (§ 4.9); a relay that
 switches during the run is not (its power is taken out first).
 
+**Variable loads** (#16, `SwitchedLoadConfig.variable`; `switched_loads[].variable` in the
+settings, `variable` on an appliance's switched-load source). An EV charger or an inverter
+heat pump whose entity tells when it runs (a charging state, a compressor's binary sensor, a
+relay) but whose power varies while it runs: measured from its steps, its modulation (a
+charge that follows the sun from 7 to 4 kW and back) would be paired into uses of nothing
+real, which reach the review as questions. Declared variable, it is measured like an
+operation-state load (mode `variable`, `known.PROFILED`): over each run, its profile above
+the baseline around it, runs up to 12 hours (`variable_max_run_s`: an overnight charge), the
+relays' power taken out first. Unlike an operation state it **claims its steps**: every
+free step within a minute of one of its runs (`variable_margin_s`, `known.mark_inside`), and
+with the adaptive threshold every free low step within a minute (`explain_low_steps`), is
+`explained_by` it, so nothing of its modulation is paired, becomes a signature or reaches the
+review; and its power is taken out of the multi-phase candidates and of what the variable
+blocks (§ 4.17) look at (`claims` true). The report says `mode: "variable"` with `runs`. A
+use of another appliance inside one of its runs is counted in it (its steps are claimed
+too); outside its runs everything is as before. Without a variable load the analysis is
+unchanged.
+
 ### 4.4 Cycling sessions (`activations.py`)
 
 Some loads switch on and off every few tens of seconds at the same power (an induction hob at
@@ -2036,8 +2054,24 @@ The pass is **additive**: the activations it runs after are taken out before a b
 measured, so no use, signature or score of the step engine changes, and only *other*
 shrinks; without the option the report is byte-identical (tested). The steps a variable
 appliance's modulation makes can still be paired into short uses next to its block
-(they are taken out of the block, so nothing is counted twice): absorbing them once the
-user named the appliance is #16's part.
+(they are taken out of the block, so nothing is counted twice), until the user names it:
+
+**A named variable appliance** (#16). The `variable` signatures an appliance names
+(`label`) or the review validated, not ignored, are `AnalysisConfig.variable_models`
+(`registry.variable_models`: `{id, power_w}`, the rule of the validated cycle templates,
+§ 4.9: nothing moves before the user agreed). With any, the blocks are looked for even
+without `variable_blocks` (then only those of a named power, `of_model`: the nearest
+within the 30 % tolerance). A block of a named power **absorbs** the activations within
+it (5 minutes on each side, `absorb_margin_s`) that are simple uses or cycling ones (not a
+recognised cycle, a small use nor a block) and not above 1.25 × the highest of the named
+power and of the block's highest minute (`absorb_share`: a kettle during a heat pump's block
+stays a kettle): the steps its modulation paired. They leave the activations and the daily
+signatures (so the review stops asking about them), and the blocks are found again without
+them, so the block's energy is the appliance's whole (a block is kept where a named one was,
+although its high level moved with what it took back). Limits: an appliance of the block's
+power that runs during it (an oven during a heat pump's block) is absorbed too; the
+modulation of a named appliance outside any block of its power (a block under 15 minutes)
+stays paired.
 
 **Measured.** Synthetic days (`tests/test_variable.py`): blocks with ramps of 60 s, 2 min
 and 4 min (the step engine finds nothing of them) are one use each, within 2 minutes of
@@ -2231,7 +2265,7 @@ summary with `curve: []` and `curve_pruned: true`.
 | `max_house_w`, `peak_threshold_w` | Highest house power of the day and the notable threshold |
 | `curve` | Per-minute rows `{t, house, grid, pv, submetered, estimated, base, known: {name: W}, signatures: {daily id: W}, other}` |
 | `peaks` | `{start, end, max_ts, house_w, grid_w, pv_w, parts: [{kind: submetered\|estimated\|known\|signature, name, power_w, scaled_from_w?, since?, registry_id?}], unexplained_w, notable}`: the parts are capped like the curve (#107: sub-meters as measured, then known loads, then signatures, scaled to what is left; `scaled_from_w` the power before; a part with nothing left is not listed), so `unexplained_w` ≥ 0 |
-| `known_loads` | Switched loads: `{name, entity_id, power_w, transitions, matched, on_states, inverted, on_s}`; an operation-state load (add-on 0.14.0+) adds `mode: "run"` and `runs` |
+| `known_loads` | Switched loads: `{name, entity_id, power_w, transitions, matched, on_states, inverted, on_s}`; an operation-state load (add-on 0.14.0+) adds `mode: "run"` and `runs`, a variable load (add-on 0.26.0+, § 4.3) `mode: "variable"` and `runs` |
 | `activations` | `{start, end, power_w, cycling, duty, on_s, period_s, signature, registry_id}`; a burst series (add-on 0.16.0+, § 4.5) is `cycling` and adds `blocks` (`[[start, end]]`: when it was on, bursts less than 2 minutes apart as one); a recognised multi-phase cycle (add-on 0.10.0+) adds `multiphase: true` and `phases`, its `power_w` is its mean power and its `signature` the registry id of its template; a block of variable power (add-on 0.25.0+, § 4.17) adds `variable: true`, `level_w` and `max_w`, its `power_w` is its high level and `duty` its mean over it; a long small use of a known signature (add-on 0.19.0+, § 4.14) adds `small: true`, `how`, `on`, `off` A long small use found by the template of a taught appliance (add-on 0.22.0+, § 4.16) also has `taught`, the registry id of that signature. |
 | `small_uses` | Only with the noise-adaptive threshold (add-on 0.17.0+, § 4.2): the uses under the fixed thresholds, `{start, end, power_w, on_w, off_w}` (`on_w` / `off_w`: the size of its two steps). Kept apart: never in `activations`, `signatures`, the curve's breakdown nor the registry. A long one (add-on 0.19.0+, § 4.14) adds `long: true`, `how: detected\|completed`, `on` and `off` (`detected\|level`); the registry reads those, and once they are a signature of kind `small` its uses are activations instead |
 | `cold` | Only with the cold appliances (add-on 0.18.0+, § 4.13): per appliance `{id, on_w, off_w, power_w, on_s, on_modes_s, run_s, pause_s, period_s, duty, learned_cycles, cycles: [{start, end, how: detected\|completed\|placed\|filled}], counts, estimated: [{start, end, power_w}], energy_kwh, estimated_kwh, model?, registry_id}`; `estimated_kwh` is the part of `energy_kwh` estimated from the duty where the appliance was not followed |
@@ -3631,7 +3665,8 @@ flowchart LR
 Accepted keys and ranges: `grid_entity`, `grid_export_entity`, `pv_entity`, `battery_entity`
 (`sensor.*`), `grid_invert`, `battery_invert` (bool), `submeters_mode` (`automatic` or
 `manual`), `submeters` (`sensor.*` list), `excluded_submeters` (`sensor.*` list),
-`switched_loads` (`{entity_id, name?, on_states?}` list), `excluded_switched_loads` (entity id
+`switched_loads` (`{entity_id, name?, on_states?, variable?}` list; `variable`: a load whose
+power varies while it runs, § 4.3), `excluded_switched_loads` (entity id
 list, § 8.2), `step_threshold_w` 50–10000, `night_step_threshold_w` 50 to the step threshold
 (that of the settings, else of the add-on options, else 300; § 4.2), `adaptive_threshold`
 (bool, off by default: the noise-adaptive threshold, § 4.2), `cold_appliances` (bool, off by

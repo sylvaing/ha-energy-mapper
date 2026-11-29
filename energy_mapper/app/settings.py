@@ -132,7 +132,7 @@ def _switched_load(i: int, item) -> dict:
     where = f"switched_loads[{i}]"
     if not isinstance(item, dict):
         raise SettingsError(f"{where}: expected an object")
-    unknown = set(item) - {"entity_id", "name", "on_states"}
+    unknown = set(item) - {"entity_id", "name", "on_states", "variable"}
     if unknown:
         raise SettingsError(f"{where}: unknown key(s) {', '.join(sorted(unknown))}")
     out = {"entity_id": _entity(f"{where}.entity_id", item.get("entity_id"))}
@@ -150,6 +150,12 @@ def _switched_load(i: int, item) -> dict:
         states = list(dict.fromkeys(s.strip() for s in states))
         if states:
             out["on_states"] = states
+    variable = item.get("variable")  # its power varies while it runs (#16)
+    if variable is not None:
+        if not isinstance(variable, bool):
+            raise SettingsError(f"{where}.variable: expected true or false")
+        if variable:
+            out["variable"] = True
     return out
 
 

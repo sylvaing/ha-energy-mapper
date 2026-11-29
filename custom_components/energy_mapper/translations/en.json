@@ -155,11 +155,13 @@
           "data": {
             "name": "Name",
             "entity_id": "Switch",
-            "on_states": "On-states"
+            "on_states": "On-states",
+            "variable": "Power varies while it runs"
           },
           "data_description": {
             "entity_id": "The entity whose state tells when the appliance may run.",
-            "on_states": "States in which it runs. Empty: detected automatically (off for a pilot-wire radiator relay)."
+            "on_states": "States in which it runs. Empty: detected automatically (off for a pilot-wire radiator relay).",
+            "variable": "An EV charger, an inverter heat pump or air conditioner: measured over each run of the entity, and the power changes inside a run are its own (never other appliances to review)."
           }
         },
         "add_expected": {
@@ -196,10 +198,12 @@
           "description": "From now on its energy is measured at each switching of this entity (it is linked to: {link}). The energy recorded so far is kept.",
           "data": {
             "entity_id": "Switch",
-            "on_states": "On-states"
+            "on_states": "On-states",
+            "variable": "Power varies while it runs"
           },
           "data_description": {
-            "on_states": "States in which it runs. Empty: detected automatically (off for a pilot-wire radiator relay)."
+            "on_states": "States in which it runs. Empty: detected automatically (off for a pilot-wire radiator relay).",
+            "variable": "An EV charger, an inverter heat pump or air conditioner: measured over each run of the entity, and the power changes inside a run are its own (never other appliances to review)."
           }
         },
         "link_sensor": {
@@ -235,7 +239,8 @@
       "fields": {
         "entity_id": "Entity",
         "name": "Name",
-        "on_states": "On-states"
+        "on_states": "On-states",
+        "variable": "Its power varies"
       }
     },
     "usage": {

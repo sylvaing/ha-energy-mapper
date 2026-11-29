@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 
 from .activations import Activation
 from .cold import Track
-from .known import RUN, KnownLoad
+from .known import PROFILED, KnownLoad
 
 KIND = "variable"
 GROUP = (KIND, KIND)  # (kind, band) of the signatures
@@ -57,6 +57,10 @@ class VariableConfig:
     min_s: float = 900.0
     max_s: float = 12 * 3600.0
     mean_share: float = 1.0
+    # a named variable appliance (#16) absorbs the uses within its block
+    # (this margin on each side) not above this share of its highest power
+    absorb_margin_s: float = 300.0
+    absorb_share: float = 1.25
     # the high level of a block (its ``power_w``): this quantile of its profile
     high_quantile: float = 0.9
     # the registry clusters the blocks on their high level within this
@@ -133,7 +137,7 @@ def _spread(claimed: list[float], t0: float, res: float, a: float, b: float, w: 
 def _claim_known(claimed: list[float], t0: float, res: float, k) -> None:
     """Add what a switched load explains: its run profile (#79), or its power
     over its on-periods (:meth:`.known.KnownLoad.energy_ws`, spread at once)."""
-    if isinstance(k, KnownLoad) and k.mode == RUN:
+    if isinstance(k, KnownLoad) and k.mode in PROFILED:
         for a, b, w in k.profile:
             _spread(claimed, t0, res, a, b, w)
     elif isinstance(k, KnownLoad):
@@ -196,6 +200,48 @@ def left_over(
         known_load = sorted(v for v in load if v is not None)
         base_w = known_load[int(0.05 * (len(known_load) - 1))] if known_load else 0.0
     return t0, [None if v is None else max(v - c, base_w) for v, c in zip(load, claimed, strict=True)]
+
+
+def of_model(block: Activation, models: Sequence[dict], config: VariableConfig | None = None) -> dict | None:
+    """The named variable appliance (#16) a block is a use of: the model
+    whose power is the nearest within the tolerance of the signatures."""
+    tol = (config or VARIABLE).power_tol
+    near = [
+        (abs(block.power_w - p), m)
+        for m in models
+        if (p := float(m.get("power_w") or 0)) > 0 and abs(block.power_w - p) <= tol * p
+    ]
+    return min(near, key=lambda x: x[0])[1] if near else None
+
+
+def absorb(
+    blocks: Sequence[Activation],
+    activations: Sequence[Activation],
+    models: Sequence[dict],
+    config: VariableConfig | None = None,
+) -> set[int]:
+    """The ``id`` of the activations a named variable appliance's blocks
+    absorb (#16): simple and cycling uses (not recognised cycles, small uses
+    nor blocks) lying within one of its blocks (``absorb_margin_s`` on each
+    side) and not above ``absorb_share`` x the highest of its power and of
+    the block's highest minute: the steps of its modulation, paired."""
+    cfg = config or VARIABLE
+    out: set[int] = set()
+    for b in blocks:
+        model = of_model(b, models, cfg)
+        if model is None:
+            continue
+        top = cfg.absorb_share * max(float(model["power_w"]), getattr(b, "max_w", b.power_w))
+        for a in activations:
+            if getattr(a, "multiphase", False) or getattr(a, "small", False) or getattr(a, "variable", False):
+                continue
+            if (
+                b.start - cfg.absorb_margin_s <= a.start
+                and a.end <= b.end + cfg.absorb_margin_s
+                and a.power_w <= top
+            ):
+                out.add(id(a))
+    return out
 
 
 def find_blocks(

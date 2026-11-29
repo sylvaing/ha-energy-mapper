@@ -1016,6 +1016,24 @@ def cold_models(registry: Mapping | None) -> list[dict]:
     return out
 
 
+def variable_models(registry: Mapping | None) -> list[dict]:
+    """``[{id, power_w}]`` of the variable appliances the user named (#16):
+    the signatures of kind ``variable`` an appliance names (``label``) or the
+    review validated, not ignored. Their blocks absorb the uses their
+    modulation made (``AnalysisConfig.variable_models``)."""
+    out = []
+    for s in (registry or {}).get("signatures") or []:
+        if (
+            _group_of(s.get("kind"), s.get("band")) != VARIABLE
+            or is_ignored(s)
+            or not (s.get("power_w") or 0) > 0
+        ):
+            continue
+        if s.get("label") or (s.get("review") or {}).get("state") == "validated":
+            out.append({"id": s["id"], "power_w": float(s["power_w"])})
+    return out
+
+
 def small_models(registry: Mapping | None) -> list[dict]:
     """The signatures of the long small uses (#110), for the daily analysis
     (``AnalysisConfig.small_models``): ``{id, power_w}``, with

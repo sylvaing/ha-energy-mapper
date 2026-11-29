@@ -75,6 +75,7 @@ class Source:
     type: str  # KIND_LOAD | KIND_SIGNATURE | KIND_SUBMETER
     id: str  # entity id (switched load, sub-meter) or registry id (signature)
     on_states: tuple[str, ...] | None = None  # switched load: forced on-states
+    variable: bool = False  # switched load: its power varies while it runs (#16)
     # signature: its group and power (to recreate it when the registry lost it)
     kind: str | None = None
     band: str | None = None
@@ -94,6 +95,8 @@ class Source:
         out = {"type": self.type, "entity_id": self.id}
         if self.type == KIND_LOAD and self.on_states:
             out["on_states"] = list(self.on_states)
+        if self.type == KIND_LOAD and self.variable:
+            out["variable"] = True
         return out
 
     @classmethod
@@ -111,12 +114,15 @@ class Source:
         if kind not in (KIND_LOAD, KIND_SUBMETER):
             raise ValueError(f"unknown source type {kind!r}")
         states = data.get("on_states")
-        return cls(kind, str(data["entity_id"]), tuple(states) if states else None)
+        variable = kind == KIND_LOAD and data.get("variable") is True
+        return cls(kind, str(data["entity_id"]), tuple(states) if states else None, variable=variable)
 
 
-def relay(entity_id: str, on_states: Iterable[str] | None = None) -> Source:
+def relay(entity_id: str, on_states: Iterable[str] | None = None, variable: bool = False) -> Source:
+    """A switched-load source; ``variable``: its power varies while it runs
+    (an EV charger, a heat pump, #16)."""
     states = tuple(s.strip() for s in on_states or () if s and s.strip())
-    return Source(KIND_LOAD, entity_id, tuple(dict.fromkeys(states)) or None)
+    return Source(KIND_LOAD, entity_id, tuple(dict.fromkeys(states)) or None, variable=bool(variable))
 
 
 def signature(sig: Mapping[str, Any]) -> Source:

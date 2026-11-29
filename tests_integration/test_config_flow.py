@@ -490,3 +490,19 @@ def test_variable_blocks_setting() -> None:
     old = addon_settings()
     old["defaults"] = {k: v for k, v in DEFAULTS.items() if k != "variable_blocks"}
     assert settings_from_form(values, old) == {}
+
+
+def test_variable_switched_load_setting() -> None:
+    """A switched load declared variable (#16) keeps the flag in the settings."""
+    values = suggested_values(addon_settings())
+    values["loads"] = {
+        **values["loads"],
+        "switched_loads": [
+            *values["loads"]["switched_loads"],
+            {"entity_id": "switch.ev", "name": "EV charger", "variable": True},
+        ],
+    }
+    out = settings_from_form(values, addon_settings())
+    assert {"entity_id": "switch.ev", "name": "EV charger", "on_states": ["on"], "variable": True} in out[
+        "switched_loads"
+    ]

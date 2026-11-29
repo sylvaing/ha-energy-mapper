@@ -548,7 +548,12 @@ def derive(
         entity = item["entity_id"]
         switched = [s for s in switched if s.entity_id != entity]
         switched.append(
-            SwitchedLoadConfig(entity, item.get("name") or entity, tuple(item.get("on_states") or ("on",)))
+            SwitchedLoadConfig(
+                entity,
+                item.get("name") or entity,
+                tuple(item.get("on_states") or ("on",)),
+                variable=bool(item.get("variable")),  # its power varies while it runs (#16)
+            )
         )
 
     entities = [
