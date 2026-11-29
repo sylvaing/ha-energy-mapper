@@ -2011,7 +2011,7 @@ read.
 | `nested` | `included_in_stat` points to another tracked device | Not subtracted (never twice) |
 | `teacher` | Its power sensor teaches an appliance (§ 8.6) | Not subtracted, read for the ground truth |
 | `energy_only` | No power sensor found; or (#79) its power sensor stayed flat all day while its energy counter increased | Not used; finding `no_power_sensor`, or `flat_power_sensor` for that day |
-| `unavailable` | Energy sensor unavailable | Not used; finding `unavailable` |
+| `unavailable` | Energy sensor unavailable | Not used; finding `unavailable`. On a past day it measured, a sub-meter again (below, #104) |
 | `energy_mapper` | One of Energy Mapper's own statistics (`energy_mapper:…`, § 8.1), e.g. an estimate replaced by the appliance's statistic | Never subtracted, never `unavailable`. A switched load's statistic keeps its relay measured as a switched load, with its learned polarity; a labelled signature's needs nothing. An id the add-on cannot map: finding `unknown_statistic`, not used |
 
 **Energy Mapper's own statistics** (`statistic_ids.py`): once an appliance is published, users
@@ -2037,6 +2037,30 @@ learned polarity.
 for each switch-driven device, the energy declared by its sensor over the day with the energy
 measured for its switched load; a ratio of 2 or more (with at least 0.5 kWh on one side) is
 reported, typically an estimate configured at a few watts for a 2 kW water heater.
+
+**A past day of a device unavailable now** (#104, `DerivedConfig.dormant`, `covered_s`,
+`with_history`). `derive()` reads the current state of Home Assistant, which is right for the
+live view, but the same configuration analyses past days again (`POST /api/analyze?day=`, the
+backfill, a change of settings): a plug that dropped off this morning would be left out of the
+days it measured perfectly, those days would change although nothing happened on them, and its
+appliance would be found again by the engine (a signature, a cold appliance) while it is
+measured. So an unavailable device that would otherwise be a sub-meter (not nested, not driven
+by a switch, not a teacher nor excluded, no exact `submeters` list) is kept as **dormant**:
+its power sensor comes from the registry and the attributes Home Assistant keeps for an
+unavailable entity, and is read with the day's history. `with_history()` makes each dormant
+sub-meter a sub-meter of the day when it has a numeric reading in it (`covered_s` > 0: each
+reading holds until the next state), on a copy (the pass shares the original).
+*Partial days* (a plug added, or dropped, in the middle of the day) use it **over the hours it
+has**, not "all or nothing": the engine already counts a sub-meter as 0 W where it has no
+reading (after the 300 s hold of `held_value`), exactly as it does for a sub-meter available
+now with a gap, so a partial day is analysed like any day with a gap. Leaving the whole day out
+would put the appliance in the residual for all of it, the very signature to avoid; using the
+hours it has leaves it there only for the hours nobody measured. The drop itself is the
+sub-meter's own report (its value falls while the house does not move): the echo pass (§ 4.12)
+marks it, so it makes no use. The `unavailable` finding stays, with `history` (used that day or
+not) and `coverage` (the share of the day), and `config.tracked` gives the device's role that
+day (`submeter`/`estimated` or `unavailable`). The current day is never analysed, and the live
+view uses `derive()` alone: today's rule is unchanged there.
 
 **Flat power sensors** (#79, `constant_power`, `flat_power_sensors`, `without_flat`). Some
 connected appliances expose a power sensor that stays at 0 W while they run, next to an energy
@@ -2073,7 +2097,7 @@ add-on 0.11.0 (#34), the `params` the panel builds its own sentence from (EN/FR,
 | `grid_ignored` | Grid energy meter | `{}` |
 | `no_power_sensor` | Energy sensor | `{source: grid\|solar}`, or `{source: device, name}` |
 | `battery_sign` | Battery power sensor | `{}` |
-| `unavailable` | Energy sensor | `{name}` |
+| `unavailable` | Energy sensor | `{name}`; on a past day (#104) also `{history, coverage}` |
 | `unknown_statistic` | Statistic id | `{name}` |
 | `no_grid` | – | `{}` |
 | `tracking_gap` | Energy sensor | `{name, declared_kwh, measured_kwh}` |

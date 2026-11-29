@@ -45,9 +45,15 @@ export function findingSentence(
   switch (f.kind) {
     case "no_grid":
       return t("finding_text_no_grid");
+    case "unavailable":
+      // a past day analysed again (#104): its readings of that day were used, or none
+      if (name && p.history === true) {
+        return t("finding_text_unavailable_history", { name, share: `${Math.round((num(p.coverage) ?? 0) * 100)} %` });
+      }
+      if (name && p.history === false) return t("finding_text_unavailable_left_out", { name });
+      return name ? t("finding_text_unavailable", { name }) : null;
     case "grid_ignored":
     case "battery_sign":
-    case "unavailable":
     case "unknown_statistic":
       return name ? t(`finding_text_${f.kind}` as StringKey, { name }) : null;
     case "no_power_sensor": {

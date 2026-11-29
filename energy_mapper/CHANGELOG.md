@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.24.0
+
+- A past day analysed again (`POST /api/analyze?day=`, the backfill, a
+  change of settings) uses a device of the Energy dashboard whose sensor is
+  unavailable now, when it has readings on that day (#104): it is a
+  sub-meter of that day over the hours its readings cover (a plug added or
+  dropped in the middle of the day is subtracted where it measured, 0 W
+  elsewhere, as for any sub-meter with a gap), so the days it measured no
+  longer change, and its appliance is no longer found again as a signature
+  or a cold appliance while it is measured. The live view keeps today's
+  rule (available now).
+- The `unavailable` finding of such a device says, in `params`, whether its
+  readings of the day were used (`history`) and the share of the day they
+  cover (`coverage`); `config.tracked` gives its role that day.
+- Integration 0.20.0: the panel tells the two cases in English and French.
+
 ## 0.23.0
 
 - Peaks: the parts listed at a peak's maximum never add up to more than the

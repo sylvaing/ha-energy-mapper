@@ -409,6 +409,9 @@ const en = {
   finding_text_no_power_sensor_device: "{name}: no power sensor, not subtracted.",
   finding_text_battery_sign: "{name}: check the sign, positive must mean discharging.",
   finding_text_unavailable: "{name}: sensor unavailable.",
+  finding_text_unavailable_history:
+    "{name}: sensor unavailable now; its readings of that day were subtracted ({share} of the day).",
+  finding_text_unavailable_left_out: "{name}: sensor unavailable, no reading that day: not subtracted.",
   finding_text_unknown_statistic:
     "{name}: Energy Mapper statistic of an appliance it no longer knows (not used by the analysis; remove it from the Energy dashboard if it is obsolete).",
   finding_text_no_grid: "No grid power sensor: choose one in the settings.",
@@ -995,6 +998,9 @@ const fr: Table = {
   finding_text_no_power_sensor_device: "{name} : pas de capteur de puissance, non soustrait.",
   finding_text_battery_sign: "{name} : vérifiez le signe, positif doit signifier décharge.",
   finding_text_unavailable: "{name} : capteur indisponible.",
+  finding_text_unavailable_history:
+    "{name} : capteur indisponible maintenant ; ses relevés de ce jour ont été soustraits ({share} du jour).",
+  finding_text_unavailable_left_out: "{name} : capteur indisponible, aucun relevé ce jour : non soustrait.",
   finding_text_unknown_statistic:
     "{name} : statistique Energy Mapper d'un appareil qu'il ne connaît plus (non utilisée par l'analyse ; retirez-la du tableau de bord Énergie si elle est obsolète).",
   finding_text_no_grid: "Pas de capteur de puissance réseau : choisissez-en un dans les réglages.",

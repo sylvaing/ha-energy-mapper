@@ -421,7 +421,13 @@ Each report is a JSON document with:
   `program_recorded` when it has a programme state, and per run `source:
   "state"`, `baseline_w`, `program`, `counter_kwh` and `named_phases`
   (`state`, `offset_s`, `duration_s`, `power_w`);
-- `config`: the sensors used, derived from the Energy dashboard;
+- `config`: the sensors used, derived from the Energy dashboard; `tracked`
+  gives each device's role that day. A device of the Energy dashboard whose
+  sensor is unavailable when a past day is analysed (again) is a sub-meter of
+  that day if it has readings on it, subtracted over the hours they cover
+  (#104); its `unavailable` finding then carries `history: true` and the
+  `coverage` of the day, or `history: false` when it had none and was left
+  out. Today's rule (available now) still decides for the live view;
 - `findings`: what is worth checking (sensor without power sensor,
   unavailable device, estimated device far from what was measured...):
   `{kind, entity_id, detail, params}`. `kind` is stable and `params` holds

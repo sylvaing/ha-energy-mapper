@@ -174,7 +174,7 @@ before each analysis:
 | Home battery | The battery power sensor (check its sign: positive must mean discharging). |
 | Individual device with its own power sensor | A **sub-meter**: its power is subtracted before the analysis. A device "included in" another one is never subtracted twice. |
 | Individual device estimated from a `switch` or `input_boolean` (for example a [powercalc](https://github.com/bramstroker/homeassistant-powercalc) sensor with a `source_entity`) | A **switched load**: its real power is measured on the house curve each time the switch changes. powercalc is optional, only used as a hint. |
-| Device without power sensor, or unavailable | Not used, and reported in *Things to check*. |
+| Device without power sensor, or unavailable | Not used, and reported in *Things to check*. A past day analysed again still subtracts a device unavailable now over the hours it has readings on that day ([#104](https://github.com/sylvaing/ha-energy-mapper/issues/104)). |
 
 ### The options of the integration
 
@@ -836,7 +836,7 @@ analyse :
 | Batterie domestique | Le capteur de puissance de la batterie (vérifiez son signe : positif doit vouloir dire décharge). |
 | Appareil individuel avec son propre capteur de puissance | Un **sous-compteur** : sa puissance est retirée avant l'analyse. Un appareil « inclus dans » un autre n'est jamais retiré deux fois. |
 | Appareil individuel estimé à partir d'un `switch` ou d'un `input_boolean` (par exemple un capteur [powercalc](https://github.com/bramstroker/homeassistant-powercalc) avec une `source_entity`) | Un **appareil piloté** : sa puissance réelle est mesurée sur la courbe de la maison à chaque changement de l'interrupteur. powercalc est facultatif, utilisé seulement comme indice. |
-| Appareil sans capteur de puissance, ou indisponible | Non utilisé, et signalé dans *À vérifier*. |
+| Appareil sans capteur de puissance, ou indisponible | Non utilisé, et signalé dans *À vérifier*. Un jour passé analysé à nouveau soustrait quand même un appareil indisponible maintenant, sur les heures où il a des relevés ce jour-là ([#104](https://github.com/sylvaing/ha-energy-mapper/issues/104)). |
 
 #### Les options de l'intégration
 

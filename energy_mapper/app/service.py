@@ -19,6 +19,7 @@ from energy_config import (
     flat_power_sensors,
     slow_solar_meter,
     tracking_gaps,
+    with_history,
     without_flat,
 )
 from examples import status as examples_status
@@ -466,6 +467,8 @@ class Analyzer:
         entities = list(derived.config.entities())
         entities += [t.energy_entity for t in derived.tracked if t.role == "switched"]
         entities += derived.teachers  # the ground truth of the taught appliances (#14)
+        # sub-meters unavailable now (#104): a past day may have their readings
+        entities += [m.entity_id for m in derived.dormant]
         # the operation state, phases, programme and counter of the connected appliances (#79)
         connected = teacher_entities(self.appliances)
         # entities that may be a signature: not the meters the analysis uses;
@@ -517,6 +520,9 @@ class Analyzer:
         cfg = ctx.derived.config
         start, end = day_bounds(day, ctx.tz)
         histories = self.client.history(ctx.entities, start - cfg.context_s, end)
+        # sub-meters unavailable now that measured this day (#104): used over
+        # the hours they have, so the day does not change with today's state
+        ctx = replace(ctx, derived=with_history(ctx.derived, histories, start, end))
         # power sensors that stay flat while their device counts energy (#79):
         # not sub-meters for this day
         ctx = self._without_flat(ctx, histories, start, end)

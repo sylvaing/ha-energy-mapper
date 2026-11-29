@@ -132,3 +132,14 @@ test("findings: unknown kind or missing parameters fall back to the add-on's det
   const bad = finding("tracking_gap", "sensor.dryer_energy", { name: "Dryer", declared_kwh: "0.8", measured_kwh: 6 });
   assert.equal(findingSentence(bad, tEn, en, friendly), null);
 });
+
+test("findings: a sensor unavailable now, on a past day analysed again (#104)", () => {
+  const used = finding("unavailable", "sensor.dryer_energy", { name: "Dryer", history: true, coverage: 0.625 });
+  assert.equal(
+    findingSentence(used, tEn, en, friendly),
+    "Dryer: sensor unavailable now; its readings of that day were subtracted (63 % of the day).",
+  );
+  assert.match(findingSentence(used, tFr, fr, friendly) ?? "", /soustraits \(63 % du jour\)/);
+  const out = finding("unavailable", "sensor.dryer_energy", { name: "Dryer", history: false, coverage: 0 });
+  assert.equal(findingSentence(out, tEn, en, friendly), "Dryer: sensor unavailable, no reading that day: not subtracted.");
+});

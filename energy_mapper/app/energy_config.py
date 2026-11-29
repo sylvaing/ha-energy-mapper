@@ -57,7 +57,10 @@ class Finding:
     * ``no_power_sensor``: ``{"source": "grid" | "solar"}``, or
       ``{"source": "device", "name"}`` (entity: the energy sensor);
     * ``battery_sign``: ``{}`` (entity: the battery power sensor);
-    * ``unavailable``: ``{"name"}`` (entity: the energy sensor);
+    * ``unavailable``: ``{"name"}`` (entity: the energy sensor); for a past
+      day analysed again (#104), also ``{"history", "coverage"}``: whether
+      its readings of that day were used, and the share of the day they
+      cover (0: left out that day);
     * ``unknown_statistic``: ``{"name"}`` (entity: the statistic id);
     * ``no_grid``: ``{}`` (no entity);
     * ``tracking_gap``: ``{"name", "declared_kwh", "measured_kwh"}``
@@ -116,6 +119,10 @@ class DerivedConfig:
     # one set by hand, else the one found on the meter's device; read only
     # with the ``reactive_power`` option
     reactive_entity: str | None = None
+    # the sub-meters left out because their energy sensor is unavailable now
+    # (#104): a past day analysed again uses those that have readings on that
+    # day (:func:`with_history`). Never the live view's nor today's
+    dormant: list[SubmeterConfig] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         c = self.config
@@ -438,6 +445,7 @@ def derive(
     teachers = list(dict.fromkeys(options.get("teachers") or []))
     devices = (prefs or {}).get("device_consumption") or []
     parents = {d.get("stat_consumption") for d in devices}
+    dormant: list[SubmeterConfig] = []
     for d in devices:
         energy = d.get("stat_consumption")
         if not energy:
@@ -467,6 +475,13 @@ def derive(
         if not idx.available(energy):
             out.tracked.append(TrackedDevice(name, energy, power, "unavailable", src))
             out.findings.append(Finding("unavailable", energy, f"{name}: sensor unavailable", {"name": name}))
+            # the sub-meter it would be (#104): the registry still knows the
+            # entities of an unavailable device, so a past day it measured
+            # can use its history
+            nested = parent and parent in parents
+            switch = src and src.split(".")[0] in SWITCH_DOMAINS and src not in excluded
+            if power and not nested and not switch and power not in teachers and power not in excluded_meters:
+                dormant.append(SubmeterConfig(power, name, estimated=bool(src)))
             continue
         if parent and parent in parents:
             # counted inside another tracked device: never subtract twice
@@ -520,6 +535,7 @@ def derive(
         house = None
     if options.get("submeters") is not None:
         submeters = [SubmeterConfig(e, e) for e in options["submeters"]]
+        dormant = []  # the exact list was given
     # also those of the add-on option (derive_options drops the exclusions
     # when the settings give the exact list)
     submeters = [m for m in submeters if m.entity_id not in excluded_meters]
@@ -611,6 +627,10 @@ def derive(
         cfg.peak_threshold_w = float(options["peak_threshold_w"])
     out.config = cfg
     out.teachers = teachers
+    out.dormant = [m for m in dormant if all(x.entity_id != m.entity_id for x in submeters)]
+    for m in out.dormant:  # its unit, kept by Home Assistant while it is unavailable
+        if idx.scale(m.entity_id) != 1.0:
+            cfg.scales[m.entity_id] = idx.scale(m.entity_id)
     return out
 
 
@@ -774,3 +794,61 @@ def without_flat(derived: DerivedConfig, findings: list[Finding]) -> DerivedConf
         for t in derived.tracked
     ]
     return replace(derived, config=config, tracked=tracked, findings=[*derived.findings, *findings])
+
+
+# -- a past day of a sub-meter unavailable now (#104) ---------------------------
+def covered_s(history: list, start: float, end: float) -> float:
+    """How long, within ``[start, end)``, a sensor had a numeric reading: each
+    reading holds until the next state (``unavailable``/``unknown`` hold no
+    value). The value in effect at ``start`` counts from ``start``."""
+    rows = sorted((float(ts), _number(v)) for ts, v in history or [])
+    total = 0.0
+    for i, (ts, value) in enumerate(rows):
+        if value is None:
+            continue
+        until = rows[i + 1][0] if i + 1 < len(rows) else end
+        a, b = max(ts, start), min(until, end)
+        if b > a:
+            total += b - a
+    return total
+
+
+def with_history(
+    derived: DerivedConfig, histories: Mapping[str, list], start: float, end: float
+) -> DerivedConfig:
+    """The configuration of one past day: the dormant sub-meters (unavailable
+    now) that have readings on that day are sub-meters again, over the hours
+    they have (the engine counts a sub-meter as 0 W where it has no reading,
+    after the usual hold); the others stay out. Each one's ``unavailable``
+    finding says which: ``history`` true with the ``coverage`` of the day, or
+    false. The original (shared by the days of a pass) is left untouched."""
+    if not derived.dormant or derived.config is None:
+        return derived
+    span = max(end - start, 1.0)
+    coverage = {
+        m.entity_id: covered_s(histories.get(m.entity_id) or [], start, end) / span for m in derived.dormant
+    }
+    used = [m for m in derived.dormant if coverage[m.entity_id] > 0]
+    config = copy.copy(derived.config)
+    config.submeters = [*derived.config.submeters, *used]
+    by_power = {m.entity_id: m for m in used}
+    tracked = [
+        replace(t, role="estimated" if by_power[t.power_entity].estimated else "submeter")
+        if t.role == "unavailable" and t.power_entity in by_power
+        else t
+        for t in derived.tracked
+    ]
+    unavailable = {t.energy_entity: t.power_entity for t in derived.tracked if t.role == "unavailable"}
+    dormant = {m.entity_id for m in derived.dormant}
+    findings = []
+    for f in derived.findings:
+        power = unavailable.get(f.entity_id) if f.kind == "unavailable" else None
+        if power in dormant:
+            share = round(coverage[power], 3)
+            if share > 0:
+                message = f"{f.params.get('name')}: sensor unavailable now, its readings of the day used"
+            else:
+                message = f"{f.params.get('name')}: sensor unavailable, no reading on the day: not subtracted"
+            f = replace(f, detail=message, params={**f.params, "history": share > 0, "coverage": share})
+        findings.append(f)
+    return replace(derived, config=config, tracked=tracked, findings=findings, dormant=[])
