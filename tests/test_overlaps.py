@@ -73,7 +73,11 @@ class JointValidationTests(unittest.TestCase):
         # a real 2 kW use (10:00-10:30) and a phantom 1.9 kW pairing spanning
         # it and the base after (10:00-10:50, passes alone): the real one stays
         def load(t):
-            return 300 + (2000 if T <= t < T + 30 * MIN else 0) + (1900 if T + 30 * MIN <= t < T + 45 * MIN else 0)
+            return (
+                300
+                + (2000 if T <= t < T + 30 * MIN else 0)
+                + (1900 if T + 30 * MIN <= t < T + 45 * MIN else 0)
+            )
 
         real, phantom = use(0, 30, 2000), use(0, 50, 1900)
         self.assertEqual(validate_activations([phantom], points(load), base_w=300), [phantom])
