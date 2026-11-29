@@ -952,7 +952,12 @@ def peak_threshold(config: AnalysisConfig, period_max_w: float | None) -> float 
 
 def _peaks(samples, config, known, acts, start, end, threshold):
     """Episodes above ``threshold`` (the top ``config.top_peaks``), with what
-    was running at the maximum."""
+    was running at the maximum.
+
+    The parts are capped as :func:`_curve` caps the totals (#107): the
+    sub-meters as measured, then the known loads, then the signatures, each
+    scaled down to what the house has left at that instant (``scaled_from_w``:
+    the power before), so ``unexplained_w`` is never negative."""
     period = [s for s in samples if start <= s.ts < end and s.house is not None]
     if not period or threshold is None:
         return []
@@ -978,21 +983,24 @@ def _peaks(samples, config, known, acts, start, end, threshold):
             parts.append({"kind": "submetered", "name": "submetered", "power_w": round(measured)})
         if m.estimated > 0.5:
             parts.append({"kind": "estimated", "name": "estimated", "power_w": round(m.estimated)})
-        for kl in known:
-            p = kl.power_at(m.ts)
-            if p > 0:
-                parts.append({"kind": "known", "name": kl.name, "power_w": round(p)})
-        for a in acts:
-            p = a.power_at(m.ts)
-            if p > 0:
-                parts.append(
-                    {
-                        "kind": "signature",
-                        "name": a.signature or "?",
-                        "power_w": round(p),
-                        "since": a.start,
-                    }
-                )
+        loads = [({"kind": "known", "name": kl.name}, kl.power_at(m.ts)) for kl in known]
+        uses = [
+            ({"kind": "signature", "name": a.signature or "?", "since": a.start}, a.power_at(m.ts))
+            for a in acts
+        ]
+        # never explain more than what is left; switch-backed loads first
+        left = max(m.house - m.submetered, 0.0)
+        for group in (loads, uses):
+            group = [(part, p) for part, p in group if p > 0]
+            total = sum(p for _, p in group)
+            f = min(1.0, left / total) if total else 1.0
+            for part, p in group:
+                part["power_w"] = round(p * f)
+                if f < 1.0:
+                    part["scaled_from_w"] = round(p)
+                if part["power_w"] > 0:  # nothing left for it: not listed
+                    parts.append(part)
+            left -= total * f
         explained = sum(p["power_w"] for p in parts)
         out.append(
             {
@@ -1003,7 +1011,7 @@ def _peaks(samples, config, known, acts, start, end, threshold):
                 "grid_w": round(m.grid),
                 "pv_w": round(m.pv or 0),
                 "parts": parts,
-                "unexplained_w": round(m.house - explained),
+                "unexplained_w": max(round(m.house - explained), 0),
             }
         )
     return out

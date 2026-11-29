@@ -25,6 +25,10 @@ from itertools import pairwise
 
 from .steps import Step
 
+# overlapping uses must be carried together by the load (#107): this share of
+# the sum of their powers above the base, wherever they overlap
+JOINT_SHARE = 0.8
+
 
 @dataclass
 class Activation:
@@ -457,12 +461,19 @@ def pair_steps(
     return out
 
 
+def _similar(a: Activation, b: Activation, tol_frac: float = 0.25, tol_w: float = 60.0) -> bool:
+    """Two uses of about the same power (the tolerance of :func:`pair_steps`):
+    possibly two cycles of one appliance, which cannot run twice at once."""
+    return abs(a.power_w - b.power_w) <= max(tol_w, tol_frac * max(a.power_w, b.power_w))
+
+
 def validate_activations(
     acts: list[Activation],
     points: list[tuple[float, float]],
     base_w: float,
     min_share: float = 0.6,
     low_percentile: float = 0.1,
+    joint_share: float = JOINT_SHARE,
 ) -> list[Activation]:
     """Drop pairings the load does not support.
 
@@ -472,21 +483,65 @@ def validate_activations(
     paired by mistake into a phantom load lasting hours: during it, the load
     falls back to the base. A low percentile of the load during the
     activation must stay above ``base + min_share * power``.
+
+    Uses of about the same power that overlap are then checked **together**
+    (#107): the off-step of one cycle of an appliance may close the on-step
+    of another cycle (:func:`pair_steps` takes the closest size), and each
+    such use passes on its own while the house never draws their sum: six
+    uses of 400 W at once under a load of 300 W. One appliance cannot run
+    twice at once, so wherever a use overlaps another of its power, the load
+    must carry ``base + joint_share * (sum of the powers of all the uses
+    running there)``; a use that would break it is dropped, the shorter uses
+    being kept first (a phantom pairing spans the cycles it mixes up, the
+    real cycles are short). Uses of different powers are left as they are:
+    in a busy hour (a hob modulating next to a long load) the uses kept
+    first may be the wrong ones, and the totals already cap what they
+    explain (:func:`~.report._curve`).
     """
     ts = [p[0] for p in points]
-    out: list[Activation] = []
-    for a in acts:
-        margin = min(15.0, a.duration_s / 4)
-        i = bisect.bisect_left(ts, a.start + margin)
-        j = bisect.bisect_right(ts, a.end - margin)
+
+    def low_between(a0: float, a1: float) -> float | None:
+        margin = min(15.0, (a1 - a0) / 4)
+        i = bisect.bisect_left(ts, a0 + margin)
+        j = bisect.bisect_right(ts, a1 - margin)
         window = sorted(p[1] for p in points[i:j])
         if len(window) < 3:
-            out.append(a)  # too short to judge
-            continue
-        low = window[int(low_percentile * (len(window) - 1))]
-        if low >= base_w + min_share * a.power_w:
-            out.append(a)
+            return None  # too short to judge
+        return window[int(low_percentile * (len(window) - 1))]
+
+    def drop(a: Activation) -> None:
+        for s in a.steps:
+            s.used = False
+
+    alone: list[tuple[float, Activation]] = []
+    for a in acts:
+        low = low_between(a.start, a.end)
+        if low is None or low >= base_w + min_share * a.power_w:
+            # how well the load supports it alone: kept first when uses conflict
+            support = (low - base_w) / a.power_w if low is not None and a.power_w > 0 else 1.0
+            alone.append((support, a))
         else:
-            for s in a.steps:
-                s.used = False
-    return out
+            drop(a)
+
+    kept: list[Activation] = []
+    for _, a in sorted(alone, key=lambda x: (-x[0], x[1].duration_s, x[1].start)):
+        others = [b for b in kept if b.start < a.end and b.end > a.start]
+        if not any(_similar(a, b) for b in others):
+            kept.append(a)  # overlaps no use of its power: not another cycle of the same appliance
+            continue
+        cuts = sorted({a.start, a.end, *(t for b in others for t in (b.start, b.end) if a.start < t < a.end)})
+        ok = True
+        for x0, x1 in zip(cuts, cuts[1:], strict=False):
+            with_a = [b for b in others if b.start <= x0 and b.end >= x1]
+            if not any(_similar(a, b) for b in with_a):
+                continue
+            low = low_between(x0, x1)
+            if low is not None and low < base_w + joint_share * (a.power_w + sum(b.power_w for b in with_a)):
+                ok = False
+                break
+        if ok:
+            kept.append(a)
+        else:
+            drop(a)
+    kept_ids = {id(a) for a in kept}
+    return [a for a in acts if id(a) in kept_ids]

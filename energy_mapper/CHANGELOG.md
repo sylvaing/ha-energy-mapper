@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.23.0
+
+- Peaks: the parts listed at a peak's maximum never add up to more than the
+  house draws (#107). The known loads, then the signatures, are scaled down
+  to what is left, as the curve already did for the totals; `scaled_from_w`
+  keeps the power before. `unexplained_w` is never negative any more.
+- Overlapping uses of one power are checked together: the closest size
+  could pair the off-step of one cycle of an appliance with the on-step of
+  another, and each such use passed on its own while the house never drew
+  their sum. Wherever a use overlaps another of about its power, the load
+  must now carry 80 % of the sum of the uses running there; the uses the
+  load supports best are kept first. On the reference installation the
+  negative peaks disappear, and 0 to 6 stacked uses a day (up to 1.3 kWh)
+  go back to the unexplained part; quiet days are unchanged.
+
 ## 0.22.0
 
 - Teacher plug for small appliances (#80), with `adaptive_threshold`,

@@ -679,6 +679,19 @@ that can be paired with the other appliance.
   together) or from two unrelated appliances can be paired into a load lasting hours, during
   which the load falls back to the base. A low percentile (10 %) of the load during the
   activation must stay above `base + 0.6 × power`.
+- **Overlapping uses of one power are checked together** (#107). The closest size may pair
+  the off-step of one cycle of an appliance with the on-step of another, and each such use
+  passes on its own while the house never draws their sum (six uses of 400 W at once under
+  a load of 300 W, three of 2.2 kW for a 3.9 kW rise). One appliance cannot run twice at
+  once: wherever a use overlaps another of about its power (the pairing tolerance), the load
+  must carry `base + 0.8 × the sum of the powers of every use running there` (`JOINT_SHARE`).
+  The uses the load supports best alone (`(low − base) / power`) are kept first, then the
+  shorter ones; a use that breaks the rule is dropped and its steps are free again. Uses of
+  different powers are not judged together: in a busy hour (a hob modulating next to a long
+  load) the first kept may be the wrong ones, and the totals already cap what they explain.
+  On the reference installation (15 days, its sub-meters and switched loads), the negative
+  peaks disappear and 0 to 6 uses a day go, 0 to 1.3 kWh a day of stacked signatures going
+  back to `other` (the busiest evenings and lunches); the quiet days are unchanged.
 
 The result is a list of **activations** (one use of one appliance): start, end, power, and
 for sessions duty, on-time and period.
@@ -2114,7 +2127,7 @@ summary with `curve: []` and `curve_pruned: true`.
 | `energy_kwh` | `house`, `grid_import`, `grid_export`, `pv`, `submetered`, `estimated` (the part of `submetered` from estimated devices, add-on 0.8.1+), `base`, `other`, `known` (`{name: kWh}`), `signatures` (`{daily id: kWh}`), and `base_w` (base load power, W) |
 | `max_house_w`, `peak_threshold_w` | Highest house power of the day and the notable threshold |
 | `curve` | Per-minute rows `{t, house, grid, pv, submetered, estimated, base, known: {name: W}, signatures: {daily id: W}, other}` |
-| `peaks` | `{start, end, max_ts, house_w, grid_w, pv_w, parts: [{kind: submetered\|estimated\|known\|signature, name, power_w, since?, registry_id?}], unexplained_w, notable}` |
+| `peaks` | `{start, end, max_ts, house_w, grid_w, pv_w, parts: [{kind: submetered\|estimated\|known\|signature, name, power_w, scaled_from_w?, since?, registry_id?}], unexplained_w, notable}`: the parts are capped like the curve (#107: sub-meters as measured, then known loads, then signatures, scaled to what is left; `scaled_from_w` the power before; a part with nothing left is not listed), so `unexplained_w` ≥ 0 |
 | `known_loads` | Switched loads: `{name, entity_id, power_w, transitions, matched, on_states, inverted, on_s}`; an operation-state load (add-on 0.14.0+) adds `mode: "run"` and `runs` |
 | `activations` | `{start, end, power_w, cycling, duty, on_s, period_s, signature, registry_id}`; a burst series (add-on 0.16.0+, § 4.5) is `cycling` and adds `blocks` (`[[start, end]]`: when it was on, bursts less than 2 minutes apart as one); a recognised multi-phase cycle (add-on 0.10.0+) adds `multiphase: true` and `phases`, its `power_w` is its mean power and its `signature` the registry id of its template; a long small use of a known signature (add-on 0.19.0+, § 4.14) adds `small: true`, `how`, `on`, `off` A long small use found by the template of a taught appliance (add-on 0.22.0+, § 4.16) also has `taught`, the registry id of that signature. |
 | `small_uses` | Only with the noise-adaptive threshold (add-on 0.17.0+, § 4.2): the uses under the fixed thresholds, `{start, end, power_w, on_w, off_w}` (`on_w` / `off_w`: the size of its two steps). Kept apart: never in `activations`, `signatures`, the curve's breakdown nor the registry. A long one (add-on 0.19.0+, § 4.14) adds `long: true`, `how: detected\|completed`, `on` and `off` (`detected\|level`); the registry reads those, and once they are a signature of kind `small` its uses are activations instead |

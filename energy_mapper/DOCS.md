@@ -391,8 +391,11 @@ Each report is a JSON document with:
   Each one is also in `signatures` with kind `cold`;
 - `peaks`: the day's top episodes (up to 5, above 80 % of the day's own
   maximum, so a normal day always has some) and what was running
-  (`registry_id` on the signature parts). `notable` is `true` when the
-  episode reaches `peak_threshold_w`;
+  (`registry_id` on the signature parts). The parts never add up to more
+  than the house draws (add-on 0.23.0+): the known loads, then the
+  signatures, are scaled down to what is left, as in the curve, with the
+  power before in `scaled_from_w`, so `unexplained_w` is never negative.
+  `notable` is `true` when the episode reaches `peak_threshold_w`;
 - `quality`: number of samples, steps (without those the sub-meters'
   reports made), longest gap, computing time; `submeters` (add-on 0.16.0+):
   per measured sub-meter with something to say, `explained_steps` and the lag
