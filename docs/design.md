@@ -1897,7 +1897,8 @@ and `taught` (the registry id of its signature), with its energy in the curve. T
 keeps the signature apart (`is_taught`: kind `small` with `taught.template`): its uses are
 those that carry its id, whatever their power, never clustered with the other long small
 uses; a blind use is never matched to it (`Matcher`, `small.model_of`, `nearest_signature`);
-it keeps `taught` and `appliance` through the updates and is carried when it has no use. A
+it keeps `taught` and `appliance` through the updates, is carried when it has no use, and is
+kept while an appliance names it (it fades out like any other once none does). A
 blind signature of the same power lives next to it with the uses the template did not take.
 While the plug teaches, the appliance's uses are blind long small uses like the others, and
 may have made a blind signature of their own: it fades once the taught one takes them.

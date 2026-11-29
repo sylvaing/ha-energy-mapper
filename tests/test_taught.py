@@ -768,6 +768,15 @@ class RegistryTest(unittest.TestCase):
         (sig,) = [s for s in later["signatures"] if s["id"] == "taught-100w"]
         self.assertEqual(sig["taught"], self.template)
         self.assertLess(sig["weight"], 0.01)
+        # its appliance was deleted (no label any more): it fades out like any other
+        unnamed = copy.deepcopy(self.registry)
+        for s in unnamed["signatures"]:
+            if is_taught(s):
+                s["label"] = s["appliance"] = None
+        soon = update_registry(unnamed, {}, DAY0 + 9 * DAY, local_hour=HOUR_OF)
+        self.assertTrue([s for s in soon["signatures"] if is_taught(s)])
+        gone = update_registry(unnamed, {}, DAY0 + 400 * DAY, local_hour=HOUR_OF)
+        self.assertFalse([s for s in gone["signatures"] if is_taught(s)])
 
     def test_a_mark_the_registry_does_not_know_is_a_blind_use(self):
         """The signature was deleted: its old uses are long small uses, with

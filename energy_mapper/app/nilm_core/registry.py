@@ -480,9 +480,11 @@ def update(
         else:
             sig = _carried(old, carry, days_w)
             sig["occurrences"] = occ.window(old)
-        # what the plug taught stays as it was taught; kept as long as it is there
+        # what the plug taught stays as it was taught; like any signature, it is kept while
+        # an appliance names it, and forgotten once it has faded when none does any more
         sig.update({k: old[k] for k in ("taught", "appliance") if k in old})
-        out.append(sig)
+        if sig.get("label") or sig["weight"] >= config.forget_weight or is_ignored(sig):
+            out.append(sig)
     out += _multiphase(summaries, days, prev_sigs, used_ids, now, days_w, carry, occ, config, local_hour)
     out += _cold(summaries, day_weight, prev_sigs, used_ids, now, days_w, carry, occ, config, local_hour)
     out = _cap_faded_ignored(out, config.forget_weight)
