@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.25.0
+
+- Blocks of variable power (#109), option `variable_blocks`, off by default,
+  experimental. An inverter heat pump starts with a ramp, modulates while it
+  runs and ends with a step, in stages or with a ramp down: the pairing of
+  on- and off-steps of the same size hardly ever made a use of it, and its
+  energy stayed unexplained. With the option, the analysis ends with a look
+  at what is left unexplained, minute by minute: what rises by at least the
+  step threshold within 5 minutes (a step or a ramp) and stays at least half
+  of it above the level before for 15 minutes to 12 hours, with a mean of at
+  least the threshold, is one use, measured by its energy above that level.
+- Such a use is an activation with `variable: true`, `level_w` and `max_w`;
+  its `power_w` is its high level (90th percentile) and `duty` its mean over
+  it. Blocks of similar power (30 %) make signatures of kind and band
+  `variable` (`var-<power>w`) in the day and in the registry
+  (`variable_tol`), proposed for review and nameable by an appliance.
+- Nothing else of the analysis changes: the uses found from the steps are
+  taken out before a block is measured; without the option the reports are
+  byte-identical. On the reference installation (no heat pump) the step
+  engine's figures are equal, and the unexplained share goes from 9.9 % to
+  7.3 % (cooking sessions and unpaired heatings become blocks).
+- `tools/benchmark.py --variable`: the share of the blocks and their
+  signatures.
+- Integration 0.20.0: the option in the settings (thresholds), English and
+  French; the panel names the kind ("up to 1.3 kW, varying").
+
 ## 0.24.0
 
 - A past day analysed again (`POST /api/analyze?day=`, the backfill, a

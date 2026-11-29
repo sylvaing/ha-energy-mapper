@@ -608,6 +608,7 @@ def derive(
         cfg.night_step_threshold_w = float(options["night_step_threshold_w"])
     cfg.adaptive_threshold = bool(options.get("adaptive_threshold"))
     cfg.cold_appliances = bool(options.get("cold_appliances"))  # only acts with the adaptive threshold
+    cfg.variable_blocks = bool(options.get("variable_blocks"))  # the blocks of variable power (#109)
     # the reactive power (#112): the sensor set by hand, else the one of the
     # grid meter's device (a single grid meter); read only with its option,
     # which only acts with the adaptive threshold

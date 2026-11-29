@@ -92,6 +92,7 @@ below (see `PUT /api/settings`).
 | `adaptive_threshold` | `false` | Experimental: smaller power changes are also kept where they stand out of the measured noise of the curve, and listed apart: see [Threshold adapted to the noise](#threshold-adapted-to-the-noise). |
 | `cold_appliances` | `false` | Experimental, needs `adaptive_threshold`: the small uses that come back regularly (fridge, freezer) are learned, followed and proposed for review: see [Cold appliances](#cold-appliances). |
 | `reactive_power` | `false` | Experimental, needs `adaptive_threshold`: the power factor (or the reactive power) of the grid meter tells apart small appliances of the same power: see [Reactive power](#reactive-power). |
+| `variable_blocks` | `false` | Experimental: a block that ramps up, modulates and comes back down (an inverter heat pump, an EV charge that follows the sun) is one use: see [Blocks of variable power](#blocks-of-variable-power). |
 | `reactive_entity` | grid meter's device | The reactive power (var) or power factor sensor of the grid meter, when it is not found on the device of the grid power sensor. |
 | `peak_threshold_w` | 80 % of the recent maximum | Fixed threshold of the notable peaks (for example the subscribed power). |
 | `live_view` | `true` | The [live view](#live-view) of the panel's *Live* tab. It runs only while the tab is open; `false` turns it off entirely (kill switch). Add-on option only. |
@@ -287,6 +288,37 @@ The report says what the sensor gave (`quality.reactive`), and each small
 use, cold appliance and signature that was measured carries its reactive
 power (`reactive_var`, in var).
 
+### Blocks of variable power
+
+An inverter heat pump runs in blocks of an hour or two: it starts with a
+ramp of 30 s to a few minutes, its power modulates while it runs, and it
+stops with a step, in stages or with a ramp down. The analysis looks for
+steps and pairs an on-step with an off-step of the same size, so such a
+block is hardly ever a use and its energy stays *unexplained*.
+`variable_blocks` (add-on 0.23.0+, `false` by default, experimental) ends
+the analysis with a look at what is left unexplained, minute by minute:
+
+- **A block** starts where what is left rises by at least the step
+  threshold above its level of the 10 minutes before, within 5 minutes (one
+  step or a ramp), and lasts while it stays at least half the threshold
+  above that level (a dip of up to 2 minutes does not end it). It is kept
+  when it lasts 15 minutes to 12 hours with a mean of at least the
+  threshold above the level.
+- **One use**, measured by its energy above the level before it, minute by
+  minute; its power is its high level (`power_w`, the 90th percentile) and
+  `duty` its mean over it. Blocks of similar power (30 % apart) make a
+  signature of kind `variable` (`var-1300w`, "up to 1.3 kW, varying"),
+  proposed for review like the others.
+- **Nothing else changes**: the uses found from the steps are taken out
+  first and stay as they are, so only the unexplained energy shrinks.
+
+Limits: the steps a heat pump's modulation makes can still be paired into
+short uses next to its block (not counted twice); two variable appliances
+at once are one block; an unpaired steady load of a quarter of an hour or
+more is a block too (on a house without a variable appliance, the blocks
+are cooking sessions and the like: ignore their signatures in the review);
+nightly only, not in the live view.
+
 ### Solar readings that come late
 
 The house load is the grid power plus the solar production, read from two
@@ -365,7 +397,11 @@ Each report is a JSON document with:
   long-lived id of the signature registry. A heater regulating on its own
   thermostat (regular bursts of the same power, at least 4, up to 15 minutes
   apart; add-on 0.16.0+) is one `cycling` activation with its `duty`, `on_s`
-  and `period_s`, and `blocks`: `[[start, end]]`, when it was on;
+  and `period_s`, and `blocks`: `[[start, end]]`, when it was on. A block of
+  variable power (add-on 0.23.0+, only with `variable_blocks`) is one
+  activation with `variable: true`, `level_w` (what was left before it) and
+  `max_w` (its highest minute); its `power_w` is its high level and `duty`
+  its mean over it, and its signature is of kind `variable`;
 - `cycles`: the candidate cycles of multi-phase appliances (dishwasher,
   washing machine, dryer): `start`, `end`, `power_w` (the heating power),
   `energy_kwh`, `phases` (`kind` `heat` or `motor`, `offset_s`,
@@ -633,6 +669,7 @@ Accepted keys (all optional; `null`, `""` and `[]` mean "absent"):
 | `adaptive_threshold` | `true` / `false` (add-on 0.17.0+) |
 | `cold_appliances` | `true` / `false` (add-on 0.18.0+; acts only with `adaptive_threshold`) |
 | `reactive_power` | `true` / `false` (add-on 0.20.0+; acts only with `adaptive_threshold`) |
+| `variable_blocks` | `true` / `false` (add-on 0.23.0+) |
 | `reactive_entity` | `sensor.*`: the reactive power or power factor sensor of the grid meter (add-on 0.20.0+); `automatic.reactive_entity` is the one found on the grid meter's device |
 | `peak_threshold_w` | 100 to 100000 |
 | `analysis_time` | `HH:MM` (or `HH:MM:SS`, stored as `HH:MM`); applies after the next analysis |

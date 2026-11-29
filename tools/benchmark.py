@@ -154,6 +154,7 @@ from nilm_core.report import reactive_of  # noqa: E402
 from nilm_core.signal import build_samples, parse_numeric, scaled, sum_series  # noqa: E402
 from nilm_core.small import GROUP as SMALL  # noqa: E402
 from nilm_core.steps import PV_QUIET_W  # noqa: E402
+from nilm_core.variable import GROUP as VARIABLE  # noqa: E402
 
 VERSION = 1
 BELOW_THRESHOLD = "below_threshold"
@@ -842,12 +843,23 @@ def _small_signatures(registry: Mapping) -> list[dict]:
     ]
 
 
+def _variable_signatures(registry: Mapping) -> list[dict]:
+    """The signatures of the blocks of variable power (#109)."""
+    keys = ("id", "power_w", "duty", "duration_s", "count", "days_seen", "energy_kwh")
+    return [
+        {k: s.get(k) for k in keys}
+        for s in registry.get("signatures") or []
+        if (s.get("kind"), s.get("band")) == VARIABLE
+    ]
+
+
 # ---------------------------------------------------------------------------
 # the benchmark
 # ---------------------------------------------------------------------------
 def _energy(reports: Mapping[str, Mapping]) -> dict:
     """The house energy of the days by category, and each one's share. The
-    cold appliances (#89) are apart from the other signatures."""
+    cold appliances (#89), the long small uses (#110) and the blocks of
+    variable power (#109) are apart from the other signatures."""
     total = defaultdict(float)
     for r in reports.values():
         e = r["energy_kwh"]
@@ -856,7 +868,10 @@ def _energy(reports: Mapping[str, Mapping]) -> dict:
         total["submetered"] += e["submetered"]
         total["switched"] += sum(e["known"].values())
         small = {s["id"] for s in r.get("signatures") or () if s.get("kind") == SMALL[0]}
-        total["signatures"] += sum(v for k, v in e["signatures"].items() if k not in cold | small)
+        variable = {s["id"] for s in r.get("signatures") or () if s.get("kind") == VARIABLE[0]}
+        total["signatures"] += sum(v for k, v in e["signatures"].items() if k not in cold | small | variable)
+        if variable:  # only with the option (#109)
+            total["variable"] += sum(v for k, v in e["signatures"].items() if k in variable)
         if small:  # only once a long small use came back (#110)
             total["small"] += sum(v for k, v in e["signatures"].items() if k in small)
         if "cold" in r:
@@ -1049,13 +1064,17 @@ def run(
             **({"adaptive": True} if config.adaptive_threshold else {}),
             **({"cold": True} if cold else {}),
             **({"reactive": True} if _reads_reactive(config) else {}),
+            **({"variable": True} if config.variable_blocks else {}),
         },
         "meters": {**_merge_quality(list(quality.values())), "per_day": quality},
         "energy": _energy(reports),
         # the cold signatures (#89) are counted apart
         "signatures": sum(
-            1 for s in registry.get("signatures") or [] if (s.get("kind"), s.get("band")) not in (COLD, SMALL)
+            1
+            for s in registry.get("signatures") or []
+            if (s.get("kind"), s.get("band")) not in (COLD, SMALL, VARIABLE)
         ),
+        **({"variable": _variable_signatures(registry)} if config.variable_blocks else {}),
         **({"cold": _cold_signatures(registry)} if cold else {}),
         # the long small uses (#110): only with the adaptive threshold
         **(
@@ -1157,7 +1176,8 @@ def table(result: Mapping) -> str:
         f"thresholds: {th['step_w']:g} W{night}"
         + (", adaptive to the noise (smaller uses kept apart)" if th.get("adaptive") else "")
         + (", cold appliances followed" if th.get("cold") else "")
-        + (", reactive power read" if th.get("reactive") else ""),
+        + (", reactive power read" if th.get("reactive") else "")
+        + (", variable blocks" if th.get("variable") else ""),
         f"grid meter: {_every(m['grid'])} | solar meter: {_every(m['solar'])}",
         f"noise of the curve: {_num(m['noise_w']['no_solar'], ' W')} without solar,"
         f" {_num(m['noise_w']['solar'], ' W')} with solar",
@@ -1238,6 +1258,16 @@ def table(result: Mapping) -> str:
                 f" {s['count']} use(s) on {s['days_seen']} day(s), {s['energy_kwh']:.2f} kWh"
             )
         if not result["small"]:
+            lines.append("  none")
+    if th.get("variable"):
+        lines += ["", "blocks of variable power (#109): signatures"]
+        for s in result.get("variable") or []:
+            lines.append(
+                f"  {s['id']:12} {_num(s['power_w'], ' W'):>7} (mean {_pct(s['duty']).strip()}),"
+                f" {_num(round((s['duration_s'] or 0) / 60), ' min')},"
+                f" {s['count']} use(s) on {s['days_seen']} day(s), {s['energy_kwh']:.2f} kWh"
+            )
+        if not result.get("variable"):
             lines.append("  none")
     if result.get("truths"):
         lines += [
@@ -1470,6 +1500,7 @@ def build_config(args: argparse.Namespace) -> AnalysisConfig:
         night_step_threshold_w=args.night_threshold,
         adaptive_threshold=getattr(args, "adaptive", False),
         cold_appliances=getattr(args, "cold", False),
+        variable_blocks=getattr(args, "variable", False),
         power_factor_entity=getattr(args, "power_factor", None),
         reactive_entities=list(getattr(args, "reactive", None) or []),
     )
@@ -1512,6 +1543,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--cold",
         action="store_true",
         help="cold appliances: the regular low-power cycles followed (#89; needs --adaptive)",
+    )
+    ap.add_argument(
+        "--variable",
+        action="store_true",
+        help="blocks of variable power: a heat pump's modulating blocks as one use (#109)",
     )
     ap.add_argument(
         "--truth",

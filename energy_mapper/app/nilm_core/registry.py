@@ -102,6 +102,7 @@ from . import cold as cd
 from . import cycles as mp
 from . import reactive as rx
 from . import small as sm
+from . import variable as vb
 from .signatures import duration_band, signature_id
 
 REGISTRY_VERSION = 1
@@ -136,6 +137,12 @@ class RegistryConfig:
     small_min_days: int = 3
     # the reactive power that tells two signatures of one power apart (#112)
     reactive: rx.ReactiveConfig = rx.REACTIVE
+    # blocks of variable power (#109): clustered on their high level within this
+    variable_tol: float = vb.VARIABLE.power_tol
+
+    def tol_of(self, group: tuple[str, str]) -> float:
+        """The power tolerance of a group of signatures."""
+        return self.variable_tol if group == VARIABLE else self.power_tol
 
 
 def decay(age_s: float, half_life_days: float) -> float:
@@ -166,9 +173,12 @@ class _Act:
     small: bool = False  # a long small use (#110)
     reactive: float | None = None  # its reactive power when measured (var, #112)
     taught: str | None = None  # ... of a taught appliance (#80): the id of its signature
+    variable: bool = False  # a block of variable power (#109)
 
     @property
     def group(self) -> tuple[str, str]:
+        if self.variable:
+            return VARIABLE
         if self.small:
             return SMALL
         if self.cycling:
@@ -191,12 +201,15 @@ def _group_of(kind: str, band: str) -> tuple[str, str]:
 MULTIPHASE = ("multiphase", "cycle")
 COLD = cd.GROUP  # cold appliances (#89)
 SMALL = sm.GROUP  # long small uses (#110)
+VARIABLE = vb.GROUP  # blocks of variable power (#109)
 
 
 def activation_group(activation: Mapping) -> tuple[str, str]:
     """(kind, band) of a stored activation, as used by the clustering."""
     if activation.get("multiphase"):
         return MULTIPHASE
+    if activation.get("variable"):
+        return VARIABLE
     if activation.get("small"):
         return SMALL
     if activation.get("cycling"):
@@ -328,6 +341,7 @@ def empty_registry(config: RegistryConfig | None = None) -> dict:
         "updated_at": None,
         "half_life_days": config.half_life_days,
         "power_tol": config.power_tol,
+        "variable_tol": config.variable_tol,
         "days": 0,
         "first_day": None,
         "last_day": None,
@@ -391,6 +405,7 @@ def update(
                     small=bool(x.get("small") or x.get("long")),
                     reactive=None if x.get("reactive_var") is None else float(x["reactive_var"]),
                     taught=x.get("taught") if x.get("taught") in taught_ids else None,
+                    variable=bool(x.get("variable")),
                 )
             except (KeyError, TypeError, ValueError):
                 continue
@@ -406,9 +421,9 @@ def update(
     # signature it matches (same group, power within tolerance)
     out: list[dict] = []
     used_ids = set(prev_sigs)
-    tol = config.power_tol
     previous_groups = {_group_of(s["kind"], s["band"]) for s in prev_sigs.values()}
     for g in sorted((set(groups) | previous_groups) - {MULTIPHASE, COLD}):
+        tol = config.tol_of(g)
         clusters = _cluster_group(groups.get(g, []), tol, config.max_iterations)
         if g == SMALL:  # one power, two reactive powers: two appliances (#112)
             clusters = [part for m in clusters for part in _by_reactive(m, config.reactive)]
@@ -417,7 +432,7 @@ def update(
         olds = [s for s in prev_sigs.values() if _group_of(s["kind"], s["band"]) == g and not is_taught(s)]
         vars_ = [_reactive_of(m) if g == SMALL else None for m in clusters]
 
-        def fits(i: int, s: Mapping, centers=centers, vars_=vars_) -> bool:
+        def fits(i: int, s: Mapping, centers=centers, vars_=vars_, tol=tol) -> bool:
             """Cluster ``i`` can be the previous signature ``s``."""
             return abs(centers[i] - s["power_w"]) <= tol * s["power_w"] and rx.agree(
                 vars_[i], s.get("reactive_var"), cfg=config.reactive
@@ -694,7 +709,10 @@ def _stats(sid, group, members, old, now, days_w, config, local_hour) -> dict:
         "duration_s": _r(weighted_median((a.duration, a.weight) for a in members)),
         "on_s": _r(weighted_median((a.on_s, a.weight) for a in members), 1) if cycling else None,
         "period_s": _r(weighted_median((a.period_s, a.weight) for a in members), 1) if cycling else None,
-        "duty": _r(weighted_median((a.duty, a.weight) for a in members), 2) if cycling else None,
+        # a block of variable power (#109): its mean over its high level
+        "duty": _r(weighted_median((a.duty, a.weight) for a in members), 2)
+        if cycling or group == VARIABLE
+        else None,
         "weight": round(weight, 6),
         "count": len(members),
         "days_seen": len(seen),
@@ -1149,6 +1167,8 @@ class Matcher:
     def __init__(self, registry: Mapping | None):
         registry = registry or {}
         self.tol = float(registry.get("power_tol") or RegistryConfig.power_tol)
+        # blocks of variable power (#109): their own, wider tolerance
+        self.variable_tol = float(registry.get("variable_tol") or RegistryConfig.variable_tol)
         self.centers: dict[tuple[str, str], list[tuple[float, str]]] = {}
         # recognised cycles carry the id of their template
         self.multiphase = {
@@ -1183,7 +1203,10 @@ class Matcher:
             cfg = sm.SmallConfig(model_tol=self.tol)
             model = sm.model_of(power, self.smalls, cfg, activation.get("reactive_var"))
             return model["id"] if model else None
-        return _nearest(self.centers.get(group, []), power, self.tol)
+        return _nearest(self.centers.get(group, []), power, self.tol_of(group))
+
+    def tol_of(self, group: tuple[str, str]) -> float:
+        return self.variable_tol if group == VARIABLE else self.tol
 
     def cold(self, item: Mapping) -> str | None:
         """Registry id of a cold appliance of a daily report (``cold``):
@@ -1198,9 +1221,10 @@ class Matcher:
         the first one within a distance of 1 is the one :meth:`match` gives
         (the live candidates rank all of them)."""
         out = []
+        tol = self.tol_of(_group_of(kind, band))
         for center, sid in self.centers.get(_group_of(kind, band), []):
             if center > 0:
-                d = abs(power_w - center) / (self.tol * center)
+                d = abs(power_w - center) / (tol * center)
                 if d <= within:
                     out.append((abs(power_w - center), sid, d))
         out.sort(key=lambda x: x[0])
@@ -1265,7 +1289,7 @@ def annotate_report(report: dict, registry: Mapping | None) -> dict:
 GROUPS = (("steady", "short"), ("steady", "medium"), ("steady", "long"), ("cycling", "session"))
 # the groups an appliance's signature source can name (a multiphase one is
 # learned only: it cannot be expected from a power alone, see the API)
-SOURCE_GROUPS = (*GROUPS, MULTIPHASE, COLD, SMALL)
+SOURCE_GROUPS = (*GROUPS, MULTIPHASE, COLD, SMALL, VARIABLE)
 # typical duration of an expected signature, before its first use is seen
 _BAND_DURATION_S = {
     "short": 120,
@@ -1274,6 +1298,7 @@ _BAND_DURATION_S = {
     "session": 1800,
     "cycle": 5400,
     "cold": 600,
+    "variable": 3600,
     "small": 7200,
 }
 

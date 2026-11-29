@@ -47,6 +47,7 @@ DEFAULTS = {
     "adaptive_threshold": False,
     "cold_appliances": False,
     "reactive_power": False,
+    "variable_blocks": False,
     "peak_threshold_w": None,
     "review_min_uses": 5,
     "review_min_days": 3,

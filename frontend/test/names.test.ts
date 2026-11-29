@@ -116,6 +116,13 @@ test("distinct names: alike names get a number", () => {
   assert.deepEqual([...out.values()], ["2 kW appliance", "Kettle", "2 kW appliance (2)", "2 kW appliance (3)"]);
 });
 
+test("variable signatures (#109): provisional name", () => {
+  const sig = { kind: "variable", power_w: 1260, duration_s: 5200, hours: hours({ 2: 3, 4: 2 }) };
+  assert.equal(provisionalName(sig, tEn, en), "Up to 1.3 kW, varying, ~1 h 30, at night");
+  assert.equal(provisionalName(sig, tFr, fr), "Jusqu'à 1,3 kW, variable, ~1 h 30, la nuit");
+  assert.equal(provisionalName({ kind: "variable" }, tEn, en), "Varying appliance");
+});
+
 test("multi-phase signatures (#26): provisional name and phases summary", () => {
   const sig = { kind: "multiphase", power_w: 2050, duration_s: 5400, hours: hours({ 20: 3 }) };
   assert.equal(provisionalName(sig, tEn, en), "Cycle with 2.1 kW heating, ~1 h 30, in the evening");

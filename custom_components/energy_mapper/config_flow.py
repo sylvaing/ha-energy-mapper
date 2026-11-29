@@ -72,6 +72,7 @@ from .const import (
     SENSOR_KEYS,
     SWITCH_DOMAINS,
     THRESHOLD_KEYS,
+    VARIABLE_BLOCKS,
 )
 from .coordinator import EnergyMapperConfigEntry
 
@@ -295,6 +296,7 @@ OPTIONS_SCHEMA = vol.Schema(
                     vol.Optional(REACTIVE_ENTITY): EntitySelector(
                         EntitySelectorConfig(domain="sensor", device_class=["power_factor", "reactive_power"])
                     ),
+                    vol.Optional(VARIABLE_BLOCKS, default=False): BooleanSelector(),
                     vol.Optional("peak_threshold_w"): _number(100, 100000, 100, "W"),
                 }
             ),
@@ -331,7 +333,14 @@ OPTIONS_SCHEMA = vol.Schema(
 SECTIONS = {
     "sensors": (*SENSOR_KEYS, *INVERT_KEYS, SUBMETERS_MODE, "submeters"),
     "loads": ("switched_loads", "excluded_switched_loads"),
-    "thresholds": (*THRESHOLD_KEYS, ADAPTIVE_THRESHOLD, COLD_APPLIANCES, REACTIVE_POWER, REACTIVE_ENTITY),
+    "thresholds": (
+        *THRESHOLD_KEYS,
+        ADAPTIVE_THRESHOLD,
+        COLD_APPLIANCES,
+        REACTIVE_POWER,
+        REACTIVE_ENTITY,
+        VARIABLE_BLOCKS,
+    ),
     "analysis": ANALYSIS_KEYS,
     "review": REVIEW_KEYS,
 }
@@ -455,6 +464,8 @@ def settings_from_form(user_input: dict[str, Any], addon: dict[str, Any]) -> dic
         # an add-on from before the reactive power (#112) refuses its keys
         out.pop(REACTIVE_ENTITY, None)
         flat.pop(REACTIVE_POWER, None)
+    if VARIABLE_BLOCKS not in defaults:
+        flat.pop(VARIABLE_BLOCKS, None)  # ... and one from before the variable blocks (#109)
     out.update(_submeter_settings(flat, addon))
     out.update(_load_settings(flat, addon))
     for key in (*BOOL_KEYS, *THRESHOLD_KEYS, *ANALYSIS_KEYS, *REVIEW_KEYS):
