@@ -253,6 +253,23 @@
             DASHBOARD[i] = { stat_consumption: a.statistic_id, name: a.name };
             return { key: a.key };
           }
+          // add to the Energy dashboard as a new device (#108)
+          case "energy_mapper/add_to_dashboard": {
+            const a = APPLIANCE_LIST.find((x) => x.key === msg.appliance);
+            if (!a) throw { code: "not_found", message: `no appliance ${msg.appliance}` };
+            if (DASHBOARD.some((d) => d.stat_consumption === a.statistic_id))
+              throw { code: "already_tracked", message: `${a.statistic_id} is already in the Energy dashboard` };
+            DASHBOARD.push({ stat_consumption: a.statistic_id, name: a.name });
+            ADDED[a.key] = true;
+            return { key: a.key, statistic_id: a.statistic_id, included_in_stat: msg.included_in_stat ?? null };
+          }
+          case "energy_mapper/remove_from_dashboard": {
+            const a = APPLIANCE_LIST.find((x) => x.key === msg.appliance);
+            if (!a || !ADDED[a.key]) throw { code: "not_found", message: `${msg.appliance} was not added` };
+            DASHBOARD.splice(DASHBOARD.findIndex((d) => d.stat_consumption === a.statistic_id), 1);
+            delete ADDED[a.key];
+            return { key: a.key, removed: a.statistic_id };
+          }
           case "energy_mapper/undo_take_over": {
             const a = APPLIANCE_LIST.find((x) => x.key === msg.appliance);
             const old = a && TAKEOVERS[a.key];
@@ -603,6 +620,7 @@
         { stat_consumption: stat("load:switch.radiator_bedroom"), name: "Bedroom radiator" },
       ];
       const TAKEOVERS = {};
+      const ADDED = {};
       const SUGGESTED = { "load:switch.water_heater": "sensor.water_heater_estimated_energy" };
       function tracking() {
         const own = (s) => s.startsWith("energy_mapper:");
@@ -618,6 +636,8 @@
               in_dashboard,
               taken_over: in_dashboard && old ? { stat_consumption: old.stat_consumption, name: old.name } : null,
               suggested: !in_dashboard && s && DASHBOARD.some((d) => d.stat_consumption === s) ? [{ stat_consumption: s, reason: "estimate" }] : [],
+              addable: !in_dashboard && !(s && DASHBOARD.some((d) => d.stat_consumption === s)),
+              added: in_dashboard && !!ADDED[a.key],
             };
           }),
         };
