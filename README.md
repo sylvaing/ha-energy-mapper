@@ -92,8 +92,10 @@ one cycling use too, from its fourth regular burst.
   air conditioners, induction hobs at high power. The experimental *blocks of variable power*
   option (add-on 0.23.0) makes one use of each block that ramps up, modulates and comes back
   down, measured by its energy, but the steps its modulation makes can still be paired into
-  short uses next to it; a measured EV charger or heat pump is best declared as a sub-meter
-  (declaring a variable load will be handled in [#16](https://github.com/sylvaing/ha-energy-mapper/issues/16));
+  short uses next to it, until you name its signature. A measured EV charger or heat pump is
+  best declared as a sub-meter; one whose entity tells when it runs (a charging state, a
+  compressor sensor) can be declared *variable* (add-on 0.24.0, see *Appliances in Home
+  Assistant*);
 - multi-phase appliances (dishwasher, washing machine, dryer): a first version groups their
   heating and low-power phases into **cycles** and proposes each recurring programme as one
   *multi-phase cycle* signature ("Cycle with 2 kW heating, ~1 h 30", with its phases); once
@@ -394,7 +396,13 @@ you validate**. From the integration page you can:
 
 - **add** one by hand (*Add appliance*): driven by a switch (a relay, a pilot wire), or not
   seen yet, described by its power and a typical use ("Kettle, 2000 W, short"): its first use
-  is recognised by that power;
+  is recognised by that power. Tick *Power varies while it runs* for an EV charger, an
+  inverter heat pump or air conditioner whose entity (a relay, a charging state, a compressor
+  sensor) tells when it runs (add-on 0.24.0): it is then measured over each of its runs,
+  whatever its power does, and the power changes inside a run are its own, never other
+  appliances to review (an appliance used during one of its runs is counted in it). Without
+  such an entity, with the *blocks of variable power* option, name its `var-…` signature in
+  the review: its blocks then take back the short uses its modulation made;
 - **rename** it (its menu → *Reconfigure* → *Rename*): the device, its entities and its energy
   statistic take the new name; entity ids and statistic ids do not change;
 - **change its link**: to another switch (and on-states), or to a **power sensor** that
@@ -755,9 +763,11 @@ quatrième rafale régulière.
   chaleur et climatisation *inverter*, plaque à induction à pleine puissance. L'option
   expérimentale *blocs de puissance variable* (add-on 0.23.0) fait un seul usage de chaque
   bloc qui monte en rampe, module puis redescend, mesuré par son énergie, mais les marches de
-  sa modulation peuvent encore être appariées en usages courts à côté ; une borne ou une
-  pompe à chaleur mesurée se déclare de préférence en sous-compteur (la déclaration d'une
-  charge variable sera traitée dans [#16](https://github.com/sylvaing/ha-energy-mapper/issues/16)) ;
+  sa modulation peuvent encore être appariées en usages courts à côté, jusqu'à ce que vous
+  nommiez sa signature. Une borne ou une pompe à chaleur mesurée se déclare de préférence en
+  sous-compteur ; celle dont une entité dit quand elle fonctionne (un état de charge, un
+  capteur de compresseur) peut être déclarée *variable* (add-on 0.24.0, voir *Les appareils
+  dans Home Assistant*) ;
 - les appareils à plusieurs phases (lave-vaisselle, lave-linge, sèche-linge) : une première
   version regroupe leurs phases de chauffe et de faible puissance en **cycles** et propose
   chaque programme récurrent comme une seule signature *cycle à plusieurs phases* (« Cycle
@@ -1089,7 +1099,15 @@ pour les **appareils pilotés** (dès que leur puissance a été apprise) et, de
 
 - en **ajouter** un à la main (*Ajouter un appareil*) : piloté par un interrupteur (relais, fil
   pilote), ou pas encore vu, décrit par sa puissance et une utilisation typique
-  (« Bouilloire, 2000 W, courte ») : sa première utilisation est reconnue à cette puissance ;
+  (« Bouilloire, 2000 W, courte ») : sa première utilisation est reconnue à cette puissance.
+  Cochez *Sa puissance varie pendant qu'il fonctionne* pour une borne de recharge, une pompe
+  à chaleur ou une climatisation *inverter* dont une entité (un relais, un état de charge, un
+  capteur de compresseur) dit quand elle fonctionne (add-on 0.24.0) : elle est alors mesurée
+  sur chacune de ses marches, quoi que fasse sa puissance, et les variations de puissance
+  pendant une marche sont les siennes, jamais d'autres appareils à examiner (un appareil
+  utilisé pendant une de ses marches est compté dedans). Sans une telle entité, avec l'option
+  *blocs de puissance variable*, nommez sa signature `var-…` dans la revue : ses blocs
+  reprennent alors les usages courts nés de sa modulation ;
 - le **renommer** (son menu → *Reconfigurer* → *Renommer*) : l'appareil, ses entités et sa
   statistique d'énergie prennent le nouveau nom ; les identifiants d'entités et de
   statistique ne changent pas ;

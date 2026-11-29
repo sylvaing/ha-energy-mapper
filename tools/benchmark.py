@@ -148,7 +148,7 @@ from nilm_core.cold import alike  # noqa: E402
 from nilm_core.groundtruth import Run, merge_evaluations, runs_of  # noqa: E402
 from nilm_core.quality import visible_w  # noqa: E402
 from nilm_core.reactive import agree as same_reactive  # noqa: E402
-from nilm_core.registry import cold_models, small_models  # noqa: E402
+from nilm_core.registry import cold_models, small_models, variable_models  # noqa: E402
 from nilm_core.registry import update as update_registry  # noqa: E402
 from nilm_core.report import reactive_of  # noqa: E402
 from nilm_core.signal import build_samples, parse_numeric, scaled, sum_series  # noqa: E402
@@ -406,6 +406,7 @@ def _in_order(windows, config, days, hour, log=None, teach=(), taught=None) -> t
             config,
             cold_models=cold_models(registry) if config.cold_config() is not None else [],
             small_models=small_models(registry),
+            variable_models=variable_models(registry),
             taught_watch=watch,
         )
         reports[day] = analyze(windows[day], cfg, start, end, local_hour=hour)

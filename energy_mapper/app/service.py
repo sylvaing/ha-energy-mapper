@@ -40,6 +40,7 @@ from nilm_core.registry import (
     nearest_signature,
     peak_reference,
     small_models,
+    variable_models,
 )
 from nilm_core.registry import update as update_registry
 from nilm_core.steps import night_threshold
@@ -143,7 +144,10 @@ def derive_options(options: dict) -> dict:
         if not entity:
             continue
         states = [s for s in item.get("on_states") or [] if s]
-        loads.append({"entity_id": entity, "name": item.get("name") or entity, "on_states": states or ["on"]})
+        load = {"entity_id": entity, "name": item.get("name") or entity, "on_states": states or ["on"]}
+        if item.get("variable"):  # its power varies while it runs (#16)
+            load["variable"] = True
+        loads.append(load)
     if loads:
         out["switched_loads"] = loads
     excluded = [s.strip() for s in options.get("excluded_switched_loads") or [] if s and s.strip()]
@@ -540,6 +544,8 @@ class Analyzer:
         cfg.cold_models = cold_models(registry) if cfg.cold_config() is not None else []
         # the long small uses that came back (#110): activations of their signature today
         cfg.small_models = small_models(registry) if cfg.adaptive_threshold else []
+        # the variable appliances the user named (#16): their blocks absorb their modulation
+        cfg.variable_models = variable_models(registry)
         # the small appliances a plug is teaching (#80): observed on the house curve
         cfg.taught_watch = self._taught_watch(cfg, histories, start, end, day, ctx)
         try:

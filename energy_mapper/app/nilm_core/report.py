@@ -19,7 +19,7 @@ from .activations import (
 from .cold import COLD, ColdConfig, Quiet, Track, track_dict
 from .cold import detect as detect_cold
 from .cycles import CycleConfig, Phase, attribute, find_cycles
-from .known import RUN, KnownLoad, SwitchedLoadConfig, explain_low_steps, resolve_switched_load
+from .known import PROFILED, KnownLoad, SwitchedLoadConfig, explain_low_steps, resolve_switched_load
 from .quality import meter_quality
 from .reactive import (
     POWER_FACTOR,
@@ -57,7 +57,7 @@ from .steps import (
 from .submeters import SubmeterEchoes
 from .taught import TAUGHT, TaughtConfig, Template, observe, release, templates_of
 from .taught import find as find_taught
-from .variable import VARIABLE, VariableConfig, find_blocks
+from .variable import VARIABLE, VariableConfig, absorb, find_blocks, of_model
 
 REPORT_VERSION = 1
 
@@ -153,6 +153,12 @@ class AnalysisConfig:
     # ``variable`` (:mod:`.variable`), whatever its power does meanwhile
     variable_blocks: bool = False
     variable: VariableConfig = VARIABLE
+    # the variable appliances the user named (#16): the ``variable``
+    # signatures of the registry an appliance names or the review validated
+    # (:func:`~.registry.variable_models`, ``{id, power_w}``). Their blocks are
+    # looked for even without ``variable_blocks``, and absorb the uses their
+    # modulation made inside them
+    variable_models: list[dict] = field(default_factory=list)
 
     def low_step_threshold(self) -> float | None:
         """The night threshold when it applies (a PV meter, lower than the
@@ -464,7 +470,7 @@ def resolve_known(
     out: dict[int, KnownLoad] = {}
     runs = []
     for i, c in enumerate(config.switched_loads):
-        if c.measure == RUN:
+        if c.measure in PROFILED:  # run and variable loads (#79, #16)
             runs.append(i)
         else:
             out[i] = resolve_switched_load(
@@ -586,12 +592,37 @@ def analyze(
         if cold_cfg is not None:
             adaptive["cold"] = [track_dict(t, start, end) for t in tracks]
 
-    if config.variable_blocks:  # blocks of variable power (#109): from what is left, last
-        blocks = find_blocks(
-            points, config.step_threshold_w, explained=[*every, *known_small, *tracks], known=known,
-            start=start, end=end, config=config.variable, base_w=base_est,
-        )  # fmt: skip
-        signatures += cluster(blocks, local_hour=local_hour, variable_tol=config.variable.power_tol)
+    if config.variable_blocks or config.variable_models:
+        # blocks of variable power (#109): from what is left, last
+        vcfg = config.variable
+
+        def blocks_of(uses: list[Activation], named: list[Activation]) -> list[Activation]:
+            found = find_blocks(
+                points, config.step_threshold_w, explained=[*uses, *known_small, *tracks], known=known,
+                start=start, end=end, config=vcfg, base_w=base_est,
+            )  # fmt: skip
+            if config.variable_blocks:
+                return found
+            # only the named ones (measured again, a block is where a named one was)
+            return [
+                b
+                for b in found
+                if of_model(b, config.variable_models, vcfg)
+                or any(b.start < n.end and n.start < b.end for n in named)
+            ]
+
+        blocks = blocks_of(every, [])
+        # a named variable appliance (#16): the uses its modulation made
+        # inside its blocks are its own; measured again without them
+        absorbed = absorb(blocks, every, config.variable_models, vcfg)
+        if absorbed:
+            every = [a for a in every if id(a) not in absorbed]
+            named = [b for b in blocks if of_model(b, config.variable_models, vcfg)]
+            blocks = blocks_of(every, named)
+            stepped = [a for a in acts if id(a) not in absorbed and a not in known_small]
+            signatures = cluster(stepped, local_hour=local_hour)
+            acts = [*stepped, *known_small]
+        signatures += cluster(blocks, local_hour=local_hour, variable_tol=vcfg.power_tol)
         signatures.sort(key=lambda s: -s.energy_kwh)
         acts = [*acts, *blocks]
 
@@ -642,7 +673,7 @@ def analyze(
                 "on_states": list(k.on_states),
                 "inverted": k.inverted,
                 "on_s": round(sum(max(0, min(b, end) - max(a, start)) for a, b in k.intervals)),
-                **({"mode": RUN, "runs": len(k.intervals)} if k.mode == RUN else {}),
+                **({"mode": k.mode, "runs": len(k.intervals)} if k.mode in PROFILED else {}),
             }
             for k in known
         ],

@@ -246,6 +246,7 @@ SWITCHED_LOADS = ObjectSelector(
             "entity_id": {"required": True, "selector": {"entity": {"domain": SWITCH_DOMAINS}}},
             "name": {"selector": {"text": {}}},
             "on_states": {"selector": {"text": {"multiple": True}}},
+            "variable": {"selector": {"boolean": {}}},
         },
     )
 )
@@ -353,6 +354,8 @@ def _load(item: dict[str, Any]) -> dict[str, Any]:
         out["name"] = item["name"].strip()
     states = [s.strip() for s in item.get("on_states") or [] if s and s.strip()]
     out["on_states"] = states or ["on"]
+    if item.get("variable"):  # its power varies while it runs (#16)
+        out["variable"] = True
     return out
 
 
@@ -584,6 +587,7 @@ def _relay_schema() -> dict:
     return {
         vol.Required("entity_id"): EntitySelector(EntitySelectorConfig(domain=SWITCH_DOMAINS)),
         vol.Optional("on_states"): TextSelector(TextSelectorConfig(multiple=True)),
+        vol.Optional("variable", default=False): BooleanSelector(),
     }
 
 
@@ -626,7 +630,7 @@ class ApplianceSubentryFlow(ConfigSubentryFlow):
         placeholders = {"other": ""}
         if user_input is not None:
             name = _name(user_input, errors)
-            source = relay(user_input["entity_id"], user_input.get("on_states"))
+            source = relay(user_input["entity_id"], user_input.get("on_states"), user_input.get("variable"))
             if owner := self._owner(source):
                 errors["entity_id"] = "already_linked"
                 placeholders["other"] = owner.name
@@ -738,7 +742,7 @@ class ApplianceSubentryFlow(ConfigSubentryFlow):
         errors: dict[str, str] = {}
         placeholders = self._placeholders()
         if user_input is not None:
-            source = relay(user_input["entity_id"], user_input.get("on_states"))
+            source = relay(user_input["entity_id"], user_input.get("on_states"), user_input.get("variable"))
             if owner := self._owner(source, current.subentry_id):
                 errors["entity_id"] = "already_linked"
                 placeholders["other"] = owner.name
@@ -748,7 +752,13 @@ class ApplianceSubentryFlow(ConfigSubentryFlow):
         if suggested is None:
             loads = [s for s in current.sources if s.type == KIND_LOAD]
             suggested = (
-                {"entity_id": loads[0].id, "on_states": list(loads[0].on_states or [])} if loads else {}
+                {
+                    "entity_id": loads[0].id,
+                    "on_states": list(loads[0].on_states or []),
+                    "variable": loads[0].variable,
+                }
+                if loads
+                else {}
             )
         return self.async_show_form(
             step_id="link_relay",

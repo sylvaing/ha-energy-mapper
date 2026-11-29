@@ -1,6 +1,6 @@
 # https://developers.home-assistant.io/docs/apps/configuration
 name: Energy Mapper
-version: "0.23.0"
+version: "0.24.0"
 slug: energy_mapper
 description: Identify the appliances of the home from the whole-house power meter
 url: https://github.com/sylvaing/ha-energy-mapper/tree/main/energy_mapper
@@ -49,6 +49,7 @@ schema:
       name: str?
       on_states:
         - str?
+      variable: bool?
   step_threshold_w: float(50,10000)?
   night_step_threshold_w: float(50,10000)?
   adaptive_threshold: bool

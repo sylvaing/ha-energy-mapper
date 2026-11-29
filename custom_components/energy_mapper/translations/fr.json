@@ -155,11 +155,13 @@
           "data": {
             "name": "Nom",
             "entity_id": "Interrupteur",
-            "on_states": "États de marche"
+            "on_states": "États de marche",
+            "variable": "Sa puissance varie pendant qu'il fonctionne"
           },
           "data_description": {
             "entity_id": "L'entité dont l'état indique quand l'appareil peut fonctionner.",
-            "on_states": "États dans lesquels il fonctionne. Vide : détectés automatiquement (off pour le relais d'un radiateur à fil pilote)."
+            "on_states": "États dans lesquels il fonctionne. Vide : détectés automatiquement (off pour le relais d'un radiateur à fil pilote).",
+            "variable": "Une borne de recharge, une pompe à chaleur ou une climatisation inverter : mesuré sur chaque marche de l'entité, et les variations de puissance pendant une marche sont les siennes (jamais d'autres appareils à examiner)."
           }
         },
         "add_expected": {
@@ -196,10 +198,12 @@
           "description": "Désormais son énergie est mesurée à chaque commutation de cette entité (il est lié à : {link}). L'énergie déjà enregistrée est conservée.",
           "data": {
             "entity_id": "Interrupteur",
-            "on_states": "États de marche"
+            "on_states": "États de marche",
+            "variable": "Sa puissance varie pendant qu'il fonctionne"
           },
           "data_description": {
-            "on_states": "États dans lesquels il fonctionne. Vide : détectés automatiquement (off pour le relais d'un radiateur à fil pilote)."
+            "on_states": "États dans lesquels il fonctionne. Vide : détectés automatiquement (off pour le relais d'un radiateur à fil pilote).",
+            "variable": "Une borne de recharge, une pompe à chaleur ou une climatisation inverter : mesuré sur chaque marche de l'entité, et les variations de puissance pendant une marche sont les siennes (jamais d'autres appareils à examiner)."
           }
         },
         "link_sensor": {
@@ -235,7 +239,8 @@
       "fields": {
         "entity_id": "Entité",
         "name": "Nom",
-        "on_states": "États de marche"
+        "on_states": "États de marche",
+        "variable": "Sa puissance varie"
       }
     },
     "usage": {

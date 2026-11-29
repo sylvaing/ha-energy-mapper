@@ -312,8 +312,25 @@ the analysis with a look at what is left unexplained, minute by minute:
 - **Nothing else changes**: the uses found from the steps are taken out
   first and stay as they are, so only the unexplained energy shrinks.
 
-Limits: the steps a heat pump's modulation makes can still be paired into
-short uses next to its block (not counted twice); two variable appliances
+**Named, a variable appliance takes back its fragments** (add-on 0.24.0+):
+once an appliance names a `var-…` signature (or the review validates it),
+its blocks are looked for even with the option off, and a block of its power
+absorbs the uses found inside it that are not above 1.25 times its power
+(the steps of its modulation, paired): they leave the uses and the review,
+and the block is measured again with them. Before you name it, nothing
+moves.
+
+**Declared with an entity** (add-on 0.24.0+): a switched load can carry
+`variable: true` (in `switched_loads`, or *Power varies while it runs* on an
+appliance driven by a switch): an EV charger, a heat pump whose entity (a
+relay, a charging state, a compressor sensor) tells when it runs. It is
+measured over each run like a connected appliance's operation state (runs up
+to 12 hours), and every power change inside a run (within a minute) is its
+own: nothing of its modulation is paired nor proposed for review. Another
+appliance used during one of its runs is counted in it.
+
+Limits: until it is named, the steps a heat pump's modulation makes can
+still be paired into short uses next to its block (not counted twice); two variable appliances
 at once are one block; an unpaired steady load of a quarter of an hour or
 more is a block too (on a house without a variable appliance, the blocks
 are cooking sessions and the like: ignore their signatures in the review);
@@ -391,7 +408,8 @@ Each report is a JSON document with:
   the threshold of the notable peaks;
 - `curve`: the stacked breakdown of the house load, one point per minute;
 - `known_loads`: switch-driven appliances with their measured power;
-  an operation-state load adds `mode: "run"` and its `runs`;
+  an operation-state load adds `mode: "run"` and its `runs`, a variable load
+  (add-on 0.24.0+) `mode: "variable"` and its `runs`;
 - `signatures`, `activations`: the appliances found in the curve that day.
   Their `signature` is a daily cluster id; the API adds `registry_id`, the
   long-lived id of the signature registry. A heater regulating on its own
@@ -653,7 +671,7 @@ Accepted keys (all optional; `null`, `""` and `[]` mean "absent"):
 | `submeters_mode` | `automatic` (default) or `manual`: `manual` makes `submeters` the exact list, possibly empty ("no sub-meters", even over the add-on option) |
 | `submeters` | List of `sensor.` entity ids (replaces those of the Energy dashboard; stored with `submeters_mode: manual`) |
 | `excluded_submeters` | List of `sensor.` entity ids: automatic sub-meters (Energy dashboard or add-on option) not subtracted; not with `manual` |
-| `switched_loads` | List of `{"entity_id", "name"?, "on_states"?: [...]}` (added to, or replacing, those of the Energy dashboard) |
+| `switched_loads` | List of `{"entity_id", "name"?, "on_states"?: [...], "variable"?: true}` (added to, or replacing, those of the Energy dashboard; `variable`, add-on 0.24.0+: its power varies while it runs, see [Blocks of variable power](#blocks-of-variable-power)) |
 | `excluded_switched_loads` | List of entity ids: switches of the Energy dashboard not measured as switched loads (their estimate is subtracted like any other); a switched load of `switched_loads` or of an appliance is still measured |
 | `step_threshold_w` | 50 to 10000 |
 | `night_step_threshold_w` | 50 to the step threshold (that of the settings, else of the add-on options, else 300) |
