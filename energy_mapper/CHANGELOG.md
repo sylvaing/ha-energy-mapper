@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.27.0
+
+- Multi-phase appliances (#26): cycles whose low phases the curve does not
+  show. Heatings of about the same power (within 15 %) at most 2 h 30 apart
+  are one candidate cycle, whatever runs between them: a dishwasher's pump
+  of a few tens of watts is often under the noise or mixed with the
+  evening's loads, and its two heatings were two candidates, or none. A
+  candidate with two heatings apart no longer needs low activity between
+  them; its own power is counted above the load around it, and it is
+  trimmed to its first and last active minute.
+- Two cycles with 2 to 4 heatings are also compared on their heatings alone
+  (power, duration, delay from the first heating) when that is closer: the
+  registry now proposes a programme whose low phases change with what else
+  the house draws. Template offsets are counted from the first heating.
+- A validated template with 2 to 4 heatings is also searched from its
+  heatings at the delays it gives (`skeleton: true` in the report's
+  `cycles`): a cycle is recognised even when another appliance runs between
+  its heatings, which keep their own activations.
+- A recognised cycle's power outside its heatings is capped at 1.5 times its
+  template's there (0 outside it): the loads running beside it are no longer
+  counted in it.
+- Without a validated template the reports are unchanged, except the list of
+  candidate cycles.
+- `tools/benchmark.py --cycle-truth ENTITY[=STATE]`: a connected appliance's
+  operation state as the truth of its cycles, the appliance left in the
+  curve; each `multiphase` signature of the registry is scored as if
+  validated (runs found, right detections, energy against the run mode).
+
 ## 0.26.0
 
 - Variable loads (#16). A switched load can be declared variable

@@ -427,7 +427,9 @@ Each report is a JSON document with:
   cycle of a `multiphase` signature. A recognised cycle is also one
   activation with `multiphase: true` and its `phases` (its `power_w` is its
   mean power); the activations inside it (its heating phases) are not
-  listed again;
+  listed again. A cycle found from its heatings alone (add-on 0.23.0+) has
+  `skeleton: true`; the other loads between its heatings keep their own
+  activations;
 - `small_uses` (add-on 0.17.0+, only with `adaptive_threshold`): the uses
   under the thresholds that stand out of the noise of the curve, each with
   `start`, `end`, `power_w`, and the size of its two steps `on_w` and
@@ -533,6 +535,14 @@ the others. Its energy only moves to it once you name it (or validate it in
 the review): from the next night, each cycle that matches its template is
 one use of it, low-power phases included, and the activations inside the
 cycle (its heating phases) no longer count for their own signatures.
+Since add-on 0.23.0, heatings of about the same power less than 2 h 30 apart
+are one cycle whatever runs between them (a dishwasher's pump may be under
+the noise), two cycles of one programme are compared on their heatings and
+the delays between them when that is closer, and a named programme with 2 to
+4 heatings is also found from its heatings alone, at the delays its template
+gives, even when another appliance runs between them (`skeleton: true` in
+the report's `cycles`). A recognised cycle's power outside its heatings is at
+most 1.5 times its template's there: the loads running beside it stay out.
 
 The registry also remembers the **switched loads** (power and polarity
 learned on the days with transitions, with the same decay; a day without
@@ -1348,7 +1358,8 @@ HA_URL=http://homeassistant.local:8123 HA_TOKEN=<token> \
   of the same power are one signature, unless the grid meter reports a power
   factor and `reactive_power` is on (add-on 0.20.0+), and then only at
   night and while the house draws little.
-  Multi-phase appliances have a first version: two of them running at once,
-  or a low load running next to a cycle, blur their cycles. See the
+  Multi-phase appliances: a cycle whose heatings straddle midnight, or whose
+  heating is mixed with another load, is not recognised, and a heat-pump
+  dryer has no heating phase (follow its state instead). See the
   [README](https://github.com/sylvaing/ha-energy-mapper#limits) for the full
   list and the roadmap.

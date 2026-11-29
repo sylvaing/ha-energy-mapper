@@ -146,9 +146,10 @@ from nilm_core import AnalysisConfig, SubmeterConfig, SwitchedLoadConfig, analyz
 from nilm_core.cold import GROUP as COLD  # noqa: E402
 from nilm_core.cold import alike  # noqa: E402
 from nilm_core.groundtruth import Run, merge_evaluations, runs_of  # noqa: E402
+from nilm_core.known import UNAVAILABLE, measure_run, state_intervals  # noqa: E402
 from nilm_core.quality import visible_w  # noqa: E402
 from nilm_core.reactive import agree as same_reactive  # noqa: E402
-from nilm_core.registry import cold_models, small_models, variable_models  # noqa: E402
+from nilm_core.registry import MULTIPHASE, cold_models, small_models, variable_models  # noqa: E402
 from nilm_core.registry import update as update_registry  # noqa: E402
 from nilm_core.report import reactive_of  # noqa: E402
 from nilm_core.signal import build_samples, parse_numeric, scaled, sum_series  # noqa: E402
@@ -834,6 +835,150 @@ def truth_reactive(hist: Mapping, config: AnalysisConfig, runs: Sequence) -> flo
     return statistics.median(found) if found else None
 
 
+CYCLE_MIN_RUN_S = 600.0  # a shorter run of a connected appliance is not a cycle
+
+
+def _halves(a0: float, a1: float, b0: float, b1: float) -> bool:
+    """Whether two spans overlap by half of the shorter."""
+    return min(a1, b1) - max(a0, b0) > 0.5 * min(a1 - a0, b1 - b0)
+
+
+def state_runs(
+    states: Sequence[tuple[float, str]], on_state: str, start: float, end: float
+) -> tuple[list[tuple[float, float]], list[tuple[float, float]]]:
+    """``(runs, covered)`` of a connected appliance's operation state within
+    ``[start, end)``: the periods in ``on_state`` of at least
+    ``CYCLE_MIN_RUN_S`` that start in it, and the periods its state was known."""
+    states = sorted(states)
+    runs = [
+        (a, b)
+        for a, b in state_intervals(states, (on_state,), end + 6 * 3600.0)
+        if start <= a < end and b - a >= CYCLE_MIN_RUN_S
+    ]
+    covered: list[tuple[float, float]] = []
+    for (t, v), nxt in zip(states, [*states[1:], (end, "")], strict=True):
+        a, b = max(t, start), min(nxt[0], end)
+        if b > a and v not in UNAVAILABLE:
+            if covered and covered[-1][1] >= a:
+                covered[-1] = (covered[-1][0], b)
+            else:
+                covered.append((a, b))
+    return runs, covered
+
+
+def _residual(reports: Mapping[str, Mapping]) -> list[tuple[float, float]]:
+    """The residual load of the reports' curves: the house without its
+    sub-meters, estimates and switched loads."""
+    return sorted(
+        {
+            (r["t"], r["house"] - r["submetered"] - r["estimated"] - sum(r["known"].values()))
+            for rep in reports.values()
+            for r in rep.get("curve") or []
+            if r.get("house") is not None
+        }
+    )
+
+
+def cycle_score(
+    entity: str,
+    on_state: str,
+    hist: Mapping[str, Sequence[tuple[float, str]]],
+    days,
+    reports: Mapping[str, Mapping],
+    registry: Mapping,
+    reanalyse,
+) -> dict:
+    """A multi-phase appliance left in the curve, against its operation state
+    (#26): its runs, the candidate cycles that overlap them (by half of the
+    shorter), the ``multiphase`` signatures the registry made of the days,
+    and for each one the days analysed again with it as a validated template
+    (``reanalyse({id: phases})``): its recognised cycles (those found from
+    their heatings alone apart), right when they overlap a run, the runs
+    found, and their energy against what the curve drew above its baseline
+    during those runs (the run mode of #79). The cycles outside the periods
+    the state was known are counted apart (``unverified``)."""
+    runs, covered = [], []
+    for _, start, end in days:
+        r, c = state_runs(hist.get(entity, ()), on_state, start, end)
+        runs += r
+        covered += c
+    cands = [c for rep in reports.values() for c in rep.get("cycles") or []]
+    points = _residual(reports)
+    times = [t for t, _ in points]
+    truth_kwh = {}
+    for a, b in runs:
+        _, segs = measure_run(points, a, b, times=times)
+        truth_kwh[(a, b)] = sum(w * (y - x) for x, y, w in segs) / 3.6e6
+    out_sigs = []
+    for s in registry.get("signatures") or []:
+        if (s.get("kind"), s.get("band")) != MULTIPHASE or not s.get("phases"):
+            continue
+        again = reanalyse({s["id"]: list(s["phases"])})
+        skel = {
+            (c["start"], c.get("template"))
+            for rep in again.values()
+            for c in rep["cycles"]
+            if c.get("skeleton")
+        }
+        found: set = set()
+        right = unverified = heatings = 0
+        kwh = true_kwh = 0.0
+        for rep in again.values():
+            for a in rep["activations"]:
+                if not a.get("multiphase") or a.get("signature") != s["id"]:
+                    continue
+                if not any(_halves(a["start"], a["end"], x, y) for x, y in covered):
+                    unverified += 1
+                    continue
+                heatings += (a["start"], s["id"]) in skel
+                hit = next((r for r in runs if _halves(a["start"], a["end"], *r)), None)
+                if hit is None:
+                    continue
+                right += 1
+                if hit not in found:
+                    found.add(hit)
+                    kwh += a["power_w"] * (a["end"] - a["start"]) / 3.6e6
+                    true_kwh += truth_kwh[hit]
+        detections = right + sum(
+            1
+            for rep in again.values()
+            for a in rep["activations"]
+            if a.get("multiphase")
+            and a.get("signature") == s["id"]
+            and any(_halves(a["start"], a["end"], x, y) for x, y in covered)
+            and not any(_halves(a["start"], a["end"], *r) for r in runs)
+        )
+        out_sigs.append(
+            {
+                "id": s["id"],
+                "count": s.get("count"),
+                "heatings": [
+                    {"offset_s": p["offset_s"], "duration_s": p["duration_s"], "power_w": p["power_w"]}
+                    for p in s["phases"]
+                    if p.get("kind") == "heat"
+                ],
+                "detections": detections,
+                "from_heatings": heatings,
+                "right": right,
+                "unverified": unverified,
+                "found": len(found),
+                "recall": len(found) / len(runs) if runs else None,
+                "precision": right / detections if detections else None,
+                "energy_ratio": kwh / true_kwh if true_kwh else None,
+                "missed": [a for a, b in runs if (a, b) not in found],
+            }
+        )
+    out_sigs.sort(key=lambda x: (-x["found"], -(x["precision"] or 0.0), x["id"]))
+    return {
+        "entity_id": entity,
+        "state": on_state,
+        "runs": len(runs),
+        "candidates_found": sum(any(_halves(c["start"], c["end"], *r) for c in cands) for r in runs),
+        "candidates": len(cands),
+        "signatures": out_sigs,
+    }
+
+
 def _small_signatures(registry: Mapping) -> list[dict]:
     """The signatures of the long small uses (#110), as the result gives them."""
     keys = ("id", "power_w", "duration_s", "count", "days_seen", "energy_kwh")
@@ -894,13 +1039,17 @@ def run(
     truths: Sequence[tuple[str, str]] = (),
     teach: Sequence[tuple[str, str]] = (),
     teach_days: int = 4,
+    cycles: Sequence[tuple[str, str]] = (),
 ) -> dict:
     """Analyse every whole day of ``hist``, then hide each measured device
     of ``config`` (``devices``: only those) on each day and score it.
     ``truths``: ``(entity, name)`` of the plugs that are only the truth
     (appliances left in the curve, #110), scored on the real analysis.
     ``teach``: ``(entity, name)`` of the plugs that teach a small appliance
-    for their first ``teach_days`` days, then go away (#80)."""
+    for their first ``teach_days`` days, then go away (#80). ``cycles``:
+    ``(entity, state)`` of the connected multi-phase appliances whose
+    operation state is only the truth (#26, :func:`cycle_score`); leave them
+    out of ``config``'s switched loads."""
     log = log or (lambda *_: None)
 
     def hour(ts: float) -> int:
@@ -1018,6 +1167,13 @@ def run(
         log(f"{names[entity]}: {d['status']}, {d['found']} of {d['uses']} use(s) found")
 
     # 4. the plugs that are only the truth: the real analysis against their runs
+    def reanalyse(templates: Mapping[str, list]) -> dict[str, dict]:
+        """Every day again, with these templates validated (#26)."""
+        cfg = dataclasses.replace(config, cycle_templates=dict(templates))
+        if ordered:
+            return _in_order(windows, cfg, days, hour, teach=plan)[0]
+        return {day: analyze(windows[day], cfg, start, end, local_hour=hour) for day, start, end in days}
+
     out_truths = []
     for entity, name in truths if config.adaptive_threshold else ():
         pts = [
@@ -1095,6 +1251,11 @@ def run(
             else {}
         ),
         **({"truths": out_truths} if out_truths else {}),
+        **(
+            {"cycles": [cycle_score(e, st, hist, days, reports, registry, reanalyse) for e, st in cycles]}
+            if cycles
+            else {}
+        ),
         **({"taught": [taught_score(t, taught.get(t.entity), days, reports) for t in plan]} if plan else {}),
         "steps_per_day": round(statistics.mean(r["quality"]["steps"] for r in reports.values()), 1)
         if reports
@@ -1300,6 +1461,31 @@ def table(result: Mapping) -> str:
                 )
     for t in result.get("taught") or []:
         lines += ["", *_taught_lines(t)]
+    for c in result.get("cycles") or []:
+        lines += [
+            "",
+            f"multi-phase appliance left in the curve, against its state {c['entity_id']}={c['state']}:",
+            f"  {c['runs']} run(s), {c['candidates_found']} with a candidate cycle"
+            f" ({c['candidates']} candidates)",
+        ]
+        for g in c["signatures"]:
+            heat = ", ".join(
+                f"{_num(h['power_w'], ' W')} {round(h['duration_s'] / 60)} min"
+                f" at +{round(h['offset_s'] / 60)}"
+                for h in g["heatings"]
+            )
+            lines.append(
+                f"  {g['id']:14} ({g['count']} cycles; heatings {heat or 'none'}):"
+                f" found {g['found']}/{c['runs']} ({_pct(g['recall'])}),"
+                f" {g['right']} right of {g['detections']} ({_pct(g['precision'])}),"
+                f" {g['from_heatings']} from the heatings alone,"
+                f" {g['unverified']} where the state was unknown,"
+                f" energy {_pct(g['energy_ratio'])} of the run mode's"
+            )
+            for t in g["missed"]:
+                lines.append(f"    missed: run at {_clock(t)}")
+        if not c["signatures"]:
+            lines.append("  no multi-phase signature in the registry")
     return "\n".join(lines)
 
 
@@ -1577,6 +1763,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         metavar="ENTITY",
         help="reactive power of the grid meter, var (#112; one per phase; needs --adaptive)",
     )
+    ap.add_argument(
+        "--cycle-truth",
+        action="append",
+        default=[],
+        metavar="ENTITY[=STATE]",
+        help="operation state of a multi-phase appliance (default state: run), left in the curve: only the "
+        "truth of its cycles, never declared (#26)",
+    )
     ap.add_argument("--device", action="append", metavar="ENTITY", help="hide only these measured devices")
     ap.add_argument("--tz", help="time zone of the days (default: this machine's)")
     ap.add_argument("--json", help="write the result to this file")
@@ -1596,6 +1790,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.grid:
         ap.error("--grid is required (or --from-report with a report that names the grid meter)")
 
+    cycles = [_pair(s, "run") for s in args.cycle_truth]
+    # an appliance whose state is the truth is not declared to the analysis
+    args.switch = [s for s in args.switch if s.partition("=")[0] not in {e for e, _ in cycles}]
     hist = load(args.history)
     config = build_config(args)
     if not hist.get(config.grid_entity):
@@ -1613,6 +1810,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         truths=truths,
         teach=teach,
         teach_days=args.teach_days,
+        cycles=cycles,
     )
     print(table(result))
     if args.compare:

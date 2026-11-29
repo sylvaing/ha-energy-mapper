@@ -96,12 +96,18 @@ one cycling use too, from its fourth regular burst.
   best declared as a sub-meter; one whose entity tells when it runs (a charging state, a
   compressor sensor) can be declared *variable* (add-on 0.26.0, see *Appliances in Home
   Assistant*);
-- multi-phase appliances (dishwasher, washing machine, dryer): a first version groups their
-  heating and low-power phases into **cycles** and proposes each recurring programme as one
+- multi-phase appliances (dishwasher, washing machine, dryer): their heating and low-power
+  phases are grouped into **cycles**, and each recurring programme is proposed as one
   *multi-phase cycle* signature ("Cycle with 2 kW heating, ~1 h 30", with its phases); once
-  you name it, its cycles are counted as one use, low-power phases included. Two appliances
-  running at once, or a low load next to a cycle (a TV), still blur it, and one appliance can
-  give several such signatures (one per programme)
+  you name it, its cycles are counted as one use, low-power phases included. Since add-on
+  0.27.0 a programme whose low phases the curve does not show (a dishwasher's pump of a few
+  tens of watts between two heatings) is learned from its heatings and the delay between
+  them, and recognised even when another appliance runs between its heatings: on the
+  reference installation, its dishwasher's eco programme is proposed from the curve alone and,
+  once named, 6 of its 10 cycles are found (against its Home Connect state), with their
+  energy within a few percent. A cycle whose heatings straddle midnight, a heating mixed with
+  another load, and a heat-pump dryer (no heating phase: follow its state instead) are not
+  recognised, and one appliance can give several such signatures (one per programme)
   ([#26](https://github.com/sylvaing/ha-energy-mapper/issues/26));
 - events shorter than two meter readings, and several appliances of similar size switching
   at the same moment (some pairings are then wrong).
@@ -631,7 +637,8 @@ use synthetic households only; real recorder extracts stay outside the repositor
 `tools/replay_csv.py`). `tools/benchmark.py` measures the engine on such an extract, with the
 sub-meters as ground truth: run it before and after a change of the engine. It scores each
 measured device through the signature registry and, without it, by the uses of similar power
-that cover its runs.
+that cover its runs. `--cycle-truth ENTITY=STATE` scores the multi-phase cycles against a
+connected appliance's operation state, the appliance left in the curve.
 
 Layout: `energy_mapper/` is the add-on (with the engine library `app/nilm_core/`, standard
 library only), `custom_components/energy_mapper/` the integration, `frontend/` the panel
@@ -778,13 +785,20 @@ quatrième rafale régulière.
   sous-compteur ; celle dont une entité dit quand elle fonctionne (un état de charge, un
   capteur de compresseur) peut être déclarée *variable* (add-on 0.26.0, voir *Les appareils
   dans Home Assistant*) ;
-- les appareils à plusieurs phases (lave-vaisselle, lave-linge, sèche-linge) : une première
-  version regroupe leurs phases de chauffe et de faible puissance en **cycles** et propose
-  chaque programme récurrent comme une seule signature *cycle à plusieurs phases* (« Cycle
-  avec chauffe de 2 kW, ~1 h 30 », avec ses phases) ; une fois nommée, ses cycles comptent
-  pour une seule utilisation, phases de faible puissance comprises. Deux appareils en même
-  temps, ou une petite charge à côté d'un cycle (une télévision), le brouillent encore, et un
-  appareil peut donner plusieurs signatures de ce type (une par programme)
+- les appareils à plusieurs phases (lave-vaisselle, lave-linge, sèche-linge) : leurs phases
+  de chauffe et de faible puissance sont regroupées en **cycles**, et chaque programme
+  récurrent est proposé comme une seule signature *cycle à plusieurs phases* (« Cycle avec
+  chauffe de 2 kW, ~1 h 30 », avec ses phases) ; une fois nommée, ses cycles comptent pour une
+  seule utilisation, phases de faible puissance comprises. Depuis l'add-on 0.27.0, un
+  programme dont la courbe ne montre pas les phases basses (la pompe de quelques dizaines de
+  watts d'un lave-vaisselle entre deux chauffes) est appris par ses chauffes et le délai entre
+  elles, et reconnu même quand un autre appareil tourne entre ses chauffes : sur l'installation
+  de référence, le programme éco du lave-vaisselle est proposé à partir de la courbe seule et,
+  une fois nommé, 6 de ses 10 cycles sont trouvés (comparés à son état Home Connect), avec leur
+  énergie à quelques pour cent près. Un cycle dont les chauffes encadrent minuit, une chauffe
+  mêlée à une autre charge et un sèche-linge à pompe à chaleur (sans chauffe : suivez plutôt
+  son état) ne sont pas reconnus, et un appareil peut donner plusieurs signatures de ce type
+  (une par programme)
   ([#26](https://github.com/sylvaing/ha-energy-mapper/issues/26)) ;
 - les événements plus courts que deux mesures du compteur, et plusieurs appareils de
   puissance voisine qui basculent au même moment (certaines associations sont alors fausses).
@@ -1366,7 +1380,9 @@ banc de développement du panneau n'utilisent que des foyers synthétiques.
 `tools/benchmark.py` mesure le moteur sur un extrait réel gardé hors du dépôt, avec les
 sous-compteurs comme vérité : à lancer avant et après un changement du moteur. Il note chaque
 appareil mesuré à travers le registre des signatures et, sans lui, par les usages de puissance
-voisine qui recouvrent ses utilisations. Les commandes de
+voisine qui recouvrent ses utilisations. `--cycle-truth ENTITÉ=ÉTAT` note les cycles à
+plusieurs phases contre l'état de fonctionnement d'un appareil connecté, laissé dans la
+courbe. Les commandes de
 test (unittest pour le moteur, pytest pour l'intégration, npm pour le panneau, ruff) et le
 fonctionnement des *pull requests* sont décrits dans la section
 [Contributing](#contributing). Code, commentaires et commits en anglais.

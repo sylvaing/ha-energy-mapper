@@ -871,16 +871,26 @@ light version (standard library, deterministic, a few ms per day) groups them:
 1. **Candidate cycles** (`find_cycles`). Per minute, the residual load minus the base, the
    switched loads and the activations longer than 2.5 h (a water heater) is *active* from
    `low_w` (50 W): a local threshold far below the step threshold. Active minutes with pauses
-   shorter than `max_gap_s` (10 min) form segments. A segment is a candidate when it contains a
-   heating-like activation (steady, at least 1 kW, 5 min to 2 h), once bounded to 20 min before
-   its first heating and 100 min after its last (a TV or a fridge next to it must not stretch it
-   for hours), lasts 30 min to 4 h, has at least 10 min of activity outside its heating phases
-   and at least one heating phase. Its *members* are the activations inside it that can be one
-   of its phases (not a cycling session such as a hob, not a short burst of heating power such
-   as a kettle). Its own power, minute by minute, is the load minus the base, the switched loads
-   and every non-member activation. A burst series (§ 4.5) is a cycling activation, so never a
-   member; its bursts (under 5 minutes) were not heating phases before either, and only its
-   on-periods are taken out of the cycle's power.
+   shorter than `max_gap_s` (10 min) form segments. The heating-like activations (steady, at
+   least 1 kW, 5 min to 2 h, not a kettle) are chained (add-on 0.23.0+): one joins the chain of
+   the one before when its power is within `bridge_tol` (15 %) of it and it starts at most
+   `bridge_s` (2 h 30) after its end, **whatever runs between them**: a dishwasher's pump of a
+   few tens of watts is often under the noise of the curve or mixed with the evening's loads,
+   and its two heatings would otherwise be two candidates, or none. A candidate is looked for
+   around each chain: from 20 min before its first heating to 100 min after its last (a TV or
+   a fridge next to it must not stretch it for hours), within the segments of activity of its
+   first and last heating, and before the next chain's window. Its *members* are the
+   activations inside it that can be one of its phases (not a cycling session such as a hob,
+   not a short burst of heating power such as a kettle). Its own power, minute by minute, is
+   the load minus the base, the switched loads, every non-member activation and the **load
+   around it** (the lower of the medians of `local_base_s`, 20 min, before and after it, at
+   least 0; add-on 0.23.0+: the evening's lights are no longer in it), and it is trimmed to
+   its first and last minute from `low_w`. It is kept when it lasts 30 min to 4 h and has
+   either at least 10 min of activity outside its heating phases or two heatings apart (the
+   activity between them may be under the noise), and at least one heating phase. A burst
+   series (§ 4.5) is a cycling activation, so never a member; its bursts (under 5 minutes)
+   were not heating phases before either, and only its on-periods are taken out of the
+   cycle's power.
 2. **Phases** (`segment`). Each minute is classified (heat from 800 W, motor from 50 W, idle),
    smoothed with a median of three, split into runs; runs shorter than 5 min are merged into
    the neighbour of the closest mean power. Idle runs are not phases. A phase is
@@ -892,37 +902,109 @@ light version (standard library, deterministic, a few ms per day) groups them:
    their weight. A pair costs `|log2 power ratio| + 0.5 |log2 duration ratio| + 2 x the
    difference of their positions in the cycle` (capped at 3): the second heating of a
    dishwasher is not the single one of a washing machine. Plus `0.5 |log2|` of the energy ratio
-   and `0.25 |log2|` of the span ratio.
+   and `0.25 |log2|` of the span ratio. Or, when it is smaller (add-on 0.23.0+), the
+   **skeleton distance** (`skeleton_distance`): two cycles with the same number of heating
+   phases, 2 to 4 (a heater cycling on its thermostat is no skeleton), compared on those
+   alone: per heating, weighed by its share of the heating energy, `|log2 power ratio| +
+   0.5 |log2 duration ratio|`, plus for the second and next ones half the gap between their
+   delays from the first heating in tolerances (`skeleton_tol_s`, 10 min, or `skeleton_tol`,
+   10 % of the delay, the larger), capped at 3. On the reference installation the eco
+   programme heats twice, the second heating 93 ± 2 minutes after the first, in every cycle,
+   while what the curve shows between them changes with the evening: the DTW distance between
+   two of its cycles was 0.55 to 1.3, the skeleton distance is 0.08 to 0.35.
 4. **Templates** (registry, § 4.8). Deterministic leader clustering with medoids (in start
    order, a candidate joins the nearest medoid within the distance or starts a cluster; medoids
    recomputed, three passes). The template is the medoid's phases, each one's power, duration
-   and offset replaced by the weighted medians over the members' phases aligned to it.
+   and offset replaced by the weighted medians over the members' phases aligned to it; the
+   offsets are counted from the first heating (add-on 0.23.0+: a candidate may start at its
+   first heating, its first low phase under the noise, or minutes before it, and the median of
+   raw offsets put the eco programme's second heating 71 minutes after the first instead of 93).
 5. **Attribution** (`attribute`, in `analyze()`). `AnalysisConfig.cycle_templates` holds the
    templates of the `multiphase` signatures the user **validated** (named by an appliance, or
    validated in the review; `registry.cycle_templates`), so that nothing moves before the user
    agreed. A candidate within `match_distance` (0.6) of a template, trimmed to the phases the
-   template aligns, becomes one `CycleActivation` of that signature (its exact per-minute power;
-   `power_w` its mean power) and replaces its member activations: the heating phases no longer
-   count for their steady signatures, and the low-power phases leave *other*. The curve, the
-   peaks, the hourly statistics (`Matcher` returns the template id of a `multiphase`
-   activation) and the daily signatures (kind `multiphase`) use it like any activation.
+   template aligns, becomes one `CycleActivation` of that signature and replaces its member
+   activations: the heating phases no longer count for their steady signatures, and the
+   low-power phases leave *other*. Its power minute by minute is the candidate's, **capped by
+   the template** outside its heating members (add-on 0.23.0+, `capped`): at most `low_cap`
+   (1.5) times the template's phase there (0 outside the template; during a heating member,
+   1.5 times the template's median low phase, its pump), the template's first heating aligned
+   with the cycle's. The loads that run beside it are no longer counted in it. `power_w` is its
+   mean power. The curve, the peaks, the hourly statistics (`Matcher` returns the template id
+   of a `multiphase` activation) and the daily signatures (kind `multiphase`) use it like any
+   activation.
+6. **Recognition from the heatings** (`find_skeletons`, add-on 0.23.0+), after the
+   attribution, for the validated templates with a skeleton: among the day's activations not
+   in a recognised cycle, a heating-like one (steady, from 800 W, at most 2 h) that fits the
+   template's first heating (power within `skeleton_power_tol`, 15 %: a heating element has
+   one power; duration within `skeleton_duration`, 0.5 to 2 times), and for each next heating
+   one that fits it and starts where the template puts it (within 10 min or 10 % of its
+   delay), at a skeleton distance within `match_distance`. The nearest first, never two on one
+   activation, never where a cycle was already recognised. The cycle spans the template from
+   its first heating; its members are its heatings and the heating fragment just before or
+   after one (a heating that starts with a 1 kW step for a few minutes), not a kettle boiled
+   during it; its power is theirs plus what the load draws above the load around the cycle,
+   capped by the template as above. The loads between its heatings (another appliance's
+   heating, an oven) keep their own activations. It is reported among `cycles` with
+   `skeleton: true`, and absorbed like the others. Without a validated template the reports
+   are those of before, except the list of candidate cycles.
 
 **Evaluation** on synthetic cycles (`tests/test_cycles.py`, `--eval`: a dishwasher, a washing
 machine and a tumble dryer on about half of the days each, random phase durations and powers,
 the motor in bursts, noise, a fridge, kettles, an oven, a hob, a water heater and a TV; 60 days,
-three seeds, every learned template used): precision 0.84–0.89, recall 0.62–0.64 of all the
-cycles and 0.74–0.83 of the cycles that do not overlap another appliance's; median energy error
-per recognised cycle 3–10 % (biased upwards by 2–12 %: low loads running during the cycle), and
-1–3 % on the heating phases. The false positives are almost all a recurring "oven + fridge"
-pattern, which the user would not validate. Cost: about 3 ms per day for the candidates, and
-under 1 s for the registry's clustering of 200 days (345 candidates) on amd64.
+every learned template used). Seed 7, before and after add-on 0.23.0: precision 0.85 and 0.85,
+recall 0.63 and 0.71 of all the cycles (0.83 and 0.83 of the cycles that do not overlap another
+appliance's: the gain is on the overlapping ones, recognised from their heatings), median
+energy error per recognised cycle 7 / 3 / 9 % and 5 / 2 / 5 % (dishwasher / dryer / washing
+machine; biased upwards by 8 / 7 / 12 % and 5 / 1 / 6 %), 1–3 % on the heating phases. The
+false positives are almost all a recurring "oven + fridge" pattern, which the user would not
+validate. Cost: about 3 ms per day for the candidates, and under 1 s for the registry's
+clustering of 200 days on amd64.
 
-**Left for later**: subsequence matching (a candidate that holds two appliances run back to
-back, or a cycle followed by a TV), a local base (a fridge or a TV next to a cycle is counted in
-it), merging the templates of one appliance's programmes, a phase timeline in the panel, an
-evaluation on real ground truth (Home Connect appliances; smart plugs can now measure it, § 4.10
-and § 8.6) with the CPU and memory cost on aarch64, and comparing with the other leads of #26 (hidden semi-Markov models,
-deep-learning NILM).
+An **eco programme** (`tests/test_cycles_skeleton.py`, `--eval`): a pump of 25–45 W, two
+heatings of about 2 kW, the second 90–96 minutes after the first, a drying that draws nothing,
+on seven days out of ten at random hours, with the loads above and a busy evening (television,
+lights, a computer). 20 days, seeds 3 to 6, every learned template used:
+
+| | before (add-on 0.22.0) | after |
+|---|---|---|
+| Templates learned | 1–2 | 1 |
+| Recall | 17–47 % | 100 % |
+| Precision | 29–100 % | 100 % |
+| Median energy error per cycle | 43–136 % | 7–15 % (biased upwards by 9–27 %: the fridge and the evening's loads during its low phases are in its template) |
+
+**On real ground truth** (reference installation, 15 days, `tools/benchmark.py
+--cycle-truth`, § 8.11): a dishwasher whose Home Connect operation state is the truth, **not
+declared** to the analysis (as for anyone without it), the add-on's configuration
+(`--from-report`, night threshold 150 W, adaptive threshold, cold appliances). It ran 10
+times: 8 times an eco programme (about 3 h 30), once a programme with three heatings, once a
+short one (1 h 15).
+
+| | before (add-on 0.22.0) | after |
+|---|---|---|
+| Runs with a candidate overlapping them by half | 4 of 10 | 9 of 10 |
+| `multiphase` signature proposed | none | `cycle-2200w`, from 5 eco cycles: 2.18 kW 14 min, then 2.09 kW 11 min 94 min later |
+| Once validated: runs found | – | 6 of 10 (4 from candidates, 2 from their heatings alone) |
+| Detections where the state was known, right | – | 6 of 7 |
+| Energy of the cycles found against the run mode's measure (§ 4.10) | – | 96 % |
+
+Learned from the first 8 days only (3 eco cycles), the template finds the same runs on the 7
+days after. The detection that is not the dishwasher (a pair of 2 kW heatings 86 minutes apart
+on a morning) is at a distance of 0.55, near the limit; two more fall where the state was
+unavailable and cannot be judged. The four runs missed: the one whose second heating is after
+midnight (the day is analysed up to midnight, its candidate holds one heating), two whose
+heatings run with other loads (a 2.75 kW step that is the heating plus something else;
+heatings the step detector did not pair at all on a busy afternoon), and the short programme, of which there is one example. The heat-pump dryer of
+the installation has no heating phase (about 450 W for an hour and a half): it is no
+multi-phase cycle in this sense, and its state followed in run mode (§ 4.10, #79) is the way
+to count it. Without a validated template, the 15 daily reports are those of add-on 0.22.0,
+byte for byte, except their list of candidate cycles.
+
+**Left for later**: subsequence matching (two appliances run back to back in one candidate),
+the low phases of a template learned among other loads (the energy above), the cycles cut by
+midnight, merging the templates of one appliance's programmes, a phase timeline in the
+panel, the CPU and memory cost on aarch64, and comparing with the other leads of #26 (hidden
+semi-Markov models, deep-learning NILM).
 
 ### 4.10 Ground truth from a measured device (`groundtruth.py`, #14)
 
@@ -2270,7 +2352,7 @@ summary with `curve: []` and `curve_pruned: true`.
 | `small_uses` | Only with the noise-adaptive threshold (add-on 0.17.0+, § 4.2): the uses under the fixed thresholds, `{start, end, power_w, on_w, off_w}` (`on_w` / `off_w`: the size of its two steps). Kept apart: never in `activations`, `signatures`, the curve's breakdown nor the registry. A long one (add-on 0.19.0+, § 4.14) adds `long: true`, `how: detected\|completed`, `on` and `off` (`detected\|level`); the registry reads those, and once they are a signature of kind `small` its uses are activations instead |
 | `cold` | Only with the cold appliances (add-on 0.18.0+, § 4.13): per appliance `{id, on_w, off_w, power_w, on_s, on_modes_s, run_s, pause_s, period_s, duty, learned_cycles, cycles: [{start, end, how: detected\|completed\|placed\|filled}], counts, estimated: [{start, end, power_w}], energy_kwh, estimated_kwh, model?, registry_id}`; `estimated_kwh` is the part of `energy_kwh` estimated from the duty where the appliance was not followed |
 | `reactive_var` | Only with the reactive power (add-on 0.20.0+, § 4.15), on a small use, an activation made of two steps, a cold appliance, where it was measured: the reactive power of the load, var. `quality.reactive`: `{source: power_factor\|reactive_power, usable, reason?, resolution, sign_readings?, sign_against?, steps, low_steps}` |
-| `cycles` | Candidate multi-phase cycles (add-on 0.10.0+): `{start, end, power_w (heating), energy_kwh, phases: [{kind: heat\|motor, offset_s, duration_s, power_w}], members, template, distance}` |
+| `cycles` | Candidate multi-phase cycles (add-on 0.10.0+): `{start, end, power_w (heating), energy_kwh, phases: [{kind: heat\|motor, offset_s, duration_s, power_w}], members, template, distance}`; a cycle a validated template found from its heatings alone (add-on 0.27.0+, § 4.9) adds `skeleton: true` |
 | `signatures` | Daily signatures: `{id, kind, band, power_w, count, duration_s, energy_kwh, hours, on_s, period_s, duty, examples, registry_id}`, and `phases` for kind `multiphase`; a cold appliance (add-on 0.18.0+) is one of kind `cold` with `estimated_kwh`; the long small uses of a known signature (add-on 0.19.0+) make one of kind `small`; the blocks of variable power (add-on 0.25.0+) make some of kind and band `variable`, with `duty` |
 | `quality` | `{samples, steps, submeters, pv_unknown_s, max_gap_s, compute_s}`; `steps` leaves out those the sub-meters' reports made, and `submeters` (add-on 0.16.0+, § 4.12) lists, per sub-meter that measures and has something to say, `{entity_id, name, explained_steps, changes, located, lag_s, lag_min_s, lag_max_s}`; with a PV meter (add-on 0.16.0+, § 4.2) `solar_held` (samples set aside by the solar doubt) and `solar_interval_s` (how long the solar meter takes to tell a change, `null` when not measured); `meters` (add-on 0.17.0+, § 4.2 and 8.11): `{grid: {median_s, p90_s}, solar: {median_s, p90_s} \| null, window_s, noise_w: {no_solar, solar}, visible_w}`, the meters' reporting intervals, the detector's window, the noise of the residual load apart from and during the solar hours, and the smallest step the curve can show; with the noise-adaptive threshold, `low_steps` (the steps kept under the fixed thresholds) |
 | `ground_truth` | Only while an appliance learns from a sensor (add-on 0.11.0+, § 8.6): `[{key, entity_id, runs: [{start, end, energy_kwh, power_w, max_w, kind, duty, on_s?, period_s?, phases?}], covered: [[start, end]], covered_s, energy_kwh}]`; from a connected appliance (0.14.0+) also `mode: "state"`, `program_recorded?`, and per run `source: "state"`, `baseline_w`, `program?`, `counter_kwh?`, `named_phases?` For a small appliance (add-on 0.22.0+, § 4.16), each run also has `house` (`{start, end, plug_w, on_w?, off_w?, on_var?, off_var?, rise_w?, fall_w?}`: what the house curve showed of it), and the entry has `detections` (`[{start, end, power_w, on_w, off_w, how, on, off, reactive_var?}]`) once a template learned from the days before was rehearsed on that day. |
@@ -3609,6 +3691,18 @@ after.
   that power, or false uses). The signature of kind `small` of that power is given. With `--adaptive` the days are analysed
   in order, as with `--cold`: a long small use that came back is a signature, and its uses
   are activations from the next day (`small`, `long_small_uses_per_day`, the `small` share).
+- **A multi-phase appliance's state as the truth** (`--cycle-truth ENTITY[=STATE]`, state `run`
+  by default; #26, § 4.9). A connected washing machine, dryer or dishwasher whose operation
+  state says when it runs is **not** declared to the analysis (it is removed from the switched
+  loads `--from-report` gives): it stays in the curve, as for anyone without it, and its
+  runs (at least 10 minutes in that state) are only the truth (`cycle_score`, `cycles[]` in the
+  result). The result gives the runs that a candidate cycle overlaps by half of the shorter,
+  then for each `multiphase` signature of the registry the days analysed **again** with it as
+  a validated template: its recognised cycles where the state was known (right when one
+  overlaps a run by half of the shorter; `from_heatings`: those found from their heatings
+  alone), those where it was not (`unverified`), the runs found, those missed, and the energy
+  of the cycles found against what the curve drew above its baseline during their runs (the
+  run mode of § 4.10).
 - **A plug that teaches, then goes away** (`--teach ENTITY[=NAME]`, `--teach-days N`, with
   `--adaptive`; #80, § 4.16): the held-out replay of what a user does. For the first `N`
   days its plug reported (4 by default) the days are analysed as the add-on analyses them
@@ -3639,7 +3733,9 @@ after.
 
 Tests (`tests/test_benchmark.py`, synthetic): a water heater is found again on each day, a
 100 W fridge is `below_threshold` with its 96 uses and found again with a 60 W threshold, a
-plug with nothing on it is `no_use`; the meters' figures; the command line.
+plug with nothing on it is `no_use`; the meters' figures; the command line; an eco dishwasher
+left in the curve whose state is the truth (its programme learned, 4 or more of its 5 runs
+found, every detection right, the run of a day without state unverified).
 
 ## 9. Settings and precedence
 
@@ -3756,10 +3852,12 @@ cannot be read).
   when another load of its power stops while it is on, when both its steps are hidden, or
   when its off comes in several steps; two appliances of the same power are one signature). Its
   noise is that of the last 30 minutes: when the curve gets noisy at once, the threshold
-  takes a quarter of an hour to follow. Multi-phase appliances (§ 4.9): two appliances running at once
-  or back to back make one candidate, a low load next to a cycle is counted in it, one
-  appliance can give one signature per programme, and recognised cycles only absorb their
-  activations once the user validated the signature.
+  takes a quarter of an hour to follow. Multi-phase appliances (§ 4.9): two appliances back to
+  back can make one candidate, the low phases of a template learned among other loads hold
+  some of them (its recognised cycles are capped by it), a cycle whose heatings straddle
+  midnight is not recognised, one appliance can give one signature per programme, a
+  heat-pump dryer (no heating phase) is no multi-phase cycle, and recognised cycles only
+  absorb their activations once the user validated the signature.
 - Cold appliances (§ 4.13): nightly only (nothing in the live view); two appliances with the
   same on-step and off-step (within 12 %) are one group at most, and usually none; a compressor
   above the fixed thresholds is an ordinary signature, one whose period exceeds 2 hours or with

@@ -237,3 +237,50 @@ class CommandLineTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+STATE = "sensor.dishwasher_status"
+
+
+class CycleTruthTest(unittest.TestCase):
+    """A dishwasher's operation state as the truth of its cycles (#26): the
+    appliance is left in the curve, its eco programme learned from the
+    curve and scored against the state once validated."""
+
+    @classmethod
+    def setUpClass(cls):
+        import random
+
+        from synth_cycles import eco_dishwasher
+
+        rnd = random.Random(8)
+        first, last = DAY0 - DAY, DAY0 + 6 * DAY + 6 * HOUR
+        cycles = [eco_dishwasher(DAY0 + i * DAY + rnd.uniform(9, 15) * HOUR, rnd) for i in range(-1, 6)]
+        house = House(base_w=250, loads=[Cycling(first, last, 100, 15 * 60, 30 * 60), *cycles], noise_w=10)
+        hist = house.histories(first, last)
+        states = [(first, "ready")]
+        for c in cycles[:-1]:
+            states += [(c.start, "run"), (c.end + 50 * 60, "finished")]
+        # the state is unknown on the last day: its cycle is not counted
+        states += [(DAY0 + 5 * DAY, "unavailable"), (DAY0 + 6 * DAY, "ready")]
+        hist[STATE] = states
+        cls.result = benchmark.run(hist, AnalysisConfig(grid_entity=GRID), TZ, cycles=[(STATE, "run")])
+
+    def test_learned_and_scored(self):
+        (c,) = self.result["cycles"]
+        self.assertEqual((c["entity_id"], c["state"], c["runs"]), (STATE, "run", 5))
+        self.assertGreaterEqual(c["candidates_found"], 4)
+        g = c["signatures"][0]
+        self.assertEqual(len(g["heatings"]), 2)
+        self.assertGreaterEqual(g["found"], 4)
+        self.assertEqual(g["precision"], 1.0)
+        self.assertEqual(g["unverified"], 1)
+        self.assertLess(abs(g["energy_ratio"] - 1.0), 0.25)
+        self.assertIn("multi-phase appliance left in the curve", benchmark.table(self.result))
+
+    def test_state_runs(self):
+        states = [(0.0, "ready"), (100.0, "run"), (400.0, "ready"), (1000.0, "run"), (5000.0, "ready")]
+        states.append((5500.0, "unavailable"))
+        runs, covered = benchmark.state_runs(states, "run", 0.0, 6000.0)
+        self.assertEqual(runs, [(1000.0, 5000.0)])  # the short run is not a cycle
+        self.assertEqual(covered, [(0.0, 5500.0)])
