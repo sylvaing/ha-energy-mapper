@@ -169,3 +169,61 @@ def label(entry: Mapping[str, Any], names: Mapping[str, str]) -> str:
     friendly name of its sensor, else its statistic id."""
     stat = str(stat_of(entry) or "")
     return str(entry.get("name") or names.get(stat) or stat)
+
+
+# -- "Add to the Energy dashboard" (#108) -----------------------------------
+# An appliance found from its signature alone (a fridge's cold cycles, a
+# pump) is tracked by nothing in the dashboard: there is nothing to replace,
+# so its statistic is appended as a new individual device.
+
+
+def add(
+    devices: list[Mapping[str, Any]], stat: str, included_in_stat: str | None = None
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """``device_consumption`` with ``stat`` appended, every other entry
+    untouched, and the record kept for *Remove* (``{"statistic_id",
+    "included_in_stat"}``).
+
+    The new entry has no ``name`` (the statistic's own, the appliance's,
+    follows renames) and no ``stat_rate``. ``included_in_stat``: a device of
+    the dashboard whose meter already counts the appliance (a sub-meter of
+    its circuit), so the dashboard shows it inside that device instead of
+    counting it twice. Refused (:class:`TakeoverError`) when ``stat`` is
+    already in the dashboard (``already_tracked``), is not one of ours
+    (``invalid_format``), or when the parent is not a device of the
+    dashboard (``not_found``)."""
+    if not is_own(stat):
+        raise TakeoverError("invalid_format", f"{stat} is not an Energy Mapper statistic")
+    if in_dashboard(devices, stat):
+        raise TakeoverError("already_tracked", f"{stat} is already in the Energy dashboard")
+    if included_in_stat is not None and not any(
+        stat_of(d) == included_in_stat and not is_own(stat_of(d)) for d in devices
+    ):
+        raise TakeoverError(
+            "not_found", f"{included_in_stat} is not an individual device of the Energy dashboard"
+        )
+    new: dict[str, Any] = {"stat_consumption": stat}
+    if included_in_stat:
+        new["included_in_stat"] = included_in_stat
+    return [*(dict(d) for d in devices), new], {"statistic_id": stat, "included_in_stat": included_in_stat}
+
+
+def remove(devices: list[Mapping[str, Any]], stat: str) -> list[dict[str, Any]]:
+    """``device_consumption`` without the entry of ``stat``, every other entry
+    untouched except the devices nested in it, which are nested in its own
+    parent (or top level) as :func:`restore` does. Nothing to remove (the
+    entry was removed by hand) leaves the list as it is."""
+    entry = next((d for d in devices if stat_of(d) == stat), None)
+    parent = entry.get("included_in_stat") if entry else None
+    out: list[dict[str, Any]] = []
+    for d in devices:
+        if stat_of(d) == stat:
+            continue
+        d = dict(d)
+        if d.get("included_in_stat") == stat:
+            if parent:
+                d["included_in_stat"] = parent
+            else:
+                d.pop("included_in_stat", None)
+        out.append(d)
+    return out

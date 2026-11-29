@@ -62,7 +62,17 @@ from .statistics import (
     hourly_values,
 )
 from .statistics import async_merge as async_merge_statistics
-from .takeover import TakeoverError, in_dashboard, label, pickable, restore, suggestion, take_over
+from .takeover import (
+    TakeoverError,
+    add,
+    in_dashboard,
+    label,
+    pickable,
+    remove,
+    restore,
+    suggestion,
+    take_over,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -73,6 +83,9 @@ EXCLUDED_KEY = "excluded_switched_loads"
 # Repairs issue offering to restore the device an appliance took over in the
 # Energy dashboard, once that appliance is deleted (#13)
 ISSUE_TAKEOVER_PREFIX = "takeover_removed_"
+# Repairs issue offering to remove the entry of an appliance the panel added
+# to the Energy dashboard (#108) once the appliance is deleted
+ISSUE_ADDED_PREFIX = "added_removed_"
 
 
 class ReviewError(Exception):
@@ -179,6 +192,10 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # appliance key -> the Energy dashboard device its statistic replaced
         # (#13): {"statistic_id", "replaced", "children", "name", "at"}
         self.takeovers: dict[str, dict[str, Any]] = {}
+        # appliance key -> its statistic the panel added to the Energy
+        # dashboard as a new device (#108): {"statistic_id",
+        # "included_in_stat", "name", "at"}; *Remove* is offered only for these
+        self.added: dict[str, dict[str, Any]] = {}
         self._energy_lock = asyncio.Lock()
         # appliance key -> its labelled examples found again by the add-on
         # (GET /api/examples, #17); empty without examples or an older add-on
@@ -200,6 +217,11 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for k, v in (data.get("takeovers") or {}).items()
             if isinstance(v, dict) and v.get("replaced")
         }
+        self.added = {
+            k: v
+            for k, v in (data.get("added") or {}).items()
+            if isinstance(v, dict) and v.get("statistic_id")
+        }
         self._known = self.appliances_by_subentry()
         self.appliances = {a.key: a for a in self._known.values()}
         # the Repairs issues of deleted appliances are not persistent
@@ -207,6 +229,9 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for key in self.takeovers:
             if key not in keys:
                 self._async_takeover_issue(key)
+        for key in self.added:
+            if key not in keys:
+                self._async_added_issue(key)
 
     async def _async_save(self) -> None:
         await self._store.async_save(
@@ -218,6 +243,7 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "declared": self.declared,
                 "reimport": sorted(self._reimport),
                 "takeovers": self.takeovers,
+                "added": self.added,
             }
         )
 
@@ -290,6 +316,9 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for a in removed:
             if a.key in self.takeovers and a.key not in {c.key for c in current.values()}:
                 self._async_takeover_issue(a.key)
+            # one the panel added (#108): the entry would point to a cleared statistic
+            if a.key in self.added and a.key not in {c.key for c in current.values()}:
+                self._async_added_issue(a.key)
         for sid, a in current.items():
             old = previous.get(sid)
             if old is not None and old.name != a.name:
@@ -888,7 +917,10 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """For the panel: the individual devices of the Energy dashboard that
         an appliance may take over, and for each appliance with a statistic
         of its own whether that statistic is in the dashboard, which device
-        it took over, and the devices that are probably it."""
+        it took over, and the devices that are probably it; whether it can
+        be added as a new device (``addable``, #108: its statistic is
+        imported, not in the dashboard, and no device is probably it, which
+        would be counted twice) and whether the panel added it (``added``)."""
         manager = await self._async_energy_manager()
         devices = [dict(d) for d in (manager.data or {}).get("device_consumption") or []]
         candidates = pickable(devices)
@@ -898,6 +930,7 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             [*(d["stat_consumption"] for d in candidates), *(r for rs in relays.values() for r in rs)]
         )
         names = self._names(devices)
+        imported = await async_statistic_ids(self.hass)
         out: list[dict[str, Any]] = []
         for a in sorted(appliances, key=lambda a: (a.name.casefold(), a.key)):
             tracked = in_dashboard(devices, a.statistic_id)
@@ -922,6 +955,8 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         else None
                     ),
                     "suggested": suggested,
+                    "addable": not tracked and not suggested and a.statistic_id in imported,
+                    "added": bool(tracked and a.key in self.added),
                 }
             )
         return {
@@ -955,7 +990,9 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             record.update(name=appliance.name, at=dt.datetime.now(dt.UTC).isoformat())
             await manager.async_update({"device_consumption": new_devices})
             self.takeovers[key] = record
+            self.added.pop(key, None)
             ir.async_delete_issue(self.hass, DOMAIN, ISSUE_TAKEOVER_PREFIX + key)
+            ir.async_delete_issue(self.hass, DOMAIN, ISSUE_ADDED_PREFIX + key)
             await self._async_save()
         _LOGGER.info("%s takes over %s in the Energy dashboard", appliance.name, stat_consumption)
         return {"key": key, "statistic_id": appliance.statistic_id, "replaced": record["replaced"]}
@@ -976,6 +1013,69 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self._async_save()
         _LOGGER.info("%s restored in the Energy dashboard", record["replaced"].get("stat_consumption"))
         return {"key": key, "restored": record["replaced"]}
+
+    async def async_add_to_dashboard(self, key: str, included_in_stat: str | None = None) -> dict[str, Any]:
+        """Append the statistic of the appliance ``key`` to the individual
+        devices of the Energy dashboard (#108), every other entry untouched,
+        and remember it for *Remove*. For an appliance nothing in the
+        dashboard tracks yet; the user confirmed it in the panel, warned
+        about double counting."""
+        async with self._energy_lock:
+            appliance = next((a for a in self.appliances_by_subentry().values() if a.key == key), None)
+            if appliance is None:
+                raise TakeoverError("not_found", f"no appliance {key}")
+            if not appliance.estimated:
+                raise TakeoverError("no_statistic", f"{appliance.name} has no statistic of its own")
+            if appliance.statistic_id not in await async_statistic_ids(self.hass):
+                raise TakeoverError("no_statistic", f"{appliance.name}: no hourly energy imported yet")
+            manager = await self._async_energy_manager()
+            devices = list((manager.data or {}).get("device_consumption") or [])
+            new_devices, record = add(devices, appliance.statistic_id, included_in_stat)
+            record.update(name=appliance.name, at=dt.datetime.now(dt.UTC).isoformat())
+            await manager.async_update({"device_consumption": new_devices})
+            self.added[key] = record
+            # a take-over whose entry was removed by hand is over
+            self.takeovers.pop(key, None)
+            ir.async_delete_issue(self.hass, DOMAIN, ISSUE_ADDED_PREFIX + key)
+            ir.async_delete_issue(self.hass, DOMAIN, ISSUE_TAKEOVER_PREFIX + key)
+            await self._async_save()
+        _LOGGER.info("%s added to the Energy dashboard", appliance.name)
+        return {"key": key, "statistic_id": appliance.statistic_id, "included_in_stat": included_in_stat}
+
+    async def async_remove_from_dashboard(self, key: str) -> dict[str, Any]:
+        """Remove the entry the panel added for the appliance ``key`` (#108),
+        and only that one: the devices nested in it go to its own parent.
+        Also the fix of the Repairs issue of a deleted appliance."""
+        async with self._energy_lock:
+            record = self.added.get(key)
+            if record is None:
+                raise TakeoverError("not_found", f"{key} was not added to the Energy dashboard")
+            manager = await self._async_energy_manager()
+            devices = list((manager.data or {}).get("device_consumption") or [])
+            await manager.async_update({"device_consumption": remove(devices, record["statistic_id"])})
+            del self.added[key]
+            ir.async_delete_issue(self.hass, DOMAIN, ISSUE_ADDED_PREFIX + key)
+            await self._async_save()
+        _LOGGER.info("%s removed from the Energy dashboard", record["statistic_id"])
+        return {"key": key, "removed": record["statistic_id"]}
+
+    @callback
+    def _async_added_issue(self, key: str) -> None:
+        """A fixable Repairs issue: the appliance ``key`` the panel added to
+        the Energy dashboard is deleted, its statistic with it; remove its
+        entry?"""
+        record = self.added[key]
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            ISSUE_ADDED_PREFIX + key,
+            is_fixable=True,
+            is_persistent=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="added_removed",
+            translation_placeholders={"name": str(record.get("name") or key)},
+            data={"entry_id": self.config_entry.entry_id, "key": key, "kind": "added"},
+        )
 
     @callback
     def _async_takeover_issue(self, key: str) -> None:

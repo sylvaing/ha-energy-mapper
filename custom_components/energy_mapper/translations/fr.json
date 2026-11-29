@@ -316,6 +316,21 @@
           "nothing_to_restore": "Il n'y a plus rien à remettre."
         }
       }
+    },
+    "added_removed": {
+      "title": "Energy Mapper : retirer {name} du tableau de bord Énergie ?",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Retirer {name} du tableau de bord Énergie",
+            "description": "Energy Mapper avait ajouté l'appareil {name} au tableau de bord Énergie comme appareil individuel. Il a été supprimé, avec sa statistique d'énergie : son entrée dans le tableau de bord Énergie ne compte plus rien. Validez pour retirer cette entrée ; les appareils qui y étaient inclus passent à son parent. Rien d'autre n'est modifié ; ignorez ce problème pour laisser le tableau de bord Énergie tel quel."
+          }
+        },
+        "abort": {
+          "not_loaded": "Energy Mapper n'est pas configuré.",
+          "nothing_to_restore": "Il n'y a plus rien à retirer."
+        }
+      }
     }
   }
 }

@@ -67,8 +67,8 @@ Technical details: [design document](docs/design.md) and the
   become appliances like the switched ones) is the next step of v1;
 - change your configuration or the Energy dashboard on its own: the add-on never calls a
   service, and the integration only adds its own devices, sensors and statistics; the one
-  change it makes to the Energy dashboard, *Take over tracking* (below), waits for your
-  confirmation and can be undone;
+  changes it makes to the Energy dashboard, *Take over tracking* and *Add to the Energy
+  dashboard* (below), wait for your confirmation and can be undone;
 - work in real time for its figures: the analysis runs at night on the previous day. The
   *Live* tab shows the steps as they happen, to label appliances, but the appliances' power
   and on/off entities are not live yet (planned for v2).
@@ -513,7 +513,16 @@ by its switch, or a sensor of the switch's own device), or lets you pick one. Af
 confirm, that device is replaced by the appliance's statistic, at the same place, in one
 change: never both. The Energy dashboard then shows Energy Mapper's figures for the past
 days the statistic covers too. *Undo* puts the former device back. If you delete the
-appliance later, a Repairs issue offers to put the former device back. Live power and
+appliance later, a Repairs issue offers to put the former device back.
+
+When nothing in the Energy dashboard tracks the appliance yet (typically an appliance found
+from its signature alone, such as a fridge), the card offers **Add to the Energy dashboard**
+([#108](https://github.com/sylvaing/ha-energy-mapper/issues/108)): after you confirm, the
+appliance's statistic is added as a new individual device, optionally inside a sub-meter
+whose circuit feeds it; nothing else changes. Add it only if no plug or sub-meter of the
+dashboard already measures this appliance on its own (it would be counted twice; when one is
+probably it, the card proposes *Take over tracking* instead). *Remove* takes that entry out
+again, and deleting the appliance raises a Repairs issue that offers to. Live power and
 on/off states come with real-time detection
 ([#17](https://github.com/sylvaing/ha-energy-mapper/issues/17)).
 
@@ -718,8 +727,9 @@ l'add-on).
   c'est la prochaine étape de la v1 ;
 - modifie pas de lui-même votre configuration ni le tableau Énergie : l'add-on n'appelle
   jamais de service, et l'intégration n'ajoute que ses propres appareils, capteurs et
-  statistiques ; le seul changement qu'elle fait au tableau Énergie, *Prendre en charge le
-  suivi* (plus bas), attend votre confirmation et peut être annulé ;
+  statistiques ; les seuls changements qu'elle fait au tableau Énergie, *Prendre en charge le
+  suivi* et *Ajouter au tableau de bord Énergie* (plus bas), attendent votre confirmation et
+  peuvent être annulés ;
 - fonctionne pas en temps réel pour ses chiffres : l'analyse tourne la nuit sur la veille.
   L'onglet *En direct* montre les marches au moment où elles arrivent, pour étiqueter les
   appareils, mais les entités de puissance et de marche des appareils ne sont pas encore en
@@ -1213,6 +1223,16 @@ Après confirmation, il est remplacé par la statistique de l'appareil, à la m�
 seul changement : jamais les deux. Le tableau Énergie montre alors les chiffres d'Energy
 Mapper aussi pour les jours passés que couvre la statistique. *Rétablir* remet l'ancien. Si
 vous supprimez l'appareil ensuite, un problème dans Réparations propose de remettre l'ancien.
+
+Quand rien dans le tableau Énergie ne suit encore l'appareil (typiquement un appareil trouvé
+par sa seule signature, comme un réfrigérateur), la carte propose **Ajouter au tableau de
+bord Énergie** ([#108](https://github.com/sylvaing/ha-energy-mapper/issues/108)) : après
+confirmation, la statistique de l'appareil est ajoutée comme nouvel appareil individuel,
+éventuellement à l'intérieur d'un sous-compteur dont le circuit l'alimente ; rien d'autre ne
+change. Ne l'ajoutez que si aucune prise ni aucun sous-compteur du tableau ne mesure déjà cet
+appareil seul (il serait compté deux fois ; quand l'un d'eux est probablement lui, la carte
+propose plutôt *Prendre en charge le suivi*). *Retirer* enlève cette entrée, et supprimer
+l'appareil ouvre un problème dans Réparations qui le propose.
 La puissance et l'état de marche en direct viendront avec la détection en temps réel
 ([#17](https://github.com/sylvaing/ha-energy-mapper/issues/17)).
 

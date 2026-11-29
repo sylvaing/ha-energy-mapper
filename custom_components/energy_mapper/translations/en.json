@@ -316,6 +316,21 @@
           "nothing_to_restore": "There is nothing to restore any more."
         }
       }
+    },
+    "added_removed": {
+      "title": "Energy Mapper: remove {name} from the Energy dashboard?",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Remove {name} from the Energy dashboard",
+            "description": "Energy Mapper had added the appliance {name} to the Energy dashboard as an individual device. It was deleted, and its energy statistic with it, so its entry in the Energy dashboard counts nothing any more. Submit to remove that entry; the devices nested in it move to its parent. Nothing else is changed; ignore this issue to leave the Energy dashboard as it is."
+          }
+        },
+        "abort": {
+          "not_loaded": "Energy Mapper is not set up.",
+          "nothing_to_restore": "There is nothing to remove any more."
+        }
+      }
     }
   }
 }

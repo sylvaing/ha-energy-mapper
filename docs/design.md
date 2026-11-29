@@ -2222,9 +2222,11 @@ administrator. Except `status`, `day_stats`, `appliances`, `tracking`, `take_ove
 | `energy_mapper/validate` | `signature_id`, `name`, `entity_id`?, `on_states`? (at most 20) | Creates the appliance (§ 8.3, § 8.4): `{"appliance": {"key", "name", "sources"}}`; admin only |
 | `energy_mapper/merge_signature` | `signature_id`, `appliance` (its key) | Adds the signature as a source of that appliance (§ 8.4): `{"appliance": {"key", "name", "sources"}}`; admin only |
 | `energy_mapper/wait`, `energy_mapper/ignore`, `energy_mapper/restore` | `signature_id` | `POST /api/review`: `{"signature"}`; admin only |
-| `energy_mapper/tracking` | – | `{"devices": [{"stat_consumption", "name", "included_in_stat"}], "appliances": [{"key", "statistic_id", "in_dashboard", "taken_over": {"stat_consumption", "name"} \| null, "suggested": [{"stat_consumption", "reason"}]}]}` (§ 8.5); answered by the integration alone; admin only. Integration 0.8.0+ |
+| `energy_mapper/tracking` | – | `{"devices": [{"stat_consumption", "name", "included_in_stat"}], "appliances": [{"key", "statistic_id", "in_dashboard", "taken_over": {"stat_consumption", "name"} \| null, "suggested": [{"stat_consumption", "reason"}], "addable", "added"}]}` (§ 8.5; `addable`/`added` integration 0.20.0+); answered by the integration alone; admin only. Integration 0.8.0+ |
 | `energy_mapper/take_over` | `appliance` (key), `stat_consumption` | Replaces that individual device of the Energy dashboard by the appliance's statistic (§ 8.5): `{"key", "statistic_id", "replaced"}`; admin only |
 | `energy_mapper/undo_take_over` | `appliance` (key) | Puts the replaced device back: `{"key", "restored"}`; admin only |
+| `energy_mapper/add_to_dashboard` | `appliance` (key), `included_in_stat`? | Appends the appliance's statistic as a new individual device (§ 8.5, #108): `{"key", "statistic_id", "included_in_stat"}`; errors `already_tracked`, `no_statistic`, `not_found`; admin only. Integration 0.20.0+ |
+| `energy_mapper/remove_from_dashboard` | `appliance` (key) | Removes the entry the panel added: `{"key", "removed"}`; `not_found` for an entry it did not add; admin only |
 | `energy_mapper/teaching` | – | `GET /api/teaching` and `"supported"` (false for an add-on before 0.11.0: `{"supported": false, "teachers": []}`), for every user (§ 8.6). Integration 0.9.0+ |
 | `energy_mapper/teach` | `appliance` (key) or `name` (a new appliance, #79), `entity_id`, `mode` (`power` default: a power sensor; `state`: a connected appliance's operation state, #79), and for `state`: `on_states`, `phase_entity`?, `energy_entity`?, `program_entity`?, `track` (a new appliance also tracked by its state) | Starts learning: `{"key", "name", "sources", "teacher"}`; admin only |
 | `energy_mapper/stop_teaching` | `appliance` (key), `use` (bool, default false) | Ends the learning; with `use`, links the learned signature: `{"key", "sources", "signature", "created", "programs"}`; admin only |
@@ -2816,7 +2818,41 @@ inside the card: a picker of the devices (suggestions first, preselected, then t
 name), a text naming both sides and saying that past days change too, *Replace* / *Cancel*.
 *Undo* has its own confirmation (*Put back*). Nothing changes before the confirmation.
 
-**Add-on side**: nothing new. The prefs are read live before each analysis (§ 5), so the
+**Add to the Energy dashboard** (#108). An appliance found from its signature alone (a
+fridge's cold cycles, a pump) is often tracked by nothing in the dashboard: there is nothing
+to take over, and taking over a really measured device would lose its tracking. So the
+statistic can also be **appended** as a new individual device:
+
+- *Rules* (`add`, `remove` in `takeover.py`): `add` appends `{"stat_consumption":
+  <statistic>}`, every other entry untouched, no `name`, no `stat_rate`, and an optional
+  `included_in_stat` (a device of the dashboard whose meter already counts the appliance, a
+  sub-meter of its circuit; never one of ours). Refused when the statistic is already there
+  (`already_tracked`) or the parent is not a device of the dashboard (`not_found`). `remove`
+  takes out that entry only; the devices nested in it are nested in its own parent (top
+  level without one), like `restore`. An entry already removed by hand leaves the list as it
+  is.
+- *Double counting*: `addable` in `energy_mapper/tracking` is true only when the statistic is
+  imported, not in the dashboard, and **no device is suggested** for the appliance (an
+  estimate driven by its relay, a sensor of its relay's own device: the same appliance
+  measured already, so *Take over tracking* stays the action). Anything else the integration
+  cannot know (a plug on another device, a sub-meter of the appliance's own line), so the
+  confirmation says it: add only if no plug or sub-meter of the dashboard already measures
+  this appliance on its own.
+- *Integration*: under the same lock as take-over, through the energy manager, also refused
+  without an imported hour (`no_statistic`). The additions live in the store (`added`:
+  appliance key → `{statistic_id, included_in_stat, name, at}`); *Remove* is offered only for
+  these (`added` in the listing), never for an entry added by hand. A take-over of the same
+  appliance clears its record, and the other way round.
+- *Deleted appliance*: a fixable Repairs issue `added_removed_<key>` (recreated at start-up);
+  its fix runs `remove` (the entry would point to a cleared statistic).
+- *Panel*: for an appliance with no suggestion, "Not in the Energy dashboard" with *Add to the
+  Energy dashboard* (primary) and *Take over tracking* (when there are devices to pick). The
+  confirmation in the card has the optional parent picker (none by default) and the
+  double-counting warning; once added, "In the Energy dashboard" with *Remove* (its own
+  confirmation).
+
+**Add-on side**: nothing new. An added statistic is ours, never an input of the analysis. The
+prefs are read live before each analysis (§ 5), so the
 replaced sensor is no longer an input: a subtracted estimate stops being subtracted (no
 feedback with the appliance's own estimate, and the signature it hid is in the curve again),
 a relay's estimate gives way to the statistic, which keeps the relay measured with its

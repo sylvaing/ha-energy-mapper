@@ -18,12 +18,14 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClien
 from pytest_homeassistant_custom_component.typing import ClientSessionGenerator, WebSocketGenerator
 
 from custom_components.energy_mapper.const import DOMAIN
-from custom_components.energy_mapper.coordinator import ISSUE_TAKEOVER_PREFIX
+from custom_components.energy_mapper.coordinator import ISSUE_ADDED_PREFIX, ISSUE_TAKEOVER_PREFIX
 from custom_components.energy_mapper.takeover import (
     REASON_DEVICE,
     REASON_ESTIMATE,
     TakeoverError,
+    add,
     pickable,
+    remove,
     restore,
     suggestion,
     take_over,
@@ -194,6 +196,8 @@ async def test_take_over_and_undo(
         "in_dashboard": False,
         "taken_over": None,
         "suggested": [{"stat_consumption": ESTIMATE, "reason": REASON_ESTIMATE}],
+        "addable": False,
+        "added": False,
     }
     assert by_key["signature:short-2000w"]["suggested"] == []
 
@@ -345,3 +349,176 @@ async def test_deleted_appliance_offers_a_restore(
     assert manager.data["device_consumption"] == prefs_devices()
     assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
     assert entry.runtime_data.coordinator.takeovers == {}
+
+
+# ---------------------------------------------------------------------------
+# "Add to the Energy dashboard" (#108)
+# ---------------------------------------------------------------------------
+def test_add_appends_and_remove_takes_only_it() -> None:
+    devices = prefs_devices()
+    before = [dict(d) for d in devices]
+    out, record = add(devices, KETTLE)
+    assert devices == before  # not modified
+    assert out == [*before, {"stat_consumption": KETTLE}]  # no name, no stat_rate
+    assert record == {"statistic_id": KETTLE, "included_in_stat": None}
+    assert remove(out, KETTLE) == before
+
+    # inside a sub-meter of its circuit; a device nested in it later goes to its parent
+    out, record = add(devices, KETTLE, FRIDGE)
+    assert out[-1] == {"stat_consumption": KETTLE, "included_in_stat": FRIDGE}
+    assert record["included_in_stat"] == FRIDGE
+    nested = [*out, {"stat_consumption": "sensor.toaster_energy", "included_in_stat": KETTLE}]
+    assert remove(nested, KETTLE) == [
+        *before,
+        {"stat_consumption": "sensor.toaster_energy", "included_in_stat": FRIDGE},
+    ]
+    top = [
+        *before,
+        {"stat_consumption": KETTLE},
+        {"stat_consumption": "sensor.toaster_energy", "included_in_stat": KETTLE},
+    ]
+    assert remove(top, KETTLE) == [*before, {"stat_consumption": "sensor.toaster_energy"}]
+    # removed by hand already: nothing changes
+    assert remove(before, KETTLE) == before
+
+
+def test_add_refusals() -> None:
+    devices = prefs_devices()
+    with pytest.raises(TakeoverError) as err:
+        add([*devices, {"stat_consumption": KETTLE}], KETTLE)
+    assert err.value.code == "already_tracked"
+    with pytest.raises(TakeoverError) as err:
+        add(devices, FRIDGE)
+    assert err.value.code == "invalid_format"
+    with pytest.raises(TakeoverError) as err:
+        add(devices, KETTLE, "sensor.unknown_energy")
+    assert err.value.code == "not_found"
+    with pytest.raises(TakeoverError) as err:
+        add([*devices, {"stat_consumption": HEATER}], KETTLE, HEATER)  # never inside one of ours
+    assert err.value.code == "not_found"
+
+
+async def test_add_and_remove(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_read_only_access_token: str,
+    aioclient_mock: AiohttpClientMocker,
+    entry: MockConfigEntry,
+) -> None:
+    manager = await _prepare(hass, aioclient_mock, entry)
+    client = await hass_ws_client(hass)
+    by_key = {
+        a["key"]: a for a in (await _call(client, type="energy_mapper/tracking"))["result"]["appliances"]
+    }
+    # the kettle (a signature) is tracked by nothing: it can be added
+    assert by_key["signature:short-2000w"]["addable"] is True
+    assert by_key["signature:short-2000w"]["added"] is False
+    # the heater is probably the boiler's estimate: take over, never add (double counting)
+    assert by_key["load:switch.water_heater"]["addable"] is False
+
+    # administrators only
+    reader = await hass_ws_client(hass, hass_read_only_access_token)
+    for msg in (
+        {"type": "energy_mapper/add_to_dashboard", "appliance": "signature:short-2000w"},
+        {"type": "energy_mapper/remove_from_dashboard", "appliance": "signature:short-2000w"},
+    ):
+        assert (await _call(reader, **msg))["error"]["code"] == "unauthorized"
+    assert manager.data["device_consumption"] == prefs_devices()
+
+    answer = await _call(
+        client,
+        type="energy_mapper/add_to_dashboard",
+        appliance="signature:short-2000w",
+        included_in_stat=FRIDGE,
+    )
+    assert answer["success"], answer
+    assert manager.data["energy_sources"] == [SOLAR]
+    assert manager.data["device_consumption"] == [
+        *prefs_devices(),
+        {"stat_consumption": KETTLE, "included_in_stat": FRIDGE},
+    ]
+    kettle = {
+        a["key"]: a for a in (await _call(client, type="energy_mapper/tracking"))["result"]["appliances"]
+    }["signature:short-2000w"]
+    assert kettle["in_dashboard"] is True
+    assert kettle["added"] is True
+    assert kettle["addable"] is False
+    assert kettle["taken_over"] is None
+
+    # never twice
+    answer = await _call(client, type="energy_mapper/add_to_dashboard", appliance="signature:short-2000w")
+    assert answer["error"]["code"] == "already_tracked"
+    answer = await _call(client, type="energy_mapper/add_to_dashboard", appliance="nope")
+    assert answer["error"]["code"] == "not_found"
+    # Remove is only for an entry the panel added
+    answer = await _call(
+        client, type="energy_mapper/remove_from_dashboard", appliance="load:switch.water_heater"
+    )
+    assert answer["error"]["code"] == "not_found"
+
+    answer = await _call(
+        client, type="energy_mapper/remove_from_dashboard", appliance="signature:short-2000w"
+    )
+    assert answer["success"], answer
+    assert manager.data["device_consumption"] == prefs_devices()
+    assert entry.runtime_data.coordinator.added == {}
+
+
+async def test_add_refused_without_statistic(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    entry: MockConfigEntry,
+) -> None:
+    manager = await _prepare(hass, aioclient_mock, entry)
+    await reconfigure(
+        hass, entry, "signature:medium-2000w", "link_sensor", {"entity_id": "sensor.plug_power"}
+    )
+    client = await hass_ws_client(hass)
+    answer = await _call(client, type="energy_mapper/add_to_dashboard", appliance="signature:medium-2000w")
+    assert answer["error"]["code"] == "no_statistic"
+    assert manager.data["device_consumption"] == prefs_devices()
+
+
+async def test_deleted_added_appliance_offers_a_removal(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_client: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    entry: MockConfigEntry,
+) -> None:
+    manager = await _prepare(hass, aioclient_mock, entry)
+    assert await async_setup_component(hass, "repairs", {})
+    client = await hass_ws_client(hass)
+    answer = await _call(client, type="energy_mapper/add_to_dashboard", appliance="signature:short-2000w")
+    assert answer["success"], answer
+    issue_id = ISSUE_ADDED_PREFIX + "signature:short-2000w"
+
+    # the add-on forgets its name too (else the signature is adopted again)
+    reg = full_registry()
+    reg["signatures"][0].pop("label", None)
+    mock_addon(aioclient_mock, two_days(), reg)
+    hass.config_entries.async_remove_subentry(entry, subentries(entry)["signature:short-2000w"].subentry_id)
+    await settle(hass)
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+    assert issue is not None and issue.is_fixable
+    name = issue.translation_placeholders["name"]
+    # nothing changed without a confirmation
+    assert {"stat_consumption": KETTLE} in manager.data["device_consumption"]
+    # stored: back after a restart
+    ir.async_delete_issue(hass, DOMAIN, issue_id)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await settle(hass)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
+
+    http = await hass_client()
+    resp = await http.post("/api/repairs/issues/fix", json={"handler": DOMAIN, "issue_id": issue_id})
+    assert resp.status == 200
+    flow = await resp.json()
+    assert flow["step_id"] == "confirm"
+    assert flow["description_placeholders"] == {"name": name}
+    resp = await http.post(f"/api/repairs/issues/fix/{flow['flow_id']}", json={})
+    assert (await resp.json())["type"] == "create_entry"
+    assert manager.data["device_consumption"] == prefs_devices()
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+    assert entry.runtime_data.coordinator.added == {}

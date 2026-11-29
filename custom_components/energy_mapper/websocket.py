@@ -59,6 +59,8 @@ def async_register_commands(hass: HomeAssistant) -> None:
         ws_wait,
         ws_ignore,
         ws_restore,
+        ws_add_to_dashboard,
+        ws_remove_from_dashboard,
         ws_tracking,
         ws_take_over,
         ws_undo_take_over,
@@ -501,6 +503,43 @@ async def ws_undo_take_over(
     to confirm)."""
     await _energy(
         hass, connection, msg, lambda coordinator: coordinator.async_undo_take_over(msg["appliance"])
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "energy_mapper/add_to_dashboard",
+        vol.Required("appliance"): APPLIANCE_KEY,
+        vol.Optional("included_in_stat"): vol.Any(None, vol.All(str, vol.Length(min=1, max=255))),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_add_to_dashboard(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Add the appliance's statistic to the Energy dashboard as a new device
+    (#108; the panel asked the user to confirm, warned about double counting)."""
+    await _energy(
+        hass,
+        connection,
+        msg,
+        lambda coordinator: coordinator.async_add_to_dashboard(msg["appliance"], msg.get("included_in_stat")),
+    )
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "energy_mapper/remove_from_dashboard", vol.Required("appliance"): APPLIANCE_KEY}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_remove_from_dashboard(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Remove the entry the panel added for the appliance (#108; the panel
+    asked the user to confirm)."""
+    await _energy(
+        hass, connection, msg, lambda coordinator: coordinator.async_remove_from_dashboard(msg["appliance"])
     )
 
 

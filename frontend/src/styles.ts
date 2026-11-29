@@ -1810,6 +1810,10 @@ export const panelStyles = css`
   .takeover-error {
     color: var(--error-color);
   }
+  .takeover-confirm .takeover-hint {
+    font-size: var(--ha-font-size-s, 12px);
+    color: var(--secondary-text-color);
+  }
   .connected-action {
     display: flex;
     justify-content: flex-end;

@@ -29,7 +29,7 @@ import {
   statsRequest,
   type Tracking,
 } from "./appliances.ts";
-import { energyState, pickList, preselected, type TrackingListing } from "./takeover.ts";
+import { energyState, parentList, pickList, preselected, type TrackingListing } from "./takeover.ts";
 import { exampleLines } from "./examples.ts";
 import { sensorChoices, teachingLines, teachState, type TeachingListing } from "./teaching.ts";
 import {
@@ -314,7 +314,7 @@ export class EnergyMapperPanel extends LitElement {
   declare _tracking: TrackingListing | null;
   /** the confirmation open on an appliance card: take over (with the device
    * picked) or undo; busy while the integration applies it */
-  declare _takeover: { key: string; mode: "take" | "undo"; stat: string; busy: boolean; error: string | null } | null;
+  declare _takeover: { key: string; mode: "take" | "undo" | "add" | "remove"; stat: string; busy: boolean; error: string | null } | null;
   /** learning from a measured device (#14; null: not available) */
   declare _teaching: TeachingListing | null;
   /** the nightly self-test (#15; null: not available) */
@@ -653,7 +653,14 @@ export class EnergyMapperPanel extends LitElement {
         : (this._tracking?.devices.find((d) => d.stat_consumption === form.stat)?.name ?? form.stat);
     this._takeover = { ...form, busy: true, error: null };
     try {
-      if (form.mode === "take") {
+      if (form.mode === "add") {
+        // stat: the parent device, "" for none (#108)
+        await this.ws({ type: "energy_mapper/add_to_dashboard", appliance: form.key, included_in_stat: form.stat || null });
+        this._notice = this.t("add_done", { name });
+      } else if (form.mode === "remove") {
+        await this.ws({ type: "energy_mapper/remove_from_dashboard", appliance: form.key });
+        this._notice = this.t("add_removed", { name });
+      } else if (form.mode === "take") {
         await this.ws({ type: "energy_mapper/take_over", appliance: form.key, stat_consumption: form.stat });
         this._notice = this.t("takeover_done", { name, device });
       } else {
@@ -1328,19 +1335,27 @@ export class EnergyMapperPanel extends LitElement {
     const state = energyState(this._tracking, c.key);
     if (state.kind === "none") return nothing;
     const form = this._takeover?.key === c.key ? this._takeover : null;
-    const open = (mode: "take" | "undo") =>
+    const open = (mode: "take" | "undo" | "add" | "remove") =>
       (this._takeover = { key: c.key, mode, stat: mode === "take" ? preselected(this._tracking, c.key) : "", busy: false, error: null });
     const cancel = () => (this._takeover = null);
     let line: TemplateResult;
     if (state.kind === "taken_over") {
       line = html`<span>${t("takeover_replaces", { device: state.device })}</span>
         ${form ? nothing : this.textButton(t("takeover_undo"), () => open("undo"))}`;
+    } else if (state.kind === "added") {
+      line = html`<span>${t("takeover_tracked")}</span>
+        ${form ? nothing : this.textButton(t("add_remove"), () => open("remove"))}`;
     } else if (state.kind === "tracked") {
       line = html`<span>${t("takeover_tracked")}</span>`;
+    } else if (state.kind === "available") {
+      // nothing is probably it: Add first (#108), taking over a device stays possible
+      line = html`<span>${t("takeover_available")}</span>
+        ${form
+          ? nothing
+          : html`${state.addable ? this.textButton(t("add_action"), () => open("add"), false, "accent") : nothing}
+            ${state.pickable ? this.textButton(t("takeover_action"), () => open("take")) : nothing}`}`;
     } else {
-      line = html`<span
-          >${state.kind === "suggested" ? t("takeover_suggested", { device: state.device.name }) : t("takeover_available")}</span
-        >
+      line = html`<span>${t("takeover_suggested", { device: state.device.name })}</span>
         ${form ? nothing : this.textButton(t("takeover_action"), () => open("take"))}`;
     }
     let confirm: TemplateResult | typeof nothing = nothing;
@@ -1351,6 +1366,46 @@ export class EnergyMapperPanel extends LitElement {
         <div class="takeover-buttons">
           ${this.textButton(t("takeover_cancel"), cancel, form.busy)}
           ${this.textButton(t("takeover_put_back"), () => void this.applyTakeover(c.name), form.busy, "accent")}
+        </div>
+      </div>`;
+    } else if (form?.mode === "remove" && state.kind === "added") {
+      confirm = html`<div class="takeover-confirm" role="group" aria-label=${t("add_remove")}>
+        <p>${t("add_remove_confirm", { name: c.name })}</p>
+        ${form.error ? html`<p class="takeover-error" role="alert">${form.error}</p>` : nothing}
+        <div class="takeover-buttons">
+          ${this.textButton(t("takeover_cancel"), cancel, form.busy)}
+          ${this.textButton(t("add_remove"), () => void this.applyTakeover(c.name), form.busy, "accent")}
+        </div>
+      </div>`;
+    } else if (form?.mode === "add") {
+      const parents = parentList(this._tracking);
+      const selectId = `add-parent-${c.key}`;
+      confirm = html`<div class="takeover-confirm" role="group" aria-label=${t("add_action")}>
+        ${parents.length
+          ? html`<label class="field" for=${selectId}>
+                <span>${t("add_parent")}</span>
+                <select
+                  id=${selectId}
+                  class="text-input"
+                  .value=${form.stat}
+                  ?disabled=${form.busy}
+                  @change=${(ev: Event) => {
+                    if (this._takeover) this._takeover = { ...this._takeover, stat: (ev.target as HTMLSelectElement).value, error: null };
+                  }}
+                >
+                  <option value="" ?selected=${!form.stat}>${t("add_parent_none")}</option>
+                  ${parents.map(
+                    (d) => html`<option value=${d.stat_consumption} ?selected=${d.stat_consumption === form.stat}>${d.name}</option>`,
+                  )}
+                </select>
+              </label>
+              <p class="takeover-hint">${t("add_parent_hint")}</p>`
+          : nothing}
+        <p>${t("add_confirm", { name: c.name })}</p>
+        ${form.error ? html`<p class="takeover-error" role="alert">${form.error}</p>` : nothing}
+        <div class="takeover-buttons">
+          ${this.textButton(t("takeover_cancel"), cancel, form.busy)}
+          ${this.textButton(t("add_confirm_button"), () => void this.applyTakeover(c.name), form.busy, "accent")}
         </div>
       </div>`;
     } else if (form?.mode === "take") {
