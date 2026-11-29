@@ -212,6 +212,7 @@ FORM = {
         "cold_appliances": True,
         "reactive_power": True,
         "reactive_entity": "sensor.grid_power_factor",  # as detected: not an override
+        "variable_blocks": True,
     },
     "analysis": {
         "analysis_time": "03:15:00",
@@ -236,6 +237,7 @@ EXPECTED = {
     "adaptive_threshold": True,
     "cold_appliances": True,
     "reactive_power": True,
+    "variable_blocks": True,
     "analysis_time": "03:15",
     "half_life_days": 20,
     "self_test_devices": 0,
@@ -284,6 +286,7 @@ def test_suggested_values() -> None:
     assert values["thresholds"]["adaptive_threshold"] is False  # the noise-adaptive threshold (#88): off
     assert values["thresholds"]["cold_appliances"] is False  # the cold appliances (#89): off
     assert values["thresholds"]["reactive_power"] is False  # the reactive power (#112): off
+    assert values["thresholds"]["variable_blocks"] is False  # the variable blocks (#109): off
     assert values["thresholds"]["reactive_entity"] == AUTOMATIC["reactive_entity"]  # what the add-on found
     assert values["review"] == {
         "review_min_uses": 5,
@@ -476,3 +479,14 @@ def test_reactive_power_settings() -> None:
     old = addon_settings()
     old["defaults"] = {k: v for k, v in DEFAULTS.items() if k != "reactive_power"}
     assert settings_from_form(form(old), old) == {}
+
+
+def test_variable_blocks_setting() -> None:
+    """The blocks of variable power (#109): stored when ticked, never sent
+    to an add-on from before them (it refuses unknown keys)."""
+    values = suggested_values(addon_settings())
+    values["thresholds"] = {**values["thresholds"], "variable_blocks": True}
+    assert settings_from_form(values, addon_settings()) == {"variable_blocks": True}
+    old = addon_settings()
+    old["defaults"] = {k: v for k, v in DEFAULTS.items() if k != "variable_blocks"}
+    assert settings_from_form(values, old) == {}

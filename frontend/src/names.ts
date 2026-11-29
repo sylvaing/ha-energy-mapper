@@ -70,7 +70,8 @@ const valid = (v: number | null | undefined): v is number => typeof v === "numbe
 /** "2.6 kW appliance, ~50 min, in the evening"; cycling: "900 W appliance in
  * cycles, in the evening"; multi-phase (#26): "Cycle with 2 kW heating,
  * ~1 h 30, in the evening"; cold (#89): "Runs in cycles all day, about 80 W,
- * every 45 min". Missing fields leave their part out. */
+ * every 45 min"; variable (#109): "Up to 1.3 kW, varying, ~1 h 30, at night".
+ * Missing fields leave their part out. */
 export function provisionalName(sig: NameSource, t: Translate, info: LocaleInfo): string {
   if (sig.kind === "cold") {
     const parts: string[] = [t("name_cold")];
@@ -82,9 +83,22 @@ export function provisionalName(sig: NameSource, t: Translate, info: LocaleInfo)
   }
   const cycling = sig.kind === "cycling";
   const multiphase = sig.kind === "multiphase";
+  const variable = sig.kind === "variable"; // #109: its power is its high level
   const power = valid(sig.power_w) ? roundedPower(sig.power_w, info) : null;
-  const named = multiphase ? "name_power_multiphase" : cycling ? "name_power_cycles" : "name_power";
-  const unknown = multiphase ? "name_unknown_multiphase" : cycling ? "name_unknown_cycles" : "name_unknown";
+  const named = multiphase
+    ? "name_power_multiphase"
+    : variable
+      ? "name_power_variable"
+      : cycling
+        ? "name_power_cycles"
+        : "name_power";
+  const unknown = multiphase
+    ? "name_unknown_multiphase"
+    : variable
+      ? "name_unknown_variable"
+      : cycling
+        ? "name_unknown_cycles"
+        : "name_unknown";
   const parts: string[] = [power ? t(named, { power }) : t(unknown)];
   if (!cycling && valid(sig.duration_s)) parts.push(`~${formatDuration(roundedDuration(sig.duration_s), info)}`);
   const when = dominantTimeOfDay(sig.hours);

@@ -75,6 +75,7 @@
               "cold_appliances": "Cold appliances (fridge, freezer)",
               "reactive_power": "Reactive power of the grid meter",
               "reactive_entity": "Reactive power or power factor sensor",
+              "variable_blocks": "Blocks of variable power (heat pump)",
               "peak_threshold_w": "Fixed peak threshold"
             },
             "data_description": {
@@ -84,6 +85,7 @@
               "cold_appliances": "Experimental, needs the threshold adapted to the noise: the small uses that come back regularly (a compressor that runs a few minutes, pauses, starts again) are learned in the quiet hours and followed through the day. Each such appliance is a signature of its own, proposed for review; where it cannot be followed, its energy is estimated from the rhythm learned at night and shown as an estimate.",
               "reactive_power": "Experimental, needs the threshold adapted to the noise: when the grid meter also reports its power factor (or its reactive power), each small power change gets a second measure that tells a motor, a heating element and an electronic power supply apart. Two small appliances of the same power (a television and a fridge) are then no longer mixed up in the small uses, the cold appliances and their signatures. A power factor whose sign does not tell inductive from capacitive is not used.",
               "reactive_entity": "The power factor or the reactive power (var) of the grid meter. Found on the device of the grid power sensor when it has one; choose it here otherwise, or when that device has several. Read only with the option above.",
+              "variable_blocks": "Experimental: what the analysis leaves unexplained that rises by at least the smallest appliance within a few minutes (one step or a ramp) and stays up for a quarter of an hour or more is one use, whatever its power does meanwhile: an inverter heat pump, an air conditioner, an EV charge that modulates. Each such use is measured by its energy above the level before it, and the blocks of similar power make a signature proposed for review. Nothing else of the analysis changes.",
               "peak_threshold_w": "Peaks above this power are notable (for example the subscribed power). Empty: 80 % of the recent maximum."
             }
           },

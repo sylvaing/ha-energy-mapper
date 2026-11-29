@@ -99,6 +99,17 @@ configuration:
       proposée à la revue. Là où il ne peut pas être suivi, son énergie est
       estimée d'après le rythme appris la nuit, et présentée comme une
       estimation. Désactivé par défaut.
+  variable_blocks:
+    name: Blocs de puissance variable (pompe à chaleur)
+    description: >-
+      Expérimental. Ce que l'analyse laisse inexpliqué et qui monte d'au moins
+      le seuil des marches en quelques minutes (une marche ou une rampe), puis
+      reste élevé un quart d'heure ou plus, devient un usage, quoi que fasse
+      sa puissance entre-temps : une pompe à chaleur inverter, une
+      climatisation, une recharge de voiture qui module. Chacun est mesuré par
+      son énergie au-dessus du niveau d'avant ; les blocs de puissance voisine
+      forment une signature proposée à l'examen. Le reste de l'analyse ne
+      change pas. Désactivé par défaut.
   reactive_power:
     name: Puissance réactive du compteur
     description: >-

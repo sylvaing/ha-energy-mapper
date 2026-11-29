@@ -89,8 +89,11 @@ one cycling use too, from its fourth regular burst.
   option finds fridges and freezers, and the *threshold adapted to the noise* a small
   appliance that stays on for hours, see the settings);
 - loads whose power varies continuously: EV chargers that modulate, inverter heat pumps and
-  air conditioners, induction hobs at high power (a measured EV charger or heat pump is best
-  declared as a sub-meter; variable loads will be handled in [#16](https://github.com/sylvaing/ha-energy-mapper/issues/16));
+  air conditioners, induction hobs at high power. The experimental *blocks of variable power*
+  option (add-on 0.23.0) makes one use of each block that ramps up, modulates and comes back
+  down, measured by its energy, but the steps its modulation makes can still be paired into
+  short uses next to it; a measured EV charger or heat pump is best declared as a sub-meter
+  (declaring a variable load will be handled in [#16](https://github.com/sylvaing/ha-energy-mapper/issues/16));
 - multi-phase appliances (dishwasher, washing machine, dryer): a first version groups their
   heating and low-power phases into **cycles** and proposes each recurring programme as one
   *multi-phase cycle* signature ("Cycle with 2 kW heating, ~1 h 30", with its phases); once
@@ -200,6 +203,7 @@ appliances that come from the Energy dashboard, and your changes (excluded, adde
 | | Smallest appliance at night | empty | Only with a solar production sensor. Smaller steps, down to this value (50 W to the step threshold, 150 W is a good start), are also kept while the solar panels produce nothing: below 20 W in the minute before and after the step. It catches small evening appliances (TV, lighting) without the false midday steps that come from the solar and grid meters drifting apart. Without a solar sensor it has no effect: lower the step threshold instead. |
 | | Threshold adapted to the noise of the curve | off | Experimental. Power changes smaller than the thresholds above are also kept where they stand out of the measured noise of the curve (at least 40 W and 4 times the noise of the last 30 minutes): a fridge at night, for example. These small uses are listed apart in the daily report; they are not proposed for review nor tracked yet, and everything else is analysed as without the option. |
 | | Cold appliances (fridge, freezer) | off | Experimental, needs the threshold adapted to the noise. The small uses that come back regularly (a compressor that runs a few minutes, pauses, starts again) are learned in the quiet hours and followed through the day: each such appliance is a signature of its own ("runs in cycles all day, about 80 W, every 43 min"), proposed for review and named like the others. Where it cannot be followed (busy hours), its energy is estimated from the rhythm learned at night, and shown as an estimate. |
+| | Blocks of variable power (heat pump) | off | Experimental. What the analysis leaves unexplained that rises by at least the smallest appliance within a few minutes (one step or a ramp) and stays up for a quarter of an hour or more is one use, whatever its power does meanwhile: an inverter heat pump, an air conditioner, an EV charge that modulates. Each block is measured by its energy above the level before it; blocks of similar power make one signature ("up to 1.3 kW, varying, ~1 h 30, at night"), proposed for review. Nothing else of the analysis changes. |
 | | Fixed peak threshold | empty | Empty: a peak is *notable* above 80 % of the highest power of the recent days. Set a value (for example your subscribed power) to use it instead. |
 | Analysis and storage | Time of the nightly analysis | 04:30 | Applies after the next analysis. |
 | | Past days analysed on start | 30 | Limited by what the recorder still holds. |
@@ -552,6 +556,11 @@ on/off states come with real-time detection
   (a television at about 100 W) is found as one use when the level of the curve shows it from
   start to end, and becomes a signature once it came back on several days; in a busy
   evening, when another small load stops while it is on, it is cut short or missed.
+- **Variable loads**: with the experimental *blocks of variable power* option (add-on 0.23.0,
+  off by default), a block that only shows as unexplained energy (a heat pump's ramp, its
+  modulation, its end in stages) becomes one use; two variable appliances running at once are
+  one block, an unpaired steady load of a quarter of an hour or more becomes a block too, and
+  the live view does not show them.
 - The **meter rate** sets the shortest visible use: an appliance must last at least two meter
   readings.
 - With **solar panels**, the grid and the solar sensors do not report together: since add-on
@@ -743,9 +752,12 @@ quatrième rafale régulière.
   expliqué » ; l'option expérimentale *appareils de froid* retrouve les réfrigérateurs et
   les congélateurs, voir les réglages) ;
 - les appareils dont la puissance varie en continu : borne de recharge qui module, pompe à
-  chaleur et climatisation *inverter*, plaque à induction à pleine puissance (une borne ou
-  une pompe à chaleur mesurée se déclare de préférence en sous-compteur ; les charges
-  variables seront traitées dans [#16](https://github.com/sylvaing/ha-energy-mapper/issues/16)) ;
+  chaleur et climatisation *inverter*, plaque à induction à pleine puissance. L'option
+  expérimentale *blocs de puissance variable* (add-on 0.23.0) fait un seul usage de chaque
+  bloc qui monte en rampe, module puis redescend, mesuré par son énergie, mais les marches de
+  sa modulation peuvent encore être appariées en usages courts à côté ; une borne ou une
+  pompe à chaleur mesurée se déclare de préférence en sous-compteur (la déclaration d'une
+  charge variable sera traitée dans [#16](https://github.com/sylvaing/ha-energy-mapper/issues/16)) ;
 - les appareils à plusieurs phases (lave-vaisselle, lave-linge, sèche-linge) : une première
   version regroupe leurs phases de chauffe et de faible puissance en **cycles** et propose
   chaque programme récurrent comme une seule signature *cycle à plusieurs phases* (« Cycle
@@ -863,6 +875,7 @@ viennent du tableau Énergie, et vos changements (exclus, ajoutés ou modifiés)
 | | Plus petit appareil la nuit | vide | Seulement avec un capteur de production solaire. Des marches plus petites, jusqu'à cette valeur (de 50 W au seuil de marche, 150 W pour commencer), sont aussi retenues quand les panneaux solaires ne produisent rien : moins de 20 W la minute avant et après la marche. On voit ainsi les petits appareils du soir (télé, éclairage) sans les fausses marches de midi, dues aux compteurs solaire et réseau qui dérivent un peu l'un de l'autre. Sans capteur solaire, aucun effet : baissez plutôt le seuil de marche. |
 | | Seuil adapté au bruit de la courbe | désactivé | Expérimental. Les variations de puissance plus petites que les seuils ci-dessus sont aussi retenues quand elles se détachent du bruit mesuré de la courbe (au moins 40 W et 4 fois le bruit des 30 dernières minutes) : un réfrigérateur la nuit, par exemple. Ces petits usages sont listés à part dans le rapport quotidien ; ils ne sont ni proposés à la revue ni suivis pour l'instant, et tout le reste est analysé comme sans l'option. |
 | | Appareils de froid (réfrigérateur, congélateur) | désactivé | Expérimental, demande le seuil adapté au bruit. Les petits usages qui reviennent régulièrement (un compresseur qui tourne quelques minutes, s'arrête, repart) sont appris pendant les heures calmes et suivis toute la journée : chaque appareil de ce genre devient une signature à part (« tourne en cycles toute la journée, environ 80 W, toutes les 43 min »), proposée à la revue et nommée comme les autres. Là où il ne peut pas être suivi (heures chargées), son énergie est estimée d'après le rythme appris la nuit, et présentée comme une estimation. |
+| | Blocs de puissance variable (pompe à chaleur) | désactivé | Expérimental. Ce que l'analyse laisse inexpliqué et qui monte d'au moins le plus petit appareil en quelques minutes (une marche ou une rampe), puis reste élevé un quart d'heure ou plus, devient un usage, quoi que fasse sa puissance entre-temps : une pompe à chaleur *inverter*, une climatisation, une recharge de voiture qui module. Chaque bloc est mesuré par son énergie au-dessus du niveau d'avant ; les blocs de puissance voisine forment une signature (« jusqu'à 1,3 kW, variable, ~1 h 30, la nuit »), proposée à la revue. Le reste de l'analyse ne change pas. |
 | | Seuil fixe des pics | vide | Vide : un pic est *notable* au-dessus de 80 % de la puissance la plus haute des derniers jours. Une valeur (par exemple la puissance souscrite) la remplace. |
 | Analyse et stockage | Heure de l'analyse de nuit | 04:30 | S'applique après la prochaine analyse. |
 | | Jours passés analysés au démarrage | 30 | Limité par ce que le *recorder* contient encore. |
@@ -1251,6 +1264,11 @@ La puissance et l'état de marche en direct viendront avec la détection en temp
   suivre leurs cycles et estime leur énergie d'après le rythme des heures calmes. Deux
   appareils de froid aux mêmes marches de puissance ne sont pas distingués, et la vue en
   direct ne les montre pas.
+- **Charges variables** : avec l'option expérimentale *blocs de puissance variable* (add-on
+  0.23.0, désactivée par défaut), un bloc qui n'apparaît que comme énergie inexpliquée (la
+  rampe d'une pompe à chaleur, sa modulation, sa fin par paliers) devient un usage ; deux
+  appareils variables en même temps font un seul bloc, une charge constante non appariée d'un
+  quart d'heure ou plus devient aussi un bloc, et la vue en direct ne les montre pas.
 - Le **rythme du compteur** fixe l'utilisation la plus courte visible : un appareil doit
   durer au moins deux mesures.
 - Avec des **panneaux solaires**, le capteur du réseau et celui du solaire ne donnent pas

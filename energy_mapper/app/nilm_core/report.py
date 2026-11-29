@@ -57,6 +57,7 @@ from .steps import (
 from .submeters import SubmeterEchoes
 from .taught import TAUGHT, TaughtConfig, Template, observe, release, templates_of
 from .taught import find as find_taught
+from .variable import VARIABLE, VariableConfig, find_blocks
 
 REPORT_VERSION = 1
 
@@ -146,6 +147,12 @@ class AnalysisConfig:
     # to, ``{registry id: [phase dicts]}`` (none: candidates are only listed)
     cycle_templates: dict[str, list[dict]] = field(default_factory=dict)
     cycles: CycleConfig = field(default_factory=CycleConfig)
+    # blocks of variable power (#109, off by default): what the analysis left
+    # that rises by the step threshold within a few minutes (a step or a ramp)
+    # and stays up for a quarter of an hour or more is one use of kind
+    # ``variable`` (:mod:`.variable`), whatever its power does meanwhile
+    variable_blocks: bool = False
+    variable: VariableConfig = VARIABLE
 
     def low_step_threshold(self) -> float | None:
         """The night threshold when it applies (a PV meter, lower than the
@@ -546,6 +553,7 @@ def analyze(
                     a.reactive = reactive_of_use(a.steps[:1], a.steps[1:])
     tracks: list[Track] = []
     small_sigs: list[dict] = []
+    known_small: list[Activation] = []
     if config.adaptive_threshold:  # only with the option: the report is unchanged without it
         # first, the low steps a sub-meter or a switched load explains are marked
         explain_low_steps_of(every_step, read, read_from, config, window_s, histories, known, end)
@@ -577,6 +585,15 @@ def analyze(
             adaptive["taught"] = watched
         if cold_cfg is not None:
             adaptive["cold"] = [track_dict(t, start, end) for t in tracks]
+
+    if config.variable_blocks:  # blocks of variable power (#109): from what is left, last
+        blocks = find_blocks(
+            points, config.step_threshold_w, explained=[*every, *known_small, *tracks], known=known,
+            start=start, end=end, config=config.variable, base_w=base_est,
+        )  # fmt: skip
+        signatures += cluster(blocks, local_hour=local_hour, variable_tol=config.variable.power_tol)
+        signatures.sort(key=lambda s: -s.energy_kwh)
+        acts = [*acts, *blocks]
 
     # the cold appliances take their energy in the curve as the signatures do
     curve, totals = _curve(samples, config, known, [*acts, *tracks], start, end)
@@ -837,6 +854,10 @@ def _activation(a) -> dict:
         # a recognised cycle (#26): power_w is its mean power
         out["multiphase"] = True
         out["phases"] = [p.to_dict() for p in a.phases]
+    if getattr(a, "variable", False):
+        # a block of variable power (#109): power_w is its high level, duty
+        # its mean over it; what was left before it, and its highest minute
+        out.update({"variable": True, "level_w": round(a.level_w), "max_w": round(a.max_w)})
     return out
 
 

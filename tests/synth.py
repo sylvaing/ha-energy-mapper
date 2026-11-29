@@ -41,6 +41,37 @@ class Cycling:
 
 
 @dataclass
+class Shaped:
+    """A load whose power follows ``points``, ``(offset from start in s,
+    W)``, linearly between them: a ramp between two points, a step where two
+    points share an offset, a modulation along several (#109). 0 before the
+    first point and after the last."""
+
+    start: float
+    points: list[tuple[float, float]]
+
+    @property
+    def end(self) -> float:
+        return self.start + self.points[-1][0]
+
+    def power_at(self, t: float) -> float:
+        x = t - self.start
+        pts = self.points
+        if x < pts[0][0] or x >= pts[-1][0]:
+            return 0.0
+        for (x0, p0), (x1, p1) in zip(pts, pts[1:], strict=False):
+            if x0 <= x < x1:
+                return p0 + (p1 - p0) * (x - x0) / (x1 - x0)
+        return 0.0
+
+    def energy_kwh(self) -> float:
+        wh = 0.0
+        for (x0, p0), (x1, p1) in zip(self.points, self.points[1:], strict=False):
+            wh += (p0 + p1) / 2 * (x1 - x0) / 3600.0
+        return wh / 1000.0
+
+
+@dataclass
 class House:
     base_w: float = 250.0
     loads: list = field(default_factory=list)

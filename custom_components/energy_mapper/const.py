@@ -51,8 +51,9 @@ COLD_APPLIANCES: Final = "cold_appliances"
 # its sensor (a power factor or a reactive power) is found by the add-on on
 # the grid meter's device, or chosen here
 REACTIVE_POWER: Final = "reactive_power"
+VARIABLE_BLOCKS: Final = "variable_blocks"  # the blocks of variable power (#109)
 REACTIVE_ENTITY: Final = "reactive_entity"
-BOOL_KEYS: Final = (*INVERT_KEYS, ADAPTIVE_THRESHOLD, COLD_APPLIANCES, REACTIVE_POWER)
+BOOL_KEYS: Final = (*INVERT_KEYS, ADAPTIVE_THRESHOLD, COLD_APPLIANCES, REACTIVE_POWER, VARIABLE_BLOCKS)
 THRESHOLD_KEYS: Final = ("step_threshold_w", "night_step_threshold_w", "peak_threshold_w")
 # entities whose state tells whether an appliance runs
 SWITCH_DOMAINS: Final = [

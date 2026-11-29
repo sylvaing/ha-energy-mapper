@@ -38,7 +38,15 @@ SENSOR_KEYS = (
 # adaptive_threshold (#88): the noise-adaptive step threshold, off by default
 # cold_appliances (#89): the regular low-power cycles, off by default (needs adaptive_threshold)
 # reactive_power (#112): read the reactive power of the grid meter, off by default (needs adaptive_threshold)
-BOOL_KEYS = ("grid_invert", "battery_invert", "adaptive_threshold", "cold_appliances", "reactive_power")
+# variable_blocks (#109): the blocks of variable power (a heat pump), off by default
+BOOL_KEYS = (
+    "grid_invert",
+    "battery_invert",
+    "adaptive_threshold",
+    "cold_appliances",
+    "reactive_power",
+    "variable_blocks",
+)
 # key: (minimum, maximum, integer)
 NUMBER_KEYS = {
     "step_threshold_w": (50, 10000, False),
@@ -88,6 +96,7 @@ DEFAULTS: dict = {
     "adaptive_threshold": False,
     "cold_appliances": False,
     "reactive_power": False,
+    "variable_blocks": False,
     "peak_threshold_w": None,
     "review_min_uses": 5,
     "review_min_days": 3,

@@ -122,6 +122,8 @@ def derive_options(options: dict) -> dict:
         out["cold_appliances"] = True
     if options.get("reactive_power"):  # the reactive power (#112), off by default
         out["reactive_power"] = True
+    if options.get("variable_blocks"):  # the blocks of variable power (#109), off by default
+        out["variable_blocks"] = True
     reactive = (options.get("reactive_entity") or "").strip()
     if reactive:  # its sensor, when the grid meter's device does not give it
         out["reactive_entity"] = reactive
