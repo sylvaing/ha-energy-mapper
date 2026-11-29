@@ -149,7 +149,36 @@ def tumble_dryer(start: float, rnd: random.Random) -> ApplianceCycle:
     return c
 
 
-APPLIANCES = {"dishwasher": dishwasher, "washing_machine": washing_machine, "tumble_dryer": tumble_dryer}
+def eco_dishwasher(start: float, rnd: random.Random) -> ApplianceCycle:
+    """A long eco programme: a pump of a few tens of watts (under the noise of
+    a busy evening), a first heating after 12 to 16 minutes, the second one
+    about an hour and a half after the first (the delay of a programme
+    hardly varies), the pump until 25 minutes after it, then a drying that
+    draws nothing."""
+    c = ApplianceCycle("eco_dishwasher", start)
+    pump = _u(rnd, 25, 45)
+    heat = _u(rnd, 1950, 2150)
+    h1 = start + _u(rnd, 12, 16) * MIN
+    h1_end = h1 + _u(rnd, 12, 15) * MIN
+    h2 = h1 + _u(rnd, 90, 96) * MIN
+    h2_end = h2 + _u(rnd, 10, 14) * MIN
+    stop = h2_end + 25 * MIN
+    c.loads += [
+        Steady(start, stop, pump),
+        Steady(h1, h1_end, heat),
+        Steady(h2, h2_end, heat * _u(rnd, 0.96, 1.0)),
+    ]
+    c.phases += [("prewash", start, h1), ("heat", h1, h1_end), ("wash", h1_end, h2), ("heat", h2, h2_end)]
+    c.phases += [("rinse", h2_end, stop)]
+    return c
+
+
+APPLIANCES = {
+    "dishwasher": dishwasher,
+    "washing_machine": washing_machine,
+    "tumble_dryer": tumble_dryer,
+    "eco_dishwasher": eco_dishwasher,
+}
 
 
 def distractors(day0: float, rnd: random.Random) -> list:

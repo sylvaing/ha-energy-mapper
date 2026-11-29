@@ -68,6 +68,28 @@ class CycleConfig:
     min_low_s: float = 600.0  # activity outside the heating phases
     min_phase_s: float = 300.0
     match_distance: float = 0.6  # template distance of a recognised cycle
+    # heatings of about the same power (within ``bridge_tol``) at most
+    # ``bridge_s`` apart are one cycle, whatever runs between them: a
+    # dishwasher's circulation pump may draw less than the noise of the curve
+    bridge_s: float = 2.5 * 3600.0
+    bridge_tol: float = 0.15
+    # a cycle's own power is counted above the load around it (the lower of
+    # the medians of these windows before its start and after its end), not
+    # above the day's base: the evening's lights and television are not in it
+    local_base_s: float = 1200.0
+    # recognition of a template from its heating phases alone (``skeleton``):
+    # each heating within this power ratio of the template's...
+    skeleton_power_tol: float = 0.15
+    # ... lasting between these fractions of the template's...
+    skeleton_duration: tuple[float, float] = (0.5, 2.0)
+    # ... and starting within this much of where the template puts it
+    # (the larger of the two, from the first heating)
+    skeleton_tol_s: float = 600.0
+    skeleton_tol: float = 0.1
+    # a recognised cycle's power outside its heatings is at most this times the
+    # template's phase there (0 where the template draws nothing): the loads
+    # running beside it are not in it
+    low_cap: float = 1.5
 
 
 @dataclass
@@ -109,6 +131,7 @@ class Cycle:
     members: list[Activation] = field(default_factory=list, repr=False)
     template: str | None = None
     distance: float | None = None
+    skeleton: bool = False  # found from its heatings alone (:func:`find_skeletons`)
 
     @property
     def duration_s(self) -> float:
@@ -133,6 +156,7 @@ class Cycle:
             "members": len(self.members),
             "template": self.template,
             "distance": None if self.distance is None else round(self.distance, 3),
+            **({"skeleton": True} if self.skeleton else {}),
         }
 
 
@@ -205,6 +229,64 @@ def _may_belong(a: Activation, cfg: CycleConfig) -> bool:
     return not (a.power_w >= cfg.heat_w and a.duration_s < cfg.min_phase_s)
 
 
+class _Load:
+    """The residual load per bucket, what the switched loads and the long
+    activations leave of it above the base (``free``), and the power
+    activations claim in a bucket."""
+
+    def __init__(self, points, base_w, activations, known, cfg: CycleConfig):
+        res = self.res = cfg.resolution_s
+        self.t0 = math.floor(points[0][0] / res) * res
+        self.n = int((points[-1][0] - self.t0) // res) + 1
+        self.load = _bucket_means(points, self.t0, self.n, res)
+        self.base_w = base_w
+        self.known = [k for k in known if getattr(k, "claims", True)]
+        long_acts = [a for a in activations if a.duration_s > cfg.long_s]
+        # activity: what is left above the base once the switched loads and
+        # the long activations are taken out (the cycle's own activations stay in)
+        self.free = [
+            None if v is None else v - base_w - self.claimed(i, long_acts) for i, v in enumerate(self.load)
+        ]
+
+    def index(self, ts: float) -> int:
+        return int((ts - self.t0) // self.res)
+
+    def time(self, i: int) -> float:
+        return self.t0 + i * self.res
+
+    def claimed(self, i: int, acts: Iterable[Activation]) -> float:
+        b0 = self.t0 + i * self.res
+        res = self.res
+        # a run-mode switched load (#79) is transparent: its cycle stays visible
+        w = sum(k.energy_ws(b0, b0 + res) / res for k in self.known)
+        return w + sum(
+            a.overlap_energy_wh(b0, b0 + res) * 3600.0 / res
+            for a in acts
+            if a.end > b0 and a.start < b0 + res
+        )
+
+    def own(self, i: int, others: Sequence[Activation]) -> float:
+        """The power above the base not claimed by ``others`` (0 without data)."""
+        v = self.load[i]
+        return 0.0 if v is None else v - self.base_w - self.claimed(i, others)
+
+    def local_base(self, i0: int, i1: int, others: Sequence[Activation], cfg: CycleConfig) -> float:
+        """What the load around ``[i0, i1)`` draws above the base (not
+        claimed by ``others``): the lower of the medians of the windows
+        before and after it, at least 0."""
+        k = max(int(cfg.local_base_s // self.res), 1)
+        sides = []
+        for a, b in ((i0 - k, i0), (i1, i1 + k)):
+            vals = [self.own(j, others) for j in range(max(a, 0), min(b, self.n)) if self.load[j] is not None]
+            if vals:
+                sides.append(statistics.median(vals))
+        return max(min(sides), 0.0) if sides else 0.0
+
+
+def _similar(a: Activation, b: Activation, tol: float) -> bool:
+    return abs(a.power_w - b.power_w) <= tol * max(a.power_w, b.power_w)
+
+
 def find_cycles(
     points: Sequence[tuple[float, float]],
     base_w: float,
@@ -223,23 +305,9 @@ def find_cycles(
     anchors = sorted((a for a in activations if _is_anchor(a, cfg)), key=lambda a: a.start)
     if not points or not anchors:
         return []
-    res = cfg.resolution_s
-    t0 = math.floor(points[0][0] / res) * res
-    n = int((points[-1][0] - t0) // res) + 1
-    load = _bucket_means(points, t0, n, res)
-    known = list(known)
-    long_acts = [a for a in activations if a.duration_s > cfg.long_s]
-
-    def claimed(i: int, acts: Iterable[Activation]) -> float:
-        b0 = t0 + i * res
-        # a run-mode switched load (#79) is transparent: its cycle stays visible
-        w = sum(k.energy_ws(b0, b0 + res) / res for k in known if getattr(k, "claims", True))
-        return w + sum(a.overlap_energy_wh(b0, b0 + res) * 3600.0 / res for a in acts)
-
-    # activity: what is left above the base once the switched loads and the
-    # long activations are taken out (the cycle's own activations stay in)
-    free = [None if v is None else v - base_w - claimed(i, long_acts) for i, v in enumerate(load)]
-    active = [f is not None and f >= cfg.low_w for f in free]
+    L = _Load(points, base_w, activations, known, cfg)
+    res, t0, n = L.res, L.t0, L.n
+    active = [f is not None and f >= cfg.low_w for f in L.free]
     gap = int(cfg.max_gap_s // res)
     segments: list[tuple[int, int]] = []  # [i0, i1) bucket ranges
     i = 0
@@ -256,22 +324,65 @@ def find_cycles(
         segments.append((i, last + 1))
         i = last + 1
 
+    # the heating phases of one cycle: heatings of about the same power not
+    # far apart, whatever runs between them (the pump of a dishwasher may be
+    # under the noise); a cycle is looked for around each such chain
+    heats = [a for a in anchors if _may_belong(a, cfg)]
+    chains: list[list[Activation]] = []
+    for a in heats:
+        last = chains[-1][-1] if chains else None
+        if last is not None and a.start - last.end <= cfg.bridge_s and _similar(a, last, cfg.bridge_tol):
+            chains[-1].append(a)
+        else:
+            chains.append([a])
+
+    def segment_of(ts: float) -> tuple[int, int] | None:
+        k = L.index(ts)
+        return next(((i0, i1) for i0, i1 in segments if i0 <= k < i1), None)
+
+    # bounded around the heating phases (a low load running next to the
+    # cycle, a TV or a fridge, must not stretch it for hours), within the
+    # activity around them, and before the next chain's window
+    bounds: list[tuple[int, int] | None] = []
+    for c, chain in enumerate(chains):
+        first, last = segment_of(chain[0].start), segment_of(chain[-1].end - res)
+        if first is None or last is None:
+            bounds.append(None)
+            continue
+        lo = max(first[0], L.index(chain[0].start - cfg.max_before_s))
+        if c:
+            lo = max(lo, int(math.ceil((chains[c - 1][-1].end - t0) / res)))
+        hi = min(last[1], int(math.ceil((chain[-1].end + cfg.max_after_s - t0) / res)))
+        bounds.append((lo, hi))
+    windows: list[tuple[int, int]] = []
+    for c, b in enumerate(bounds):
+        if b is None:
+            continue
+        lo, hi = b
+        nxt = next((x for x in bounds[c + 1 :] if x is not None), None)
+        if nxt is not None:
+            hi = min(hi, nxt[0])
+        if hi > lo:
+            windows.append((lo, hi))
+
     out: list[Cycle] = []
-    for i0, i1 in segments:
+    for i0, i1 in windows:
         seg0, seg1 = t0 + i0 * res, t0 + i1 * res
         if seg1 - seg0 < cfg.min_cycle_s:
             continue
         members = [
             a for a in activations if a.start >= seg0 - res and a.end <= seg1 + res and _may_belong(a, cfg)
         ]
-        heat = [a for a in members if _is_anchor(a, cfg)]
-        if not heat:
+        ids = {id(a) for a in members}
+        others = [a for a in activations if id(a) not in ids]
+        # its own power: above what the load around it draws
+        local = L.local_base(i0, i1, others, cfg)
+        raw = [max(L.own(k, others) - local, 0.0) for k in range(i0, i1)]
+        # trimmed to its first and last active minute
+        on = [k for k, p in enumerate(raw) if p >= cfg.low_w]
+        if not on:
             continue
-        # bounded around the heating phases: a low load running next to the
-        # cycle (a TV, a fridge) must not stretch it for hours
-        lo = int((min(a.start for a in heat) - cfg.max_before_s - t0) // res)
-        hi = int(math.ceil((max(a.end for a in heat) + cfg.max_after_s - t0) / res))
-        i0, i1 = max(i0, lo), min(i1, hi)
+        i0, i1, raw = i0 + on[0], i0 + on[-1] + 1, raw[on[0] : on[-1] + 1]
         seg0, seg1 = t0 + i0 * res, t0 + i1 * res
         if not cfg.min_cycle_s <= seg1 - seg0 <= cfg.max_cycle_s:
             continue
@@ -279,20 +390,18 @@ def find_cycles(
             continue  # the day of its start reports it
         members = [a for a in members if a.start >= seg0 - res and a.end <= seg1 + res]
         heat = [a for a in members if _is_anchor(a, cfg)]
-        ids = {id(a) for a in members}
-        others = [a for a in activations if id(a) not in ids]
-        profile = []
+        if not heat:
+            continue
         low_s = 0.0
-        for k in range(i0, i1):
-            v = load[k]
-            p = 0.0 if v is None else max(v - base_w - claimed(k, others), 0.0)
-            profile.append(p)
-            b0 = t0 + k * res
+        for k, p in enumerate(raw):
+            b0 = seg0 + k * res
             if p >= cfg.low_w and not any(a.start < b0 + res and a.end > b0 for a in heat):
                 low_s += res
-        if low_s < cfg.min_low_s:
+        # two heatings apart need no activity between them: it may be under the noise
+        apart = max(a.start for a in heat) - min(a.end for a in heat) >= cfg.min_phase_s
+        if low_s < cfg.min_low_s and not apart:
             continue
-        phases = segment(profile, res, cfg)
+        phases = segment(raw, res, cfg)
         if not any(p.kind == HEAT for p in phases):
             continue
         out.append(
@@ -300,7 +409,7 @@ def find_cycles(
                 start=seg0,
                 end=seg1,
                 resolution_s=res,
-                profile=[round(p, 1) for p in profile],
+                profile=[round(p, 1) for p in raw],
                 phases=phases,
                 members=members,
             )
@@ -460,13 +569,55 @@ def _total(phases: Sequence[Phase]) -> tuple[float, float]:
 
 def distance(a: Sequence[Phase], b: Sequence[Phase]) -> float:
     """Distance between two cycles' phase sequences (0 = identical): the
-    energy-weighted DTW cost, plus the energy and span ratios."""
+    energy-weighted DTW cost, plus the energy and span ratios; or, when it is
+    smaller, the distance of their heating phases alone
+    (:func:`skeleton_distance`)."""
     if not a or not b:
         return math.inf
     cost, _ = _dtw(a, b)
     ea, sa = _total(a)
     eb, sb = _total(b)
-    return cost + 0.5 * _lnr(ea, eb) + 0.25 * _lnr(max(sa, 1.0), max(sb, 1.0))
+    full = cost + 0.5 * _lnr(ea, eb) + 0.25 * _lnr(max(sa, 1.0), max(sb, 1.0))
+    return min(full, skeleton_distance(a, b))
+
+
+MAX_SKELETON = 4  # heating phases of a skeleton, at most
+
+
+def skeleton(phases: Sequence[Phase]) -> list[Phase]:
+    """The heating phases of a cycle when there are 2 to ``MAX_SKELETON`` of
+    them (its skeleton), else none: a single heating says too little, a
+    heater cycling on its thermostat is no skeleton."""
+    heats = [p for p in phases if p.kind == HEAT]
+    return heats if 2 <= len(heats) <= MAX_SKELETON else []
+
+
+def skeleton_distance(a: Sequence[Phase], b: Sequence[Phase], config: CycleConfig | None = None) -> float:
+    """Distance between the skeletons of two cycles (inf without one each,
+    or with a different number of heatings): per heating, weighed by its
+    share of the heating energy, ``|log2 power ratio| + 0.5 |log2 duration
+    ratio|``, plus for the second and the next ones half the gap between
+    their delays from the first heating, in tolerances (``skeleton_tol_s``,
+    or ``skeleton_tol`` of the delay when larger), capped at 3.
+
+    A dishwasher's low phases (a pump of a few tens of watts) are often
+    under the noise of the curve or mixed with the loads around it, and its
+    energy is in its heatings: two cycles of one programme heat at the same
+    delays, whatever else the house draws."""
+    cfg = config or CycleConfig()
+    ha, hb = skeleton(a), skeleton(b)
+    if not ha or len(ha) != len(hb):
+        return math.inf
+    ea = sum(p.energy_kwh for p in ha) or 1.0
+    eb = sum(p.energy_kwh for p in hb) or 1.0
+    total = 0.0
+    for i, (x, y) in enumerate(zip(ha, hb, strict=True)):
+        c = _lnr(x.power_w, y.power_w) + 0.5 * _lnr(x.duration_s, y.duration_s)
+        if i:
+            dx, dy = x.offset_s - ha[0].offset_s, y.offset_s - hb[0].offset_s
+            c += 0.5 * abs(dx - dy) / max(cfg.skeleton_tol_s, cfg.skeleton_tol * max(dx, dy))
+        total += 0.5 * (x.energy_kwh / ea + y.energy_kwh / eb) * min(c, _SKIP)
+    return total
 
 
 # ---------------------------------------------------------------------------
@@ -558,6 +709,16 @@ def template_of(members: list[Sample], medoid: Sample | None = None) -> list[Pha
     offsets: list[list[tuple[float, float]]] = [[] for _ in range(n)]
     for s in members:
         _, path = _dtw(s.phases, medoid.phases)
+        # the offsets from the first heating: a candidate may start at it (its
+        # first low phase under the noise) or minutes before
+        shift = next(
+            (
+                s.phases[i].offset_s - medoid.phases[j].offset_s
+                for i, j in path
+                if s.phases[i].kind == HEAT and medoid.phases[j].kind == HEAT
+            ),
+            0.0,
+        )
         dur = [0.0] * n
         off: list[float | None] = [None] * n
         pw: list[list[float]] = [[] for _ in range(n)]
@@ -565,19 +726,20 @@ def template_of(members: list[Sample], medoid: Sample | None = None) -> list[Pha
             p = s.phases[i]
             dur[j] += p.duration_s
             pw[j].append(p.power_w)
-            off[j] = p.offset_s if off[j] is None else min(off[j], p.offset_s)
+            o = p.offset_s - shift
+            off[j] = o if off[j] is None else min(off[j], o)
         for j in range(n):
             if pw[j]:
                 powers[j].append((statistics.mean(pw[j]), s.weight))
                 durations[j].append((dur[j], s.weight))
-                offsets[j].append((off[j] or 0.0, s.weight))
+                offsets[j].append((off[j], s.weight))
     out = []
     for j, ph in enumerate(medoid.phases):
         p = _wmedian(powers[j]) or ph.power_w
         out.append(
             Phase(
                 ph.kind,
-                _wmedian(offsets[j]) or ph.offset_s,
+                max(_wmedian(offsets[j]) or ph.offset_s, 0.0),
                 _wmedian(durations[j]) or ph.duration_s,
                 p,
             )
@@ -623,6 +785,42 @@ def trimmed(cycle: Cycle, template: Sequence[Phase]) -> Cycle:
     )
 
 
+def _shift(phases: Sequence[Phase], template: Sequence[Phase]) -> float:
+    """Where the template's offsets fall in a cycle: its first heating
+    aligned to the first heating it is aligned with (0 without one)."""
+    _, path = _dtw(phases, template)
+    for i, j in path:
+        if phases[i].kind == HEAT and template[j].kind == HEAT:
+            return phases[i].offset_s - template[j].offset_s
+    return 0.0
+
+
+def _activation(c: Cycle) -> CycleActivation:
+    mean = sum(c.profile) / len(c.profile) if c.profile else 0.0
+    return CycleActivation(
+        start=c.start,
+        end=c.end,
+        power_w=round(mean, 1),
+        signature=c.template,
+        profile=list(c.profile),
+        resolution_s=c.resolution_s,
+        phases=list(c.phases),
+    )
+
+
+def absorb(cycles: Sequence[Cycle], activations: Sequence[Activation]) -> list[Activation]:
+    """Each recognised cycle (``template`` set) replaces its member
+    activations by one :class:`CycleActivation` (signature = the template
+    id). Returns the new list of activations, in start order (unchanged
+    without a cycle)."""
+    if not cycles:
+        return list(activations)
+    absorbed = {id(a) for c in cycles for a in c.members}
+    out = [a for a in activations if id(a) not in absorbed] + [_activation(c) for c in cycles]
+    out.sort(key=lambda a: a.start)
+    return out
+
+
 def attribute(
     cycles: Sequence[Cycle],
     activations: list[Activation],
@@ -638,7 +836,7 @@ def attribute(
     if not templates:
         return list(activations)
     absorbed: set[int] = set()
-    made: list[Activation] = []
+    made: list[Cycle] = []
     for c in cycles:
         if any(id(a) in absorbed for a in c.members):
             continue
@@ -647,19 +845,168 @@ def attribute(
             continue
         c.template, c.distance = tid, d
         t = trimmed(c, templates[tid])
+        t.template, t.distance = tid, d
         absorbed.update(id(a) for a in t.members)
-        mean = sum(t.profile) / len(t.profile) if t.profile else 0.0
-        made.append(
-            CycleActivation(
-                start=t.start,
-                end=t.end,
-                power_w=round(mean, 1),
-                signature=tid,
-                profile=list(t.profile),
-                resolution_s=t.resolution_s,
-                phases=list(t.phases),
-            )
-        )
-    out = [a for a in activations if id(a) not in absorbed] + made
-    out.sort(key=lambda a: a.start)
+        made.append(capped(t, templates[tid], _shift(t.phases, templates[tid]), cfg))
+    return absorb(made, activations)
+
+
+# ---------------------------------------------------------------------------
+# 5. recognition from the heating phases alone (the skeleton)
+# ---------------------------------------------------------------------------
+def _heat_like(a: Activation, cfg: CycleConfig) -> bool:
+    return (
+        not a.cycling
+        and not getattr(a, "multiphase", False)
+        and a.power_w >= cfg.heat_w
+        and a.duration_s <= cfg.heat_max_s
+    )
+
+
+def _fits(a: Activation, h: Phase, cfg: CycleConfig) -> bool:
+    lo, hi = cfg.skeleton_duration
+    return (
+        abs(a.power_w - h.power_w) <= cfg.skeleton_power_tol * h.power_w
+        and lo * h.duration_s <= a.duration_s <= hi * h.duration_s
+    )
+
+
+def _cap_w(template: Sequence[Phase], offset: float, heating: bool, cfg: CycleConfig) -> float:
+    """What a recognised cycle may draw at ``offset`` besides its heating
+    members, ``low_cap`` times: 0 outside the template's phases; during one
+    of its heating members (``heating``), its pump (the median of the
+    template's low phases); else the template's low phase there, or its
+    heating phase when it has only that there (a heating the steps missed)."""
+    here = [p for p in template if p.offset_s <= offset < p.offset_s + p.duration_s]
+    if not here:
+        return 0.0
+    if heating:
+        lows = [p.power_w for p in template if p.kind == MOTOR]
+        return cfg.low_cap * (statistics.median(lows) if lows else 0.0)
+    low = [p.power_w for p in here if p.kind == MOTOR]
+    return cfg.low_cap * max(low or [p.power_w for p in here])
+
+
+def capped(
+    cycle: Cycle, template: Sequence[Phase], shift_s: float, config: CycleConfig | None = None
+) -> Cycle:
+    """The cycle with its power outside its heating members capped by the
+    template (:func:`_cap_w`), the template's offsets moved by ``shift_s``
+    (where its first heating is in the cycle); its phases segmented again."""
+    cfg = config or CycleConfig()
+    res = cycle.resolution_s
+    heats = [m for m in cycle.members if _heat_like(m, cfg)]
+    profile = []
+    for k, p in enumerate(cycle.profile):
+        b0 = cycle.start + k * res
+        heat = min(sum(m.overlap_energy_wh(b0, b0 + res) * 3600.0 / res for m in heats), p)
+        cap = _cap_w(template, b0 - cycle.start - shift_s, heat > 0, cfg)
+        profile.append(round(heat + min(p - heat, cap), 1))
+    return Cycle(
+        start=cycle.start,
+        end=cycle.end,
+        resolution_s=res,
+        profile=profile,
+        phases=segment(profile, res, cfg),
+        members=cycle.members,
+        template=cycle.template,
+        distance=cycle.distance,
+        skeleton=cycle.skeleton,
+    )
+
+
+def find_skeletons(
+    points: Sequence[tuple[float, float]],
+    base_w: float,
+    activations: Sequence[Activation],
+    templates: Mapping[str, Sequence[Phase]],
+    known: Iterable = (),
+    start: float | None = None,
+    end: float | None = None,
+    config: CycleConfig | None = None,
+) -> list[Cycle]:
+    """The cycles of the templates with a skeleton (2 to ``MAX_SKELETON``
+    heatings) found from their heatings alone, among ``activations``: a
+    heating-like activation (steady, from ``heat_w``) that fits the
+    template's first heating (power within ``skeleton_power_tol``, duration
+    within ``skeleton_duration``), and one that fits each next heating
+    starting where the template puts it (within ``skeleton_tol_s``, or
+    ``skeleton_tol`` of its delay). The cycle spans the template from its
+    first heating; its members are the heatings and the heating-like
+    fragments next to them (a heating that starts in two steps); its own
+    power is theirs plus, outside them, what the load draws above the load
+    around the cycle, never more than the template's low phase there (the
+    loads running beside it are not in it). Returns the cycles with
+    ``template`` and ``distance`` (:func:`skeleton_distance`), nearest
+    first and never two on the same activation; those starting in
+    ``[start, end)``."""
+    cfg = config or CycleConfig()
+    skeletons = {tid: skeleton(t) for tid, t in templates.items()}
+    skeletons = {tid: h for tid, h in skeletons.items() if h}
+    if not points or not skeletons:
+        return []
+    heats = sorted((a for a in activations if _heat_like(a, cfg)), key=lambda a: a.start)
+    found: list[tuple[float, float, str, list[Activation]]] = []
+    for tid in sorted(skeletons):
+        h = skeletons[tid]
+        for a0 in heats:
+            if not _fits(a0, h[0], cfg):
+                continue
+            chosen = [a0]
+            for hi in h[1:]:
+                delay = hi.offset_s - h[0].offset_s
+                tol = max(cfg.skeleton_tol_s, cfg.skeleton_tol * delay)
+                near = [
+                    a
+                    for a in heats
+                    if a.start >= chosen[-1].end
+                    and abs(a.start - a0.start - delay) <= tol
+                    and _fits(a, hi, cfg)
+                ]
+                if not near:
+                    break
+                chosen.append(min(near, key=lambda a: (abs(a.start - a0.start - delay), a.start)))
+            if len(chosen) < len(h):
+                continue
+            seen = [Phase(HEAT, h[0].offset_s + a.start - a0.start, a.duration_s, a.power_w) for a in chosen]
+            d = skeleton_distance(seen, h, cfg)
+            if d <= cfg.match_distance:
+                found.append((d, a0.start, tid, chosen))
+    used: set[int] = set()
+    # never where a cycle was already recognised
+    spans = [(a.start, a.end) for a in activations if getattr(a, "multiphase", False)]
+    L = None
+    out: list[Cycle] = []
+    for d, _, tid, chosen in sorted(found, key=lambda x: (x[0], x[1], x[2])):
+        template = templates[tid]
+        h0 = skeletons[tid][0]
+        c0 = chosen[0].start - h0.offset_s
+        c1 = c0 + max(p.offset_s + p.duration_s for p in template)
+        if any(id(a) in used for a in chosen) or any(min(c1, b) - max(c0, a) > 0 for a, b in spans):
+            continue
+        if start is not None and not start <= c0 < (end if end is not None else math.inf):
+            continue
+        # a heating that starts or ends in two steps: the fragment just before
+        # or after it is in it (not a kettle switched on during it)
+        members = list(chosen)
+        near = cfg.min_phase_s
+        for a in activations:
+            if id(a) in used or any(a is m for m in members) or not _heat_like(a, cfg):
+                continue
+            if any(m.start - near <= a.start and a.end <= m.start + 1.0 for m in chosen) or any(
+                m.end - 1.0 <= a.start and a.end <= m.end + near for m in chosen
+            ):
+                members.append(a)
+        L = L or _Load(points, base_w, activations, known, cfg)
+        res = L.res
+        i0, i1 = L.index(c0), L.index(c1 - 1e-6) + 1
+        ids = {id(a) for a in members}
+        others = [a for a in activations if id(a) not in ids]
+        local = L.local_base(i0, i1, others, cfg)
+        raw = [max(L.own(k, others) - local, 0.0) for k in range(i0, i1)]
+        used.update(ids)
+        spans.append((c0, c1))
+        c = Cycle(L.time(i0), L.time(i1), res, raw, [], members, template=tid, distance=d, skeleton=True)
+        out.append(capped(c, template, c0 - L.time(i0), cfg))
+    out.sort(key=lambda c: c.start)
     return out

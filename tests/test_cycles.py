@@ -272,6 +272,8 @@ class TestRegistryAndAttribution(unittest.TestCase):
     def test_recognised_cycle_replaces_its_activations(self):
         for report in self.data["reports"]:
             cycles = [a for a in report["activations"] if a.get("multiphase")]
+            # those found from their heatings alone leave the other loads between them
+            skeletons = {c["start"] for c in report["cycles"] if c.get("skeleton")}
             for c in cycles:
                 # no activation of more than 1 kW left inside a recognised cycle
                 inside = [
@@ -283,7 +285,8 @@ class TestRegistryAndAttribution(unittest.TestCase):
                     and a["power_w"] >= 1000
                     and a["end"] - a["start"] >= 300
                 ]
-                self.assertEqual(inside, [], c)
+                if c["start"] not in skeletons:
+                    self.assertEqual(inside, [], c)
                 self.assertTrue(c["phases"])
                 self.assertIn(c["signature"], self.data["templates"])
             # the curve never explains more than the house
