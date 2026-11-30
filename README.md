@@ -94,7 +94,7 @@ one cycling use too, from its fourth regular burst.
   down, measured by its energy, but the steps its modulation makes can still be paired into
   short uses next to it, until you name its signature. A measured EV charger or heat pump is
   best declared as a sub-meter; one whose entity tells when it runs (a charging state, a
-  compressor sensor) can be declared *variable* (add-on 0.24.0, see *Appliances in Home
+  compressor sensor) can be declared *variable* (add-on 0.26.0, see *Appliances in Home
   Assistant*);
 - multi-phase appliances (dishwasher, washing machine, dryer): a first version groups their
   heating and low-power phases into **cycles** and proposes each recurring programme as one
@@ -398,7 +398,7 @@ you validate**. From the integration page you can:
   seen yet, described by its power and a typical use ("Kettle, 2000 W, short"): its first use
   is recognised by that power. Tick *Power varies while it runs* for an EV charger, an
   inverter heat pump or air conditioner whose entity (a relay, a charging state, a compressor
-  sensor) tells when it runs (add-on 0.24.0): it is then measured over each of its runs,
+  sensor) tells when it runs (add-on 0.26.0): it is then measured over each of its runs,
   whatever its power does, and the power changes inside a run are its own, never other
   appliances to review (an appliance used during one of its runs is counted in it). Without
   such an entity, with the *blocks of variable power* option, name its `var-…` signature in
@@ -776,7 +776,7 @@ quatrième rafale régulière.
   sa modulation peuvent encore être appariées en usages courts à côté, jusqu'à ce que vous
   nommiez sa signature. Une borne ou une pompe à chaleur mesurée se déclare de préférence en
   sous-compteur ; celle dont une entité dit quand elle fonctionne (un état de charge, un
-  capteur de compresseur) peut être déclarée *variable* (add-on 0.24.0, voir *Les appareils
+  capteur de compresseur) peut être déclarée *variable* (add-on 0.26.0, voir *Les appareils
   dans Home Assistant*) ;
 - les appareils à plusieurs phases (lave-vaisselle, lave-linge, sèche-linge) : une première
   version regroupe leurs phases de chauffe et de faible puissance en **cycles** et propose
@@ -1112,7 +1112,7 @@ pour les **appareils pilotés** (dès que leur puissance a été apprise) et, de
   (« Bouilloire, 2000 W, courte ») : sa première utilisation est reconnue à cette puissance.
   Cochez *Sa puissance varie pendant qu'il fonctionne* pour une borne de recharge, une pompe
   à chaleur ou une climatisation *inverter* dont une entité (un relais, un état de charge, un
-  capteur de compresseur) dit quand elle fonctionne (add-on 0.24.0) : elle est alors mesurée
+  capteur de compresseur) dit quand elle fonctionne (add-on 0.26.0) : elle est alors mesurée
   sur chacune de ses marches, quoi que fasse sa puissance, et les variations de puissance
   pendant une marche sont les siennes, jamais d'autres appareils à examiner (un appareil
   utilisé pendant une de ses marches est compté dedans). Sans une telle entité, avec l'option
