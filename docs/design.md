@@ -872,7 +872,7 @@ light version (standard library, deterministic, a few ms per day) groups them:
    switched loads and the activations longer than 2.5 h (a water heater) is *active* from
    `low_w` (50 W): a local threshold far below the step threshold. Active minutes with pauses
    shorter than `max_gap_s` (10 min) form segments. The heating-like activations (steady, at
-   least 1 kW, 5 min to 2 h, not a kettle) are chained (add-on 0.23.0+): one joins the chain of
+   least 1 kW, 5 min to 2 h, not a kettle) are chained (add-on 0.27.0+): one joins the chain of
    the one before when its power is within `bridge_tol` (15 %) of it and it starts at most
    `bridge_s` (2 h 30) after its end, **whatever runs between them**: a dishwasher's pump of a
    few tens of watts is often under the noise of the curve or mixed with the evening's loads,
@@ -884,7 +884,7 @@ light version (standard library, deterministic, a few ms per day) groups them:
    not a short burst of heating power such as a kettle). Its own power, minute by minute, is
    the load minus the base, the switched loads, every non-member activation and the **load
    around it** (the lower of the medians of `local_base_s`, 20 min, before and after it, at
-   least 0; add-on 0.23.0+: the evening's lights are no longer in it), and it is trimmed to
+   least 0; add-on 0.27.0+: the evening's lights are no longer in it), and it is trimmed to
    its first and last minute from `low_w`. It is kept when it lasts 30 min to 4 h and has
    either at least 10 min of activity outside its heating phases or two heatings apart (the
    activity between them may be under the noise), and at least one heating phase. A burst
@@ -902,7 +902,7 @@ light version (standard library, deterministic, a few ms per day) groups them:
    their weight. A pair costs `|log2 power ratio| + 0.5 |log2 duration ratio| + 2 x the
    difference of their positions in the cycle` (capped at 3): the second heating of a
    dishwasher is not the single one of a washing machine. Plus `0.5 |log2|` of the energy ratio
-   and `0.25 |log2|` of the span ratio. Or, when it is smaller (add-on 0.23.0+), the
+   and `0.25 |log2|` of the span ratio. Or, when it is smaller (add-on 0.27.0+), the
    **skeleton distance** (`skeleton_distance`): two cycles with the same number of heating
    phases, 2 to 4 (a heater cycling on its thermostat is no skeleton), compared on those
    alone: per heating, weighed by its share of the heating energy, `|log2 power ratio| +
@@ -916,7 +916,7 @@ light version (standard library, deterministic, a few ms per day) groups them:
    order, a candidate joins the nearest medoid within the distance or starts a cluster; medoids
    recomputed, three passes). The template is the medoid's phases, each one's power, duration
    and offset replaced by the weighted medians over the members' phases aligned to it; the
-   offsets are counted from the first heating (add-on 0.23.0+: a candidate may start at its
+   offsets are counted from the first heating (add-on 0.27.0+: a candidate may start at its
    first heating, its first low phase under the noise, or minutes before it, and the median of
    raw offsets put the eco programme's second heating 71 minutes after the first instead of 93).
 5. **Attribution** (`attribute`, in `analyze()`). `AnalysisConfig.cycle_templates` holds the
@@ -926,14 +926,14 @@ light version (standard library, deterministic, a few ms per day) groups them:
    template aligns, becomes one `CycleActivation` of that signature and replaces its member
    activations: the heating phases no longer count for their steady signatures, and the
    low-power phases leave *other*. Its power minute by minute is the candidate's, **capped by
-   the template** outside its heating members (add-on 0.23.0+, `capped`): at most `low_cap`
+   the template** outside its heating members (add-on 0.27.0+, `capped`): at most `low_cap`
    (1.5) times the template's phase there (0 outside the template; during a heating member,
    1.5 times the template's median low phase, its pump), the template's first heating aligned
    with the cycle's. The loads that run beside it are no longer counted in it. `power_w` is its
    mean power. The curve, the peaks, the hourly statistics (`Matcher` returns the template id
    of a `multiphase` activation) and the daily signatures (kind `multiphase`) use it like any
    activation.
-6. **Recognition from the heatings** (`find_skeletons`, add-on 0.23.0+), after the
+6. **Recognition from the heatings** (`find_skeletons`, add-on 0.27.0+), after the
    attribution, for the validated templates with a skeleton: among the day's activations not
    in a recognised cycle, a heating-like one (steady, from 800 W, at most 2 h) that fits the
    template's first heating (power within `skeleton_power_tol`, 15 %: a heating element has
@@ -952,7 +952,7 @@ light version (standard library, deterministic, a few ms per day) groups them:
 **Evaluation** on synthetic cycles (`tests/test_cycles.py`, `--eval`: a dishwasher, a washing
 machine and a tumble dryer on about half of the days each, random phase durations and powers,
 the motor in bursts, noise, a fridge, kettles, an oven, a hob, a water heater and a TV; 60 days,
-every learned template used). Seed 7, before and after add-on 0.23.0: precision 0.85 and 0.85,
+every learned template used). Seed 7, before and after add-on 0.27.0: precision 0.85 and 0.85,
 recall 0.63 and 0.71 of all the cycles (0.83 and 0.83 of the cycles that do not overlap another
 appliance's: the gain is on the overlapping ones, recognised from their heatings), median
 energy error per recognised cycle 7 / 3 / 9 % and 5 / 2 / 5 % (dishwasher / dryer / washing

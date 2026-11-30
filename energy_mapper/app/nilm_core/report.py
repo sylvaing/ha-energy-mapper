@@ -18,7 +18,8 @@ from .activations import (
 )
 from .cold import COLD, ColdConfig, Quiet, Track, track_dict
 from .cold import detect as detect_cold
-from .cycles import CycleConfig, Phase, absorb, attribute, find_cycles, find_skeletons
+from .cycles import CycleConfig, Phase, attribute, find_cycles, find_skeletons
+from .cycles import absorb as absorb_cycles
 from .known import PROFILED, KnownLoad, SwitchedLoadConfig, explain_low_steps, resolve_switched_load
 from .quality import meter_quality
 from .reactive import (
@@ -544,7 +545,7 @@ def analyze(
     every = attribute(candidates, sessions + pairs, templates, config.cycles)
     # then the cycles whose low phases the curve does not show, from their heatings
     skeletons = find_skeletons(points, base_est, every, templates, known, start, end, config.cycles)
-    every = absorb(skeletons, every)
+    every = absorb_cycles(skeletons, every)
     candidates = sorted([*candidates, *skeletons], key=lambda c: c.start)
     acts = [a for a in every if a.end > start and a.start < end]
     signatures = cluster(acts, local_hour=local_hour)
