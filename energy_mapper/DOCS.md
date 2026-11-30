@@ -295,7 +295,7 @@ ramp of 30 s to a few minutes, its power modulates while it runs, and it
 stops with a step, in stages or with a ramp down. The analysis looks for
 steps and pairs an on-step with an off-step of the same size, so such a
 block is hardly ever a use and its energy stays *unexplained*.
-`variable_blocks` (add-on 0.23.0+, `false` by default, experimental) ends
+`variable_blocks` (add-on 0.25.0+, `false` by default, experimental) ends
 the analysis with a look at what is left unexplained, minute by minute:
 
 - **A block** starts where what is left rises by at least the step
@@ -398,7 +398,7 @@ Each report is a JSON document with:
   thermostat (regular bursts of the same power, at least 4, up to 15 minutes
   apart; add-on 0.16.0+) is one `cycling` activation with its `duty`, `on_s`
   and `period_s`, and `blocks`: `[[start, end]]`, when it was on. A block of
-  variable power (add-on 0.23.0+, only with `variable_blocks`) is one
+  variable power (add-on 0.25.0+, only with `variable_blocks`) is one
   activation with `variable: true`, `level_w` (what was left before it) and
   `max_w` (its highest minute); its `power_w` is its high level and `duty`
   its mean over it, and its signature is of kind `variable`;
@@ -669,7 +669,7 @@ Accepted keys (all optional; `null`, `""` and `[]` mean "absent"):
 | `adaptive_threshold` | `true` / `false` (add-on 0.17.0+) |
 | `cold_appliances` | `true` / `false` (add-on 0.18.0+; acts only with `adaptive_threshold`) |
 | `reactive_power` | `true` / `false` (add-on 0.20.0+; acts only with `adaptive_threshold`) |
-| `variable_blocks` | `true` / `false` (add-on 0.23.0+) |
+| `variable_blocks` | `true` / `false` (add-on 0.25.0+) |
 | `reactive_entity` | `sensor.*`: the reactive power or power factor sensor of the grid meter (add-on 0.20.0+); `automatic.reactive_entity` is the one found on the grid meter's device |
 | `peak_threshold_w` | 100 to 100000 |
 | `analysis_time` | `HH:MM` (or `HH:MM:SS`, stored as `HH:MM`); applies after the next analysis |

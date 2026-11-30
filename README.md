@@ -90,7 +90,7 @@ one cycling use too, from its fourth regular burst.
   appliance that stays on for hours, see the settings);
 - loads whose power varies continuously: EV chargers that modulate, inverter heat pumps and
   air conditioners, induction hobs at high power. The experimental *blocks of variable power*
-  option (add-on 0.23.0) makes one use of each block that ramps up, modulates and comes back
+  option (add-on 0.25.0) makes one use of each block that ramps up, modulates and comes back
   down, measured by its energy, but the steps its modulation makes can still be paired into
   short uses next to it; a measured EV charger or heat pump is best declared as a sub-meter
   (declaring a variable load will be handled in [#16](https://github.com/sylvaing/ha-energy-mapper/issues/16));
@@ -565,7 +565,7 @@ on/off states come with real-time detection
   (a television at about 100 W) is found as one use when the level of the curve shows it from
   start to end, and becomes a signature once it came back on several days; in a busy
   evening, when another small load stops while it is on, it is cut short or missed.
-- **Variable loads**: with the experimental *blocks of variable power* option (add-on 0.23.0,
+- **Variable loads**: with the experimental *blocks of variable power* option (add-on 0.25.0,
   off by default), a block that only shows as unexplained energy (a heat pump's ramp, its
   modulation, its end in stages) becomes one use; two variable appliances running at once are
   one block, an unpaired steady load of a quarter of an hour or more becomes a block too, and
@@ -763,7 +763,7 @@ quatrième rafale régulière.
   les congélateurs, voir les réglages) ;
 - les appareils dont la puissance varie en continu : borne de recharge qui module, pompe à
   chaleur et climatisation *inverter*, plaque à induction à pleine puissance. L'option
-  expérimentale *blocs de puissance variable* (add-on 0.23.0) fait un seul usage de chaque
+  expérimentale *blocs de puissance variable* (add-on 0.25.0) fait un seul usage de chaque
   bloc qui monte en rampe, module puis redescend, mesuré par son énergie, mais les marches de
   sa modulation peuvent encore être appariées en usages courts à côté ; une borne ou une
   pompe à chaleur mesurée se déclare de préférence en sous-compteur (la déclaration d'une
@@ -1285,7 +1285,7 @@ La puissance et l'état de marche en direct viendront avec la détection en temp
   appareils de froid aux mêmes marches de puissance ne sont pas distingués, et la vue en
   direct ne les montre pas.
 - **Charges variables** : avec l'option expérimentale *blocs de puissance variable* (add-on
-  0.23.0, désactivée par défaut), un bloc qui n'apparaît que comme énergie inexpliquée (la
+  0.25.0, désactivée par défaut), un bloc qui n'apparaît que comme énergie inexpliquée (la
   rampe d'une pompe à chaleur, sa modulation, sa fin par paliers) devient un usage ; deux
   appareils variables en même temps font un seul bloc, une charge constante non appariée d'un
   quart d'heure ou plus devient aussi un bloc, et la vue en direct ne les montre pas.
