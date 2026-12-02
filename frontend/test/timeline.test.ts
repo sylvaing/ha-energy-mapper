@@ -12,6 +12,7 @@ import {
   timelineRows,
   visibleBlocks,
 } from "../src/timeline.ts";
+import { expandSubmeters } from "../src/data.ts";
 import type { CurvePoint, Peak, Registry, Report } from "../src/types.ts";
 
 const T0 = Date.UTC(2027, 2, 9, 0, 0) / 1000;
@@ -202,4 +203,26 @@ test("whole day: no window, or a window covering the day", () => {
   assert.equal(isWholeDay(null, r), true);
   assert.equal(isWholeDay([r.start, r.end], r), true);
   assert.equal(isWholeDay([r.start + 60, r.end], r), false);
+});
+
+test("rows: one per measured device (#64), running above its standby", () => {
+  const r = report();
+  r.start = T0 + 8 * 3600;
+  r.submeters = [
+    { entity_id: "sensor.tv_plug_power", name: "Television", energy_kwh: 0.2, power: [[0, 2], [1, 120], [3, 2], [4, 115], [5, 2]] },
+    { entity_id: "sensor.lights_power", name: "Lights", estimated: true, energy_kwh: 0.1, power: [[2, 60]] },
+  ];
+  r.curve = r.curve.map((p, i) => ({ ...p, submetered: [2, 120, 180, 62, 175, 62][i] ?? 62, estimated: i >= 2 ? 60 : 0 }));
+  const rows = timelineRows(expandSubmeters(r), null);
+  const tv = rows.find((x) => x.id === "sub:sensor.tv_plug_power")!;
+  const t0 = r.start;
+  assert.deepEqual(tv.periods.map((p) => [p.start, p.end]), [
+    [t0 + 60, t0 + 180],
+    [t0 + 240, t0 + 300],
+  ]);
+  assert.equal(tv.runs, 2);
+  const lights = rows.find((x) => x.id === "sub:sensor.lights_power")!;
+  assert.equal(lights.kind, "estimated");
+  assert.equal(lights.periods[0].start, t0 + 120);
+  assert.ok(!rows.some((x) => x.id === "submetered" || x.id === "estimated"));
 });

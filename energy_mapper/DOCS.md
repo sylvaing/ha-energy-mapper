@@ -562,7 +562,7 @@ bounded, whatever the age of the installation:
 
 | Kept | Retention | Order of size |
 |---|---|---|
-| Full daily report, with the per-minute curve (`reports/`, gzip) | `report_retention_days` (90 days) | ~2 MB |
+| Full daily report, with the per-minute curve and, since 0.28.0, the power of each smart plug and sensor (`reports/`, gzip) | `report_retention_days` (90 days) | ~2 MB (about 0.6 MB more with 30 measured devices, 3.3 MB at the very most) |
 | Day summary: everything but the curve (`summaries/`, gzip) | until the weight of its activations falls below 1 % (~200 days with a 30-day half-life) | ~1 MB |
 | Signature registry (`registry.json`) | while a signature's weight is above 1 %; forever once it is named; the 100 most recently ignored ones after they fade out | tens of KB |
 | Energy Mapper statistic id of each published appliance (`statistic_ids.json`) | forever | a few KB |

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.28.0
+
+- The report gives each smart plug and sensor on its own (#64): `submeters`
+  lists every measured or estimated device that drew something, with its
+  name (the one of the Energy dashboard), its energy of the day and the
+  changes of its per-minute power. The panel (integration 0.24.0) then shows
+  one row per device in *What used energy* and in the timeline, instead of
+  one row for all of them.
+- The totals and the curve are unchanged (`submetered` and `estimated` are
+  still there), so an older panel shows the new reports as before, and the
+  reports made before this version keep their single row.
+- The size stays bounded: at most 288 changes of power are kept per device
+  and day (a standby that flickers by a watt is one entry), about 7 KB more
+  per day (gzip) on an installation with 30 measured devices, 37 KB at the
+  very most. The day summaries, kept longer, only keep the energy of each
+  device.
+- A peak names the devices of its measured and estimated parts (the largest,
+  5 at most).
+- A sub-meter given by hand (option `submeters`) is named after its sensor's
+  friendly name instead of its entity id.
+
 ## 0.27.0
 
 - Multi-phase appliances (#26): cycles whose low phases the curve does not

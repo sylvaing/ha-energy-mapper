@@ -321,8 +321,11 @@ now, below). The tab and the day are kept in the address, so a view can be bookm
   notable threshold (dashed) and the peaks shaded; zoom with the slider or the mouse wheel.
   Each appliance keeps its colour from one day to the next.
 - **What used energy**: one row per appliance of the day, by energy, with its colour, a
-  short detail (runs and time span, *in cycles*, time on for switched loads) and kWh; base
-  load, plugs and sensors, estimated and unexplained are rows too. Appliances still to name
+  short detail (runs and time span, *in cycles*, time on for switched loads) and kWh. Each
+  smart plug and each sensor is a row of its own, *measured* or *estimated*, with its runs
+  above its standby (add-on 0.28.0 and integration 0.24.0; beyond the 8 largest of the day
+  they are folded into *Other plugs and sensors*; days analysed by an older add-on keep one
+  row for all of them). Base load and unexplained are rows too. Appliances still to name
   are in italics with a dashed dot. Select a row to highlight that appliance in the timeline;
   administrators can open an unnamed one in *To review*.
 - **Peaks**: the day's top episodes (up to 5) with what was running at the maximum and the
@@ -1034,8 +1037,11 @@ dans l'adresse : une vue peut être mise en favori.
   Chaque appareil garde sa couleur d'un jour à l'autre.
 - **Ce qui a consommé** : une ligne par appareil de la journée, par énergie, avec sa
   couleur, un court détail (nombre de fois et plage horaire, *en cycles*, durée allumée pour
-  les appareils pilotés) et les kWh ; la consommation de fond, les prises et capteurs,
-  l'estimé et le non expliqué sont aussi des lignes. Les appareils à nommer sont en italique
+  les appareils pilotés) et les kWh. Chaque prise connectée et chaque capteur a sa propre
+  ligne, *mesuré* ou *estimé*, avec ses périodes de marche au-dessus de sa veille (add-on
+  0.28.0 et intégration 0.24.0 ; au-delà des 8 plus gros de la journée, ils sont regroupés
+  dans *Autres prises et capteurs* ; les jours analysés par un add-on plus ancien gardent une
+  seule ligne pour tous). La consommation de fond et le non expliqué sont aussi des lignes. Les appareils à nommer sont en italique
   avec un point en pointillés. Sélectionnez une ligne pour mettre l'appareil en évidence dans
   la frise ; les administrateurs peuvent ouvrir l'examen d'un appareil sans nom.
 - **Pics** : les épisodes les plus hauts de la journée (jusqu'à 5) avec ce qui tournait au

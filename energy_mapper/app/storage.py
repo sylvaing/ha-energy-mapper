@@ -68,8 +68,15 @@ def _read(path: pathlib.Path):
 
 
 def summary_of(report: dict) -> dict:
-    """A day summary: the report without its per-minute curve."""
-    return {k: v for k, v in report.items() if k != "curve"}
+    """A day summary: the report without its per-minute curve, nor the
+    per-minute power of each sub-meter (#64; their energy is kept)."""
+    out = {k: v for k, v in report.items() if k != "curve"}
+    if isinstance(out.get("submeters"), list):
+        out["submeters"] = [
+            {k: v for k, v in m.items() if k != "power"} if isinstance(m, dict) else m
+            for m in out["submeters"]
+        ]
+    return out
 
 
 def _days_in(folder: pathlib.Path) -> list[str]:

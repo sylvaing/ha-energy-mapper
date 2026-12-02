@@ -3,7 +3,16 @@
 import { formatDuration, formatNumber, formatPower, formatTime, type LocaleInfo } from "./format.ts";
 import type { Translate } from "./i18n.ts";
 import type { NameSource } from "./names.ts";
-import type { CurvePoint, Days, Peak, PeakPart, Registry, RegistrySignature, Report } from "./types.ts";
+import type {
+  CurvePoint,
+  Days,
+  Peak,
+  PeakPart,
+  Registry,
+  RegistrySignature,
+  Report,
+  SubmeterDetail,
+} from "./types.ts";
 
 export type SeriesKind = "base" | "submetered" | "estimated" | "known" | "signature" | "other";
 
@@ -18,6 +27,100 @@ export interface StackSeries {
   /** signatures: the registry id (or daily id), shown as secondary text */
   ref?: string;
   energy_kwh: number;
+  /** measured and estimated devices (#64): the devices of `Report.submeters`
+   * it sums (their indexes). Absent on the aggregated series of a report
+   * without per-device detail */
+  devices?: number[];
+  /** one device on its own: its power sensor */
+  entity_id?: string;
+}
+
+/** At most this many measured or estimated devices get a row of their own
+ * (#64), the largest of the day; the others are folded into "Other plugs and
+ * sensors" (and "Other estimated devices"). */
+export const DEVICE_ROWS = 8;
+
+/** Id of the series of one measured or estimated device. */
+export const deviceSeriesId = (entity_id: string): string => `sub:${entity_id}`;
+
+/** The devices of the report with some energy, with their index in
+ * `Report.submeters`; empty for a report without per-device detail (add-on
+ * older than 0.28.0), whose plugs and sensors stay one aggregated series. */
+function measuredDevices(report: Report): { index: number; device: SubmeterDetail }[] {
+  return (report.submeters ?? [])
+    .map((device, index) => ({ index, device }))
+    .filter(({ device }) => device && typeof device.entity_id === "string" && device.energy_kwh >= 0.0005);
+}
+
+/** The report with the power of each device at each point of the curve
+ * (`CurvePoint.sub`), decoded from the changes the add-on stores (#64). The
+ * same report when it has no per-device detail or is already expanded. */
+export function expandSubmeters(report: Report): Report {
+  const devices = report.submeters ?? [];
+  const curve = report.curve ?? [];
+  if (!devices.length || !curve.length || curve.every((p) => p.sub)) return report;
+  const step = report.curve_step_s && report.curve_step_s > 0 ? report.curve_step_s : 60;
+  const buckets = curve.map((p) => Math.round((p.t - report.start) / step));
+  const subs: number[][] = curve.map(() => new Array<number>(devices.length).fill(0));
+  devices.forEach((device, d) => {
+    const changes = [...(device?.power ?? [])].sort((a, b) => a[0] - b[0]);
+    let next = 0;
+    let value = 0;
+    buckets.forEach((bucket, i) => {
+      while (next < changes.length && changes[next][0] <= bucket) value = changes[next++][1];
+      subs[i][d] = value;
+    });
+  });
+  // the changes are kept with a tolerance: at each point the devices are
+  // scaled to what the curve has for them all, measured and estimated apart,
+  // so that the stack still adds up to the house
+  const kinds = [false, true].map((estimated) =>
+    devices.map((m, d) => (Boolean(m?.estimated) === estimated ? d : -1)).filter((d) => d >= 0),
+  );
+  curve.forEach((p, i) => {
+    const est = p.estimated ?? 0;
+    const targets = [Math.max((p.submetered ?? 0) - est, 0), est];
+    kinds.forEach((members, k) => {
+      const total = members.reduce((n, d) => n + subs[i][d], 0);
+      if (total > 0) for (const d of members) subs[i][d] *= targets[k] / total;
+    });
+  });
+  return { ...report, curve: curve.map((p, i) => ({ ...p, sub: subs[i] })) };
+}
+
+/** The series of the measured and estimated devices (#64): one per device
+ * for the `DEVICE_ROWS` largest, the others folded per kind under the ids of
+ * the aggregated series ("submetered", "estimated"). A fold of one device is
+ * that device. */
+function deviceSeries(devices: { index: number; device: SubmeterDetail }[]): StackSeries[] {
+  const sorted = [...devices].sort(
+    (a, b) => b.device.energy_kwh - a.device.energy_kwh || a.device.name.localeCompare(b.device.name),
+  );
+  const single = ({ index, device }: { index: number; device: SubmeterDetail }): StackSeries => ({
+    id: deviceSeriesId(device.entity_id),
+    kind: device.estimated ? "estimated" : "submetered",
+    keys: [],
+    name: device.name || device.entity_id,
+    energy_kwh: device.energy_kwh,
+    devices: [index],
+    entity_id: device.entity_id,
+  });
+  const out = sorted.slice(0, DEVICE_ROWS).map(single);
+  const rest = sorted.slice(DEVICE_ROWS);
+  for (const kind of ["submetered", "estimated"] as const) {
+    const fold = rest.filter(({ device }) => Boolean(device.estimated) === (kind === "estimated"));
+    if (fold.length === 1) out.push(single(fold[0]));
+    else if (fold.length)
+      out.push({
+        id: kind,
+        kind,
+        keys: [kind],
+        name: kind,
+        energy_kwh: fold.reduce((n, { device }) => n + device.energy_kwh, 0),
+        devices: fold.map(({ index }) => index),
+      });
+  }
+  return out;
 }
 
 /** Name of a signature without label (see names.ts): built from what it is. */
@@ -73,7 +176,8 @@ function sortByEnergy<T extends { energy_kwh: number; name: string }>(items: T[]
   return items.sort((a, b) => b.energy_kwh - a.energy_kwh || a.name.localeCompare(b.name));
 }
 
-/** The stacked series, bottom to top: base load, sub-meters, switched loads,
+/** The stacked series, bottom to top: base load, sub-meters (one per device
+ * when the report has them one by one, see `deviceSeries`), switched loads,
  * signatures (by decreasing energy), then the unexplained rest. Several daily
  * clusters matched to the same registry signature share one series. */
 export function stackSeries(report: Report, registry: Registry | null, namer?: Namer): StackSeries[] {
@@ -83,11 +187,17 @@ export function stackSeries(report: Report, registry: Registry | null, namer?: N
   // with them (reports older than add-on 0.8.1 have no `estimated`: all measured)
   const estimated = e.estimated ?? 0;
   const measured = Math.max((e.submetered ?? 0) - estimated, 0);
-  if (measured > 0 || report.curve.some((p) => p.submetered - (p.estimated ?? 0) > 0)) {
-    out.push({ id: "submetered", kind: "submetered", keys: ["submetered"], name: "submetered", energy_kwh: measured });
-  }
-  if (estimated > 0 || report.curve.some((p) => (p.estimated ?? 0) > 0)) {
-    out.push({ id: "estimated", kind: "estimated", keys: ["estimated"], name: "estimated", energy_kwh: estimated });
+  const devices = measuredDevices(report);
+  if (devices.length) {
+    // one by one (add-on 0.28.0+, #64)
+    out.push(...deviceSeries(devices));
+  } else {
+    if (measured > 0 || report.curve.some((p) => p.submetered - (p.estimated ?? 0) > 0)) {
+      out.push({ id: "submetered", kind: "submetered", keys: ["submetered"], name: "submetered", energy_kwh: measured });
+    }
+    if (estimated > 0 || report.curve.some((p) => (p.estimated ?? 0) > 0)) {
+      out.push({ id: "estimated", kind: "estimated", keys: ["estimated"], name: "estimated", energy_kwh: estimated });
+    }
   }
   const knownNames = new Set<string>(Object.keys(e.known ?? {}));
   for (const p of report.curve) for (const k of Object.keys(p.known ?? {})) knownNames.add(k);
@@ -130,6 +240,7 @@ export function stackSeries(report: Report, registry: Registry | null, namer?: N
 
 /** Power of one stacked series at one point (W). */
 export function seriesValue(point: CurvePoint, series: StackSeries): number {
+  if (series.devices) return series.devices.reduce((sum, i) => sum + (point.sub?.[i] ?? 0), 0);
   switch (series.kind) {
     case "base":
       return point.base ?? 0;
@@ -268,6 +379,11 @@ export interface UsageRow {
   on_s: number | null;
   /** base load: its power (W) */
   power_w: number | null;
+  /** measured and estimated devices (#64): how many devices the row sums,
+   * null for one device on its own and for a report without the detail */
+  devices?: number | null;
+  /** one device on its own: its power sensor */
+  entity_id?: string | null;
 }
 
 /** Spacing of the curve points (s): the smallest gap, 60 s by default. */
@@ -280,14 +396,26 @@ function curveStep(curve: CurvePoint[]): number {
   return Number.isFinite(step) ? step : 60;
 }
 
-/** The periods (s) where a series has some power in the curve: consecutive
- * points with power make one period, a gap in the curve ends it. */
+/** Power (W) above which a series counts as running: 0, and for one measured
+ * or estimated device (#64) a tenth of its highest power of the day, at
+ * least 5 W, so that its standby is not a run. */
+export function runningFloor(curve: CurvePoint[], series: StackSeries): number {
+  if (!series.entity_id) return 0;
+  let max = 0;
+  for (const p of curve) max = Math.max(max, seriesValue(p, series));
+  return Math.max(5, max / 10);
+}
+
+/** The periods (s) where a series has some power in the curve (more than
+ * `runningFloor`): consecutive points with power make one period, a gap in
+ * the curve ends it. */
 export function seriesPeriods(curve: CurvePoint[], series: StackSeries): [number, number][] {
   const step = curveStep(curve);
+  const floor = runningFloor(curve, series);
   const out: [number, number][] = [];
   let prev: number | null = null;
   for (const p of curve) {
-    if (seriesValue(p, series) > 0) {
+    if (seriesValue(p, series) > floor) {
       if (prev !== null && p.t - prev <= step * 1.5) out[out.length - 1][1] = p.t + step;
       else out.push([p.t, p.t + step]);
       prev = p.t;
@@ -320,7 +448,10 @@ export function usageRows(report: Report, registry: Registry | null, namer?: Nam
       span: curveSpan,
       on_s: null,
       power_w: null,
+      devices: s.devices && !s.entity_id ? s.devices.length : null,
+      entity_id: s.entity_id ?? null,
     };
+    if (s.entity_id) row.runs = periods.length || null;
     if (s.kind === "base") row.power_w = report.energy_kwh.base_w ?? null;
     if (s.kind === "known") {
       row.runs = periods.length || null;
@@ -386,10 +517,14 @@ export function usageDetail(row: UsageRow, t: Translate, info: LocaleInfo): stri
       parts.push(row.power_w != null ? t("always_on", { power: formatPower(row.power_w, info) }) : null);
       break;
     case "submetered":
-      parts.push(t("usage_measured"), span);
-      break;
     case "estimated":
-      parts.push(t("usage_estimated"), span);
+      // several devices folded into one row (#64), else one device and its runs
+      parts.push(
+        row.devices ? t("usage_devices", { count: formatNumber(row.devices, info) }) : null,
+        t(row.kind === "submetered" ? "usage_measured" : "usage_estimated"),
+        row.entity_id ? runs : null,
+        span,
+      );
       break;
     case "other":
       break;
@@ -405,6 +540,33 @@ export function usageDetail(row: UsageRow, t: Translate, info: LocaleInfo): stri
       break;
   }
   return parts.filter((p): p is string => Boolean(p)).join(" · ");
+}
+
+/** A peak's measured devices that are not named are shown together from this
+ * share of the measured part (the add-on names those above it). */
+const PEAK_REST_SHARE = 0.05;
+
+/** The parts of a peak for display: a measured (or estimated) part that
+ * names its devices (add-on 0.28.0+, #64) becomes one part per device, and
+ * what is left of it (the small ones, not named) a part of that kind with
+ * empty `devices`. */
+export function peakParts(peak: Peak): PeakPart[] {
+  const out: PeakPart[] = [];
+  for (const part of peak.parts ?? []) {
+    const devices = (part.kind === "submetered" || part.kind === "estimated" ? part.devices : undefined) ?? [];
+    if (!devices.length) {
+      out.push(part);
+      continue;
+    }
+    let left = part.power_w;
+    for (const d of devices) {
+      out.push({ kind: part.kind, name: d.name || d.entity_id, power_w: d.power_w, entity_id: d.entity_id });
+      left -= d.power_w;
+    }
+    // the devices too small to be named, together, when they count
+    if (left >= Math.max(1, PEAK_REST_SHARE * part.power_w)) out.push({ kind: part.kind, name: part.name, power_w: left, devices: [] });
+  }
+  return out;
 }
 
 /** Time (s) of the highest house power of the day: the curve point at the
