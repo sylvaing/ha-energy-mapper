@@ -1996,7 +1996,16 @@ steps and on the level of § 4.14:
   others. Their sizes, which may differ, and their reactive power when it is read (§ 4.15).
   An appliance that stops in stages minutes apart (the plug loses half its power, then the
   rest a quarter of an hour later) has no off-edge of its full power: the edge of a stage is
-  not kept. A step something measured explains is not an edge;
+  not kept. A reading of the plug taken in the middle of a change (92 W, 26 W half a minute
+  later, then nothing: less than a minute before the next, under 70 % of the one before) is
+  not a stage: the change is one edge, from the reading before it (#120). A step something
+  measured explains is not an edge;
+- its **stop as the house has it** (`stop`, #120): every low step down between the plug's
+  last reading before its off-edge and a minute after the reading that shows it, each with
+  its time from the plug's edge, its size and the reactive power of what stopped when it is
+  read; and what the plug lost there when that is not its power (`stop_plug_w`: the last
+  stage of a stop in stages). The plug measures its own appliance; the house meter sees what
+  stops with it;
 - what the **level** does there (`rise_w`, `fall_w`: kept for the reader, not used).
 
 An edge that is not there (a cooking session hides it) is simply missing.
@@ -2008,6 +2017,14 @@ spread of the edges seen, at least 12 % of the power and 10 W, at most 30 %), th
 power (the median of the edges that were measured, 2 at least; none otherwise), and the
 durations searched (from 0.75 of the shortest run to 1.5 of the longest: short uses are where
 the other loads are, and a longer evening than those seen is likely).
+
+**Its other stops** (`stops`, #120). The edges the search would have at each stop observed
+(each step of `stop`, and each two within a minute, as § 4.14 makes its edges), of at least
+half of what the plug lost there, that the usual off-edge does not take, are grouped by size.
+A group that **2** runs showed is a stop of its own: its size, its tolerance (as above), and
+its reactive power, which is that of everything that stops there together, when 2 of them
+were measured. That is the appliance that stops with what shares its remote control or its
+power strip, and the last stage of a stop in stages. A stop seen once is not learned.
 
 **The targeted search** (`find`), in `small_uses` on the edges and the level of § 4.14,
 **before** the blind search (what it takes is no longer free; a blind use that is the same
@@ -2029,7 +2046,20 @@ raised level is not reported again):
 - **without one it is as strict as the blind search** (`pair_ok` on both ends), and a single
   edge is not followed at all when the template has a reactive power: nothing then tells the
   appliance from another load of its power. A template without a reactive power follows a
-  single edge as the blind search does.
+  single edge as the blind search does;
+- an off-edge that is not the usual one may be **one of the other stops** (#120), on its own
+  size, tolerance and reactive power. More accepted stops is more wrong pairs, so when the
+  template has a reactive power such a stop must be **confirmed by its own**: one that was
+  learned without a reactive power, or an edge whose reactive step is not measured, is never
+  it. The use then has the power and the reactive power of its on-edge (the template's power
+  when the on-edge is hidden): what stopped is more than the appliance. The usual stop comes
+  first where both make a pair;
+- **a stop in stages ends at the last stage**, where the plug's run ends: when that stage
+  is one of the template's stops, the level only has to stay raised by what the house loses
+  there (the appliance draws less during the tail), and the use is counted at the template's
+  power over its whole length (on the reference installation the tail is 4 to 17 minutes at
+  half the power: 12 Wh too many on a use of 330). Without it, the level ends the use at the
+  first stage, as before.
 
 A use both edges of which are hidden is not searched. The search only reads the low steps, so
 it is for appliances under the smallest step tracked (the night threshold when there is one):
@@ -2090,6 +2120,65 @@ template cannot repair:
   reactive step is **not measured**: a single edge nothing confirms is not followed, and
   behind it the level is that of the loads the session started under.
 
+**The stop as the house has it, measured (#120).** The same installation two days later:
+the plug reported on 9 days (12 runs, 11 at about 93 W; it went unavailable during the
+last one, whose end is therefore not known), main at add-on 0.27.0. What the house loses at
+the 10 stops the plug shows:
+
+| Stop | The plug loses | The house loses (low steps down, with the reactive power of what stopped) |
+|---|---|---|
+| Day 1, evening | 93 W | 80 W (-17 var), alone |
+| Day 2, afternoon | 93 W | 93 W, then 97 W 57 s later |
+| Day 3, afternoon | 43 W, then 49 W 17 min later | 45 W at the last stage |
+| Day 3, afternoon | 94 W | nothing low (a step of 220 W 100 s before) |
+| Day 5, evening | 94 W | 62 W (-26 var), then 52 W 40 s later |
+| Day 6, evening | 92 W | 81 W (+50 var: a motor), then 78 W 25 s later |
+| Day 7, afternoon | 94 W | 58 W, then 79 W two minutes later |
+| Day 7, evening | 93 W (read at 26 W on the way) | 92 W (+10 var), then 101 W two minutes later |
+| Day 8, afternoon | 94 W | 135 W, then 97 W 21 s later |
+| Day 8, evening | 43 W, then 49 W some minutes later | 97 W, then 86 W (-22 var) 6 min 30 later |
+
+The television stops alone once. Seven times something else goes off within two minutes
+of it, but **not the same thing**: 52 to 135 W, with a motor's reactive power one evening,
+so the house loses 114 to 232 W in all. It is somebody leaving the room (the lights, another
+device), not a power strip: there is no second stop to learn, only the television's own step
+(78 to 101 W, inside the tolerance of the usual off-edge already) with company. And in
+company its reactive step is not measured (6 of the 8 whole stops: by day, or because the
+other step falls in the seconds the reactive power is read on), so nothing confirms it.
+
+Held out, as above (`--teach`, the plug then removed; before = main, after = with #120):
+
+| | 3 days of teaching, 7 sessions after | 6 days of teaching, 5 sessions after |
+|---|---|---|
+| Other stops learned | none (none seen twice) | 52 W and 175 W, each seen twice, no reactive power |
+| Sessions found whole, before / after | 1 / 1 | 1 / 1 |
+| Detections (right), before / after | 7 (4) / 7 (4) | 3 (2) / 3 (2) |
+| Energy inside its sessions, before / after | 34 % / 34 % | 22 % / 22 % |
+| Energy outside its sessions, before / after | 55 % / 55 % | 38 % / 38 % |
+| Without the power factor: found whole, detections (right), inside, outside | 0, 9 (2), 9 %, 52 % both | 0, 7 (1), 6 %, 84 % both |
+
+Each session's line is the same before and after, and so is everything else in the result
+(the measured devices, the cold appliances, the 50 signatures, the shares of the energy);
+without a taught signature the 17 daily reports are those of main, byte for byte. (The
+figures of main are not those of the table above: three more days, and the engine changed
+since, § 4.9 and § 4.17. The session found whole is the last one, whose end the plug did not
+give.)
+
+With 6 days, two groups are seen twice, both made of unrelated stops (the second step of day
+5 with the last stage of day 3; the sums of days 2 and 6), neither with a reactive power.
+Accepted on their size alone they added one wrong detection on the days after (a confirmed
+on-edge paired with a step of 50 W: energy outside 38 % to 46 %) and found nothing more:
+hence the rule that another stop needs its own reactive power.
+
+**The decision.** The stop is observed as the house has it and kept with each run; a second
+stop is learned when it comes back and searched when its reactive power confirms it (the
+power strip, the box that stays on: synthetic tests); a stop in stages ends at the last
+stage. On the reference installation it changes nothing, and it could not: what stops with
+this television changes every evening, and the sessions are missed before their stop is
+looked at (they start under the hob, the level is unknown for most of four of the seven,
+and twice the television's own off-step is taken as the stop of a cold appliance of that
+power).
+
 So on this house the answer for the television is the plug: its learning stays `learning`
 (the template exists after the third day, and five rehearsed uses are needed), and had it
 gone on it would have ended `unreliable`. What would change it is in the data: a meter that
@@ -2100,7 +2189,12 @@ with what switches off together with the appliance; nothing in the active power 
 Tests (`tests/test_taught.py`, synthetic): the template (not before three runs seen; the
 curve's power, not the plug's; the tolerance from the edges seen; the durations; the reactive
 power from two measured edges; a run at half the power; the edge between the plug's two
-readings, nearest in time; a stage's edge and an explained step are not edges); the search in
+readings, nearest in time; a stage's edge and an explained step are not edges); the stop
+(#120: a reading in the middle of a change; every low step down at the plug's off-edge; the
+last stage; a stop with other loads learned once seen twice, its reactive power that of all
+that stops, two steps more than a minute apart, much less than the plug lost; a speaker on
+the television's power strip; another reactive power; a stop in stages; another stop without
+its own reactive power); the search in
 a day with a compressor of the same power (the use names its signature; a fan of the same
 power and another reactive power is left to the blind search, and is taken without a
 reactive power; a duration never seen and another power are not the appliance; an on-edge
@@ -3741,7 +3835,7 @@ after.
   of the cycles found against what the curve drew above its baseline during their runs (the
   run mode of § 4.10).
 - **A plug that teaches, then goes away** (`--teach ENTITY[=NAME]`, `--teach-days N`, with
-  `--adaptive`; #80, § 4.16): the held-out replay of what a user does. For the first `N`
+  `--adaptive`; #80, #120, § 4.16): the held-out replay of what a user does. For the first `N`
   days its plug reported (4 by default) the days are analysed as the add-on analyses them
   while a plug teaches (observation, rehearsal of the template of the days before, the same
   functions: `teaching.watch_of`, `attach`, `status`); after the last of them the learning
