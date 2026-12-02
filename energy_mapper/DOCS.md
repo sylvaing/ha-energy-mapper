@@ -594,7 +594,7 @@ announces itself to Home Assistant through Supervisor discovery.
 | `GET /api/appliances` | The user's appliances: `{"appliances": [...]}` (below) |
 | `PUT /api/appliances` | Replaces them: `{"appliances": [...]}` as stored, or 400 `invalid_appliances` |
 | `GET /api/review` | The signatures to review, waiting and ignored, with their entity suggestions (below) |
-| `POST /api/review` | `{"id", "action": "validate", "wait", "ignore", "restore" or "reopen" (0.28.0+), "appliance"?}`: records a decision: `{"signature": {...}}` with its `review_state`; 404 `not_found`, 400 `invalid_review` |
+| `POST /api/review` | `{"id", "action": "validate", "wait", "ignore", "restore" or "reopen" (0.29.0+), "appliance"?}`: records a decision: `{"signature": {...}}` with its `review_state`; 404 `not_found`, 400 `invalid_review` |
 | `POST /api/signatures` | `{"kind": "steady" or "cycling", "band": "short", "medium" or "long", "power_w", "label"}`: the signature of an appliance not seen yet: `{"signature": {...}, "created": true}`; an existing unnamed signature at that power is returned as is (`created: false`); 409 `conflict` when it already belongs to another appliance |
 | `GET /api/teaching` | The learning status of the appliances taught by a sensor (see [Learning from a measured device](#learning-from-a-measured-device)) |
 | `POST /api/teaching` | `{"appliance": <key>}`: the signature learned for it, `{"signature", "created", "learned"}` |
@@ -1095,7 +1095,7 @@ appliance (`appliance`) the integration created for it: the add-on only
 records the decision, the appliance itself is pushed with
 `PUT /api/appliances`.
 
-**Back to review** (add-on 0.28.0, integration 0.24.0): `"action": "reopen"`
+**Back to review** (add-on 0.29.0, integration 0.25.0): `"action": "reopen"`
 is the decision of a signature that was named by mistake. The integration
 stops declaring it (its `label` is cleared by `PUT /api/appliances`), then
 sends `reopen`: the signature is `proposed` again, even when it was not seen

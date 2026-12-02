@@ -364,7 +364,7 @@ async def test_older_addon_and_unreachable_addon(
     assert set(subentries(entry)) == {HEATER_KEY}
     assert coordinator.parked["short-2000w"]["reopen"] is True
 
-    # an add-on before 0.28.0 does not know "reopen": "restore" instead
+    # an add-on before 0.29.0 does not know "reopen": "restore" instead
     addon(aioclient_mock, registry=reg(named=False))
 
     async def old(method, url, data):

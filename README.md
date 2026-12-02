@@ -425,7 +425,7 @@ you validate**. From the integration page you can:
   added from then on, the other one's past hours are added to this one's statistic, and the
   other one is deleted;
 - send it **back to review** (its menu → *Reconfigure* → *Back to review*, or *Back to review*
-  on its card of the panel's *Appliances* tab; integration 0.24.0), when you named a signature
+  on its card of the panel's *Appliances* tab; integration 0.25.0), when you named a signature
   and it turns out not to be that appliance, without knowing yet what it is: the signature
   loses its name and is proposed again in *To review*, with its suggested entities, its uses
   and the examples you gave it. An appliance that had nothing else is removed (device and
@@ -1166,7 +1166,7 @@ pour les **appareils pilotés** (dès que leur puissance a été apprise) et, de
   énergies s'additionnent ensuite, les heures passées de l'autre sont ajoutées à la
   statistique de celui-ci, et l'autre est supprimé ;
 - le **remettre en examen** (son menu → *Reconfigurer* → *Remettre en examen*, ou *Remettre en
-  examen* sur sa carte dans l'onglet *Appareils* du panneau ; intégration 0.24.0), quand vous
+  examen* sur sa carte dans l'onglet *Appareils* du panneau ; intégration 0.25.0), quand vous
   avez nommé une signature et que ce n'est finalement pas cet appareil, sans savoir encore ce
   que c'est : la signature perd son nom et est proposée à nouveau dans *À examiner*, avec ses
   entités suggérées, ses utilisations et les exemples que vous lui avez donnés. Un appareil

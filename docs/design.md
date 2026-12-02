@@ -2415,7 +2415,7 @@ JSON in and out; request bodies are limited to 64 KB (413 above).
 | `GET /api/appliances` | `200 {"appliances": [...]}`: the user's appliances (§ 8.2) |
 | `PUT /api/appliances` | Replaces them: `200 {"appliances": <as stored>}`; `400 {"error": "invalid_appliances" \| "invalid_json", "message"}` |
 | `GET /api/review` | `200 {"criteria": {min_uses, min_days, wait_days, wait_factor}, "now", "counts": {proposed, waiting, ignored, validated}, "signatures": [...], "suggest": {computed_at, days, candidates, attribute_candidates, min_score, unrecorded_domains, unrecorded_entities}}`: the registry signatures `proposed` (most weighted energy first), `waiting` and `ignored`, each with its `review_state` (§ 8.3) and, when some entity matches, its `suggestions` (§ 8.4) |
-| `POST /api/review` | `{"id", "action": "validate" \| "wait" \| "ignore" \| "restore" \| "reopen" (0.28.0+, back to review, § 8.3), "appliance"?}`: `200 {"signature"}` with its `review_state`; `404 not_found`; `400 invalid_review` (`validate` needs `appliance`) |
+| `POST /api/review` | `{"id", "action": "validate" \| "wait" \| "ignore" \| "restore" \| "reopen" (0.29.0+, back to review, § 8.3), "appliance"?}`: `200 {"signature"}` with its `review_state`; `404 not_found`; `400 invalid_review` (`validate` needs `appliance`) |
 | `POST /api/signatures` | `{"kind", "band", "power_w", "label"}`: the signature of an appliance not seen yet: `200 {"signature", "created"}` (an existing unnamed signature at that power is returned, `created: false`); `409 {"error": "conflict", "message", "id"}` when that signature belongs to another appliance; `400 invalid_signature` |
 | `GET /api/teaching` | `200 {"teachers": [...]}`: per appliance with a teacher, `{key, name, entity_id, since, days, first_day, last_day, uses, energy_kwh, learned, signature: {id, kind, band, power_w, label, in_registry, linked}, conflict: {id, appliance} \| null, evaluation, per_day}` (§ 8.6) A small appliance (add-on 0.22.0+, § 8.6) adds `small`: `{state: learning / ready / unreliable / unseen, template, observed, seen, evaluated_days, evaluation, bar: {min_uses, recall, precision}}`, and its `evaluation` (also `covered`, `inside_kwh`, `outside_kwh`, `inside_ratio`, `outside_ratio`) is that of the rehearsals. |
 | `POST /api/teaching` | `{"appliance": <key>}`: `200 {"signature", "created", "learned", "programs"}` (`programs`, 0.14.0+: the other programmes' signatures of a connected appliance, `[{signature, created}]`); `404 not_found` (no appliance with a teacher), `422 not_learned` / `not_recognisable`, `409 conflict` (`id`), `400 invalid_teaching` `422 not_validated` (0.22.0+): a small appliance whose rehearsals do not pass the bar. |
@@ -2713,7 +2713,7 @@ need an invented name and keeps the signature out of the review; deleting means 
 interested" (statistic cleared, signature `ignored`). This action only takes the name back:
 
 1. *The signature* stops being a source of the appliance; the push clears its
-   `label`/`appliance`, and the decision `reopen` (`POST /api/review`, add-on 0.28.0+) stores
+   `label`/`appliance`, and the decision `reopen` (`POST /api/review`, add-on 0.29.0+) stores
    `review: {"state": "proposed", "at"}`: it is listed in *To review* again with its
    suggestions and uses, **even when it is not mature** (an expected signature, a signature
    named from one live use), until another decision. An older add-on gets `restore` instead
@@ -4017,7 +4017,7 @@ cannot be read).
 - Back to review (#128): a signature that was never seen (an expected one) fades out of the
   registry at the next nightly update once un-named, and what was kept for it is dropped
   with it. The review does not say yet that a proposed signature came back from an
-  appliance, nor the name it had. With an add-on before 0.28.0 an immature signature is not
+  appliance, nor the name it had. With an add-on before 0.29.0 an immature signature is not
   listed until it is mature.
 - Take over tracking (#13) suggests devices from relays only (estimate source or Home
   Assistant device); a signature appliance's device is picked by hand. Merging away a

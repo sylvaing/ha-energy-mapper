@@ -720,7 +720,7 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_reopen(self) -> None:
         """Tell the add-on the signatures sent back to review (``reopen``;
-        ``restore`` for an add-on before 0.28.0, which proposes it again only
+        ``restore`` for an add-on before 0.29.0, which proposes it again only
         once seen often enough)."""
         pending = [sid for sid, r in self.parked.items() if r.get("reopen")]
         for sid in pending:
