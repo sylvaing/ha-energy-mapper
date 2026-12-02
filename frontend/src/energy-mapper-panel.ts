@@ -75,7 +75,10 @@ import {
   usageRows,
   type UsageRow,
   type Namer,
+  deviceSeriesId,
+  expandSubmeters,
   peakPartName,
+  peakParts,
   registryName,
 } from "./data.ts";
 import {
@@ -865,7 +868,8 @@ export class EnergyMapperPanel extends LitElement {
     this._loading = true;
     try {
       const report = await this.ws<Report>({ type: "energy_mapper/report", day });
-      if (id === this.requestId) this._report = report;
+      // the power of each measured device at each point of the curve (#64)
+      if (id === this.requestId) this._report = expandSubmeters(report);
     } catch (err) {
       if (id === this.requestId) {
         this._report = null;
@@ -904,7 +908,8 @@ export class EnergyMapperPanel extends LitElement {
     const theme: ChartTheme = chartTheme(this);
     const stack = stackSeries(report, this._registry, this.namer);
     const indexes = assignColors(
-      stack.filter((s) => s.kind === "known" || s.kind === "signature").map((s) => s.id),
+      // a measured or estimated device on its own (#64) has its own colour too
+      stack.filter((s) => s.kind === "known" || s.kind === "signature" || s.entity_id).map((s) => s.id),
       SERIES_INDEXES,
     );
     const colors = new Map<string, string>();
@@ -912,7 +917,9 @@ export class EnergyMapperPanel extends LitElement {
     for (const s of stack) {
       colors.set(
         s.id,
-        s.kind === "base"
+        s.entity_id
+          ? theme.palette[indexes.get(s.id) ?? 0]
+          : s.kind === "base"
           ? theme.palette[BASE_INDEX]
           : s.kind === "submetered"
             ? theme.palette[SUBMETERED_INDEX]
@@ -939,8 +946,17 @@ export class EnergyMapperPanel extends LitElement {
     return model;
   }
 
-  private seriesName(s: Pick<StackSeries, "kind" | "name">, t: Translate): string {
-    if (s.kind === "base" || s.kind === "submetered" || s.kind === "estimated" || s.kind === "other") return t(s.kind);
+  private seriesName(
+    s: Pick<StackSeries, "kind" | "name"> & { entity_id?: string | null; devices?: number[] | number | null },
+    t: Translate,
+  ): string {
+    if (s.kind === "submetered" || s.kind === "estimated") {
+      // one device (#64), the small ones folded together, or all of them (older reports)
+      if (s.entity_id) return s.name;
+      if (s.devices) return t(s.kind === "submetered" ? "submetered_other" : "estimated_other");
+      return t(s.kind);
+    }
+    if (s.kind === "base" || s.kind === "other") return t(s.kind);
     if (s.kind === "signature" && s.name === "?") return t("unclassified");
     return s.name;
   }
@@ -2205,7 +2221,7 @@ export class EnergyMapperPanel extends LitElement {
             ${peaks.map((p) => {
               const [za, zb] = peakZoom(p, report);
               const current = zoomed && za === a && zb === b;
-              const what = [...p.parts]
+              const what = peakParts(p)
                 .sort((x, y) => y.power_w - x.power_w)
                 .slice(0, 2)
                 .map((part) => this.partLabel(part, t))
@@ -2226,7 +2242,12 @@ export class EnergyMapperPanel extends LitElement {
   }
 
   private partLabel(part: PeakPart, t: Translate): string {
-    if (part.kind === "submetered" || part.kind === "estimated") return t(part.kind);
+    if (part.entity_id) return part.name; // one measured or estimated device (#64)
+    if (part.kind === "submetered" || part.kind === "estimated") {
+      // beside named devices: the others
+      if (part.devices) return t(part.kind === "submetered" ? "submetered_other" : "estimated_other");
+      return t(part.kind);
+    }
     if (part.kind === "signature" && this._report) {
       const name = peakPartName(part, this._report, this._registry, this.namer);
       return name === "?" ? t("unclassified") : name;
@@ -2236,7 +2257,10 @@ export class EnergyMapperPanel extends LitElement {
 
   private partColor(part: PeakPart, model: ChartModel | null, report: Report): string | undefined {
     if (!model) return undefined;
-    if (part.kind === "submetered" || part.kind === "estimated") return model.colors.get(part.kind);
+    if (part.kind === "submetered" || part.kind === "estimated") {
+      // its own row's colour, else the colour of the row it is folded into
+      return (part.entity_id && model.colors.get(deviceSeriesId(part.entity_id))) || model.colors.get(part.kind);
+    }
     if (part.kind === "known") return model.colors.get(`known:${part.name}`);
     if (part.kind === "signature") return model.colors.get(`sig:${part.registry_id || registryIdOf(report, part.name)}`);
     return undefined;
@@ -2279,7 +2303,7 @@ export class EnergyMapperPanel extends LitElement {
         : html`<ul class="peaks">
             ${peaks.map((p) => {
               const when = [timeSpan([p.start, p.end], info), p.notable ? t("peak_notable") : ""].filter(Boolean).join(" · ");
-              const ran = p.parts.map((part) => {
+              const ran = peakParts(p).map((part) => {
                 const c = this.partColor(part, model, report);
                 return html`<span class="peak-part" title=${part.kind === "signature" ? part.registry_id || part.name : ""}
                   >${c ? html`<span class="dot" style="background:${c}"></span>` : nothing}${this.partLabel(part, t)}

@@ -228,9 +228,9 @@ colours and names, without the base load and the unexplained rest (they run all 
 row holds its running periods as blocks on the shared axis and its kWh at the end:
 signatures run in their `activations` (a cycling session is one striped block; the report
 has no individual cycles), or where the curve has their power when the report has no
-activations for them; switched loads and the measured/estimated sub-meters run where the
-per-minute curve has some of their power (`seriesPeriods`, the same periods the list counts;
-the add-on is not changed). `visibleBlocks` clips the periods to the window, merges those
+activations for them; switched loads run where the per-minute curve has some of their power
+and each measured or estimated device where it is above its standby (`seriesPeriods`, the
+same periods the list counts; one row per device since #64, see *What used energy*). `visibleBlocks` clips the periods to the window, merges those
 closer than about 2 px (1/600 of the window) and keeps a minimum width so a one-minute run
 stays visible. Unnamed signatures have dashed blocks and their provisional name in italics.
 A day whose curve is pruned still shows the signature rows (from the activations), without
@@ -252,9 +252,22 @@ day. On a `narrow` screen the name and the kWh go above the track, which takes t
 unit tested, #50). Under the day card, on the left, one row per chart series with some energy,
 by decreasing energy, the unexplained rest last: colour dot (the colour of the series), name,
 a short detail, a bar proportional to the largest row, and kWh. Base load ("221 W always
-on"), measured by plugs and sensors and estimated are one row each ("measured · 05:57 –
-21:51": the span where the curve has some of it; the report has no per-sub-meter energy, so
-the plugs and sensors stay one row); switched loads give their on periods in the curve and
+on") is one row. **Each measured or estimated device is a row** (#64, integration 0.24.0+
+with add-on 0.28.0+; `expandSubmeters`, `deviceSeries`, `runningFloor`): its name, its
+energy from the report's `submeters`, and "measured · 2 runs · 05:57 – 21:51" (or
+"estimated · …"), where a run is a period of the curve above its standby: more than a tenth
+of its highest power of the day, and 5 W. On loading a report, the panel rebuilds the power
+of each device at each point of the curve from its changes, scaled at each point so that the
+measured devices add up to the curve's `submetered − estimated` and the estimated ones to
+`estimated` (the changes are kept with a tolerance; the stack still adds up to the house).
+The 8 largest devices of the day (`DEVICE_ROWS`) have their own row, series (`sub:<entity
+id>`) and colour; the others are folded per kind into "Other plugs and sensors" and "Other
+estimated devices" ("5 devices · measured · …"), under the ids and colours of the aggregated
+series (`submetered`, `estimated`); a fold of one device is that device. A report without
+`submeters` (older add-on) keeps one row for all the plugs and sensors and one for the
+estimates ("measured · 05:57 – 21:51": the span where the curve has some of it), and a
+summary whose curve is pruned still has one row per device, without periods. The split bar
+keeps its two categories (measured, estimated), which highlight their rows; switched loads give their on periods in the curve and
 their time on ("2 runs · on for 2 h 25"); signatures their activations of the day and their
 span ("1 run · 18:44 – 19:40", "in cycles · 06:31 – 07:26"; without `activations` the daily
 counts and the curve). A signature without a name (no label, not merged) is "to name": its
@@ -267,8 +280,9 @@ unnamed signature has a *Review* icon button: it opens *To review* on that signa
 filter that lists it) and focuses its title. On a `narrow` screen the bar goes under the name.
 
 On the right (stacked below on narrow widths), **Peaks**, compact: per peak, the power, the
-time window and "notable", then what ran with the names of the list and their power, and
-the unexplained power; selecting a peak zooms the timeline (or the chart) on it. Below, the findings,
+time window and "notable", then what ran with the names of the list and their power
+(`peakParts`: the devices a measured or estimated part names are shown one by one, with the
+colour of their row; the unnamed rest only from 5 % of the part), and the unexplained power; selecting a peak zooms the timeline (or the chart) on it. Below, the findings,
 collapsed under "N things to check" (`<details>`), written in the user's language from their
 `kind` and `params` (§ 5). The switched loads card is on
 *Appliances* only.
@@ -795,10 +809,23 @@ the long-lived identity is the registry id (below). A burst series (§ 4.5) is `
   (house − sub-metered) split into base load, switched loads, signatures and *other*
   (unexplained). Measured parts are kept as measured; estimated parts are scaled down when they
   would explain more than what is left, switched loads first.
+- **Sub-meters one by one** (`submeters`, add-on 0.28.0+, #64): each measured or estimated
+  device that drew something, with its name (the Energy dashboard's, or the sensor's friendly
+  name for one given by hand), its energy over the buckets of the curve, and the **changes** of
+  its per-minute power, `[[bucket, W]]` (`encode_changes`): the power holds until the next
+  entry and is 0 before the first. Switching on and off is always kept; another change only
+  when it is larger than 1 W and 2 % of the higher of the two powers, so a standby that
+  flickers is one entry. At most 288 entries per device (`SUBMETER_POINTS`, one per 5 minutes
+  on average): the tolerance is doubled up to 8 W and 16 % until the series fits, and a device
+  that still has more (it switches every minute) gets its 5-minute means. The energy is
+  integrated from the full per-minute means, never from the changes. The curve rows are not
+  changed: `submetered` and `estimated` stay the sums, which is what an older panel reads.
 - **Totals** (`energy_kwh`) are integrated from the curve.
 - **Peaks**: episodes where the house load is above 80 % of the day's maximum (samples less
   than 2 minutes apart merge into one episode), the top 5 by maximum. For each, what was running
-  at the maximum (sub-meters, switched loads, activations) and the unexplained rest. A peak is
+  at the maximum (sub-meters, switched loads, activations) and the unexplained rest. The
+  measured and the estimated part each name their devices (`devices`, add-on 0.28.0+): those
+  drawing 5 % of the part or more, the 5 largest. A peak is
   **notable** when its maximum reaches the notable threshold (§ 4.8).
 - **Quality**: number of samples, steps, seconds with unknown PV, longest gap, compute time.
 
@@ -2374,8 +2401,8 @@ Everything is under the add-on's `/data` (included in Home Assistant backups):
 
 | Path | Content | Retention | Order of size |
 |---|---|---|---|
-| `reports/YYYY-MM-DD.json.gz` | Full daily report, with the per-minute curve | `report_retention_days` (90) | ~2 MB in all |
-| `summaries/YYYY-MM-DD.json.gz` | The report without its curve | Until its activations' weight is below 1 % (~200 days with a 30-day half-life); never while the full report is kept | ~1–2 MB in all |
+| `reports/YYYY-MM-DD.json.gz` | Full daily report, with the per-minute curve and the power of each sub-meter | `report_retention_days` (90) | ~2 MB in all (see below) |
+| `summaries/YYYY-MM-DD.json.gz` | The report without its curve, nor the power of each sub-meter (their energy is kept) | Until its activations' weight is below 1 % (~200 days with a 30-day half-life); never while the full report is kept | ~1–2 MB in all |
 | `registry.json` | Signature registry, with the review decisions (§ 8.3) | While a signature's weight is above 1 %; forever once labelled; the 100 most recently ignored after they fade out | tens of KB |
 | `settings.json` | Settings pushed by the integration | Until replaced (`PUT {}` deletes it) | < 64 KB |
 | `statistic_ids.json` | Energy Mapper statistic id → appliance (§ 5) | Forever (one line per appliance ever published) | KB |
@@ -2392,6 +2419,14 @@ rebuild of 200 days × 80 activations takes about 0.2 s). Plain JSON reports of 
 compressed on start. When a full report has been pruned, `GET /api/report/DAY` serves the
 summary with `curve: []` and `curve_pruned: true`.
 
+**Size of the per-device detail** (#64). The changes of power of each sub-meter are bounded
+to 288 per device and day (§ 4.7). On a synthetic installation with 30 measured devices
+(always-on noisy ones, fridge-like cycles, a few uses a day, standbys, estimated lights;
+`tests/test_submeter_detail.py`), the day's report goes from 17.7 to 24.7 KB (gzip): about
+7 KB a day, 0.6 MB over the 90 days kept. The bound, every device at its 288 changes with
+powers that do not compress, is 37 KB a day (3.3 MB over 90 days). A summary keeps about
+90 bytes per device (0.4 KB a day for 30, gzip).
+
 ### Report fields
 
 | Field | Content |
@@ -2402,7 +2437,9 @@ summary with `curve: []` and `curve_pruned: true`.
 | `energy_kwh` | `house`, `grid_import`, `grid_export`, `pv`, `submetered`, `estimated` (the part of `submetered` from estimated devices, add-on 0.8.1+), `base`, `other`, `known` (`{name: kWh}`), `signatures` (`{daily id: kWh}`), and `base_w` (base load power, W) |
 | `max_house_w`, `peak_threshold_w` | Highest house power of the day and the notable threshold |
 | `curve` | Per-minute rows `{t, house, grid, pv, submetered, estimated, base, known: {name: W}, signatures: {daily id: W}, other}` |
-| `peaks` | `{start, end, max_ts, house_w, grid_w, pv_w, parts: [{kind: submetered\|estimated\|known\|signature, name, power_w, scaled_from_w?, since?, registry_id?}], unexplained_w, notable}`: the parts are capped like the curve (#107: sub-meters as measured, then known loads, then signatures, scaled to what is left; `scaled_from_w` the power before; a part with nothing left is not listed), so `unexplained_w` ≥ 0 |
+| `curve_step_s` | Width of a bucket of the curve, s (add-on 0.28.0+; 60) |
+| `submeters` | The measured and estimated devices one by one (add-on 0.28.0+, § 4.7): `[{entity_id, name, estimated, energy_kwh, power: [[bucket, W]]}]`, in the order of the configuration, without those that drew nothing; `power` are the changes of the per-minute power, the bucket counted from `start` in `curve_step_s`; a summary has no `power`. `energy_kwh.submetered` and `.estimated` stay their sums |
+| `peaks` | `{start, end, max_ts, house_w, grid_w, pv_w, parts: [{kind: submetered\|estimated\|known\|signature, name, power_w, scaled_from_w?, since?, registry_id?, devices?}], unexplained_w, notable}`; a `submetered` or `estimated` part has `devices` (add-on 0.28.0+): `[{entity_id, name, power_w}]`, its devices drawing 5 % of it or more, the 5 largest; the parts are capped like the curve (#107: sub-meters as measured, then known loads, then signatures, scaled to what is left; `scaled_from_w` the power before; a part with nothing left is not listed), so `unexplained_w` ≥ 0 |
 | `known_loads` | Switched loads: `{name, entity_id, power_w, transitions, matched, on_states, inverted, on_s}`; an operation-state load (add-on 0.14.0+) adds `mode: "run"` and `runs`, a variable load (add-on 0.26.0+, § 4.3) `mode: "variable"` and `runs` |
 | `activations` | `{start, end, power_w, cycling, duty, on_s, period_s, signature, registry_id}`; a burst series (add-on 0.16.0+, § 4.5) is `cycling` and adds `blocks` (`[[start, end]]`: when it was on, bursts less than 2 minutes apart as one); a recognised multi-phase cycle (add-on 0.10.0+) adds `multiphase: true` and `phases`, its `power_w` is its mean power and its `signature` the registry id of its template; a block of variable power (add-on 0.25.0+, § 4.17) adds `variable: true`, `level_w` and `max_w`, its `power_w` is its high level and `duty` its mean over it; a long small use of a known signature (add-on 0.19.0+, § 4.14) adds `small: true`, `how`, `on`, `off` A long small use found by the template of a taught appliance (add-on 0.22.0+, § 4.16) also has `taught`, the registry id of that signature. |
 | `small_uses` | Only with the noise-adaptive threshold (add-on 0.17.0+, § 4.2): the uses under the fixed thresholds, `{start, end, power_w, on_w, off_w}` (`on_w` / `off_w`: the size of its two steps). Kept apart: never in `activations`, `signatures`, the curve's breakdown nor the registry. A long one (add-on 0.19.0+, § 4.14) adds `long: true`, `how: detected\|completed`, `on` and `off` (`detected\|level`); the registry reads those, and once they are a signature of kind `small` its uses are activations instead |

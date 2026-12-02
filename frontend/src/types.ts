@@ -69,12 +69,38 @@ export interface CurvePoint {
   other: number;
   known: Record<string, number>;
   signatures: Record<string, number>;
+  /** power of each device of `Report.submeters` (W, same order), filled by
+   * the panel from their changes (`expandSubmeters`, #64) */
+  sub?: number[];
+}
+
+/** One measured or estimated device of the day (add-on 0.28.0+, #64). */
+export interface SubmeterDetail {
+  entity_id: string;
+  name: string;
+  /** an estimate, not a measurement */
+  estimated?: boolean;
+  energy_kwh: number;
+  /** the changes of its power, `[bucket of the curve, W]`: it holds until
+   * the next one and is 0 before the first; absent once the curve is pruned */
+  power?: [number, number][];
+}
+
+/** A device of the measured (or estimated) part of a peak (#64). */
+export interface PeakDevice {
+  entity_id: string;
+  name: string;
+  power_w: number;
 }
 
 export interface PeakPart {
   kind: "submetered" | "estimated" | "known" | "signature" | string;
   name: string;
   power_w: number;
+  /** submetered, estimated: its largest devices (add-on 0.28.0+) */
+  devices?: PeakDevice[];
+  /** a device of such a part, shown on its own (`peakParts`) */
+  entity_id?: string;
   since?: number;
   registry_id?: string | null;
 }
@@ -161,6 +187,10 @@ export interface Report {
   peak_threshold_w: number | null;
   curve: CurvePoint[];
   curve_pruned?: boolean;
+  /** width of a bucket of the curve (s; add-on 0.28.0+, 60 before) */
+  curve_step_s?: number;
+  /** the measured and estimated devices one by one (add-on 0.28.0+, #64) */
+  submeters?: SubmeterDetail[];
   peaks: Peak[];
   signatures: DailySignature[];
   activations?: Activation[];
