@@ -11,6 +11,7 @@ import { frequentNames } from "./appliance-names.ts";
 import { formatNumber, formatPercent, formatPower, formatTime, type LocaleInfo, localeInfo } from "./format.ts";
 import {
   type Guided,
+  type GuidedUse,
   guidedArm,
   guidedDone,
   guidedFailed,
@@ -20,10 +21,15 @@ import {
   guidedName,
   guidedNo,
   guidedRetrySave,
+  guidedSaidOff,
   guidedSaving,
   guidedStart,
+  guidedStopAt,
   guidedTick,
+  guidedVerdict,
   guidedYes,
+  stopTimeFromInput,
+  timeInputValue,
 } from "./guided.ts";
 import { type StringKey, type Translate, translator } from "./i18n.ts";
 import {
@@ -97,6 +103,8 @@ export class EnergyMapperLive extends LitElement {
     _hidden: { state: true },
     _menu: { state: true },
     _guided: { state: true },
+    _stopTime: { state: true },
+    _stopError: { state: true },
     _connecting: { state: true },
     _themeKey: { state: true },
     _rowError: { state: true },
@@ -121,6 +129,9 @@ export class EnergyMapperLive extends LitElement {
   /** the event whose "⋯" menu is open */
   declare _menu: number | null;
   declare _guided: Guided;
+  /** the stop typed by hand in the guided mode ("hh:mm:ss"), and its error */
+  declare _stopTime: string;
+  declare _stopError: boolean;
   declare _connecting: boolean;
   declare _themeKey: string;
   /** an action of a line failed ("never propose") */
@@ -150,6 +161,8 @@ export class EnergyMapperLive extends LitElement {
     this._hidden = new Set();
     this._menu = null;
     this._guided = guidedIdle();
+    this._stopTime = "";
+    this._stopError = false;
     this._connecting = false;
     this._themeKey = "";
     this._rowError = null;
@@ -436,11 +449,106 @@ export class EnergyMapperLive extends LitElement {
   // -- guided mode --------------------------------------------------------------
   private advanceGuided(): void {
     const g = this._guided;
-    if (!["wait", "confirm", "pick", "running"].includes(g.step)) return;
+    if (!["wait", "confirm", "pick", "running", "off", "unclear"].includes(g.step)) return;
     const store = this._store;
     const next = guidedTick(g, store.events.values(), store.curve, effectiveThreshold(store), this.streamNow);
-    if (next !== g) this._guided = next;
+    if (next === g) return;
+    this._guided = next;
     if (next.step === "save") void this.saveGuided();
+    else if (next.step === "weak") void this.tellGuided("end", { outcome: `too weak: a rise of ${next.rise ?? 0} W` });
+    else if (next.step === "none") void this.tellGuided("end", { outcome: "nothing detected" });
+    else if (next.step === "unclear" && g.step === "off") void this.askStop();
+  }
+
+  /** Tell the add-on what the user did in the guided mode (#129): it then
+   * looks for the stop of that event, and logs each decision. Null when it
+   * cannot be told (an older add-on, the live session ended): the mode
+   * goes on with what the stream shows. */
+  private async tellGuided(action: string, extra: Record<string, unknown> = {}, entry?: FeedEntry): Promise<GuidedUse | null> {
+    const session = entry ? entry.stream : this._store.session;
+    if (!this.hass || session === null || session === undefined) return null;
+    const msg: Record<string, unknown> = { type: "energy_mapper/live/guided", action, session, ...extra };
+    if (entry) msg.event_id = entry.ev.id;
+    const name = this._guided.name.trim();
+    if (name && msg.name === undefined && action !== "end") msg.name = name.slice(0, 100);
+    try {
+      const answer = await this.hass.callWS<{ guided: GuidedUse | null }>(msg);
+      return answer?.guided ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private guidedEntry(): FeedEntry | undefined {
+    const id = this._guided.event;
+    return id !== undefined ? this._store.events.get(id) : undefined;
+  }
+
+  private arm(): void {
+    const next = guidedArm(this._guided, this.streamNow);
+    if (next === this._guided) return;
+    this._guided = next;
+    void this.tellGuided("arm");
+  }
+
+  private guidedConfirm(id?: number): void {
+    const next = guidedYes(this._guided, id);
+    if (next === this._guided) return;
+    this._guided = next;
+    void this.tellGuided("on", {}, this.guidedEntry());
+  }
+
+  private guidedReject(): void {
+    const g = this._guided;
+    const ids = g.step === "confirm" && g.event !== undefined ? [g.event] : g.step === "pick" ? (g.choices ?? []) : [];
+    this._guided = guidedNo(g, this.streamNow);
+    for (const id of ids) {
+      const entry = this._store.events.get(id);
+      if (entry) void this.tellGuided("reject", {}, entry);
+    }
+  }
+
+  /** "It is off": the add-on looks for the stop; it says how long it needs. */
+  private async saidOff(): Promise<void> {
+    const next = guidedSaidOff(this._guided, this.streamNow);
+    if (next === this._guided) return;
+    this._guided = next;
+    this._stopTime = "";
+    this._stopError = false;
+    await this.askStop();
+  }
+
+  private async askStop(): Promise<void> {
+    const entry = this.guidedEntry();
+    if (!entry) return;
+    const use = await this.tellGuided("off", {}, entry);
+    this._guided = guidedVerdict(this._guided, use, this.streamNow);
+  }
+
+  /** The stop given by the user: the drop proposed, or the time typed. */
+  private async stopAt(tOff: number | null): Promise<void> {
+    const entry = this.guidedEntry();
+    const next = tOff !== null ? guidedStopAt(this._guided, tOff, entry?.ev, this.streamNow) : null;
+    if (!next || !entry) {
+      this._stopError = true;
+      return;
+    }
+    this._stopError = false;
+    this._guided = next;
+    // the add-on closes the event there (and logs it); the label carries the time anyway
+    await this.tellGuided("stop", { t_off: tOff }, entry);
+    await this.saveGuided();
+  }
+
+  private finishGuided(): void {
+    this._guided = guidedFinish(this._guided);
+    void this.saveGuided();
+  }
+
+  private closeGuided(): void {
+    const g = this._guided;
+    if (!["idle", "name", "done"].includes(g.step)) void this.tellGuided("end", { outcome: `closed by the user at "${g.step}"` });
+    this._guided = guidedIdle();
   }
 
   private async saveGuided(): Promise<void> {
@@ -458,6 +566,7 @@ export class EnergyMapperLive extends LitElement {
       this._guided = guidedDone(g, effect, entry.ev);
       this._labelled = new Map(this._labelled).set(entry.ev.id, { name: result.appliance?.name ?? g.name, effect });
       this.labelledChanged();
+      void this.tellGuided("end", { outcome: g.t_off === null || g.t_off === undefined ? "saved without the stop" : "saved" });
     } catch (err) {
       this._guided = guidedFailed(g, labelError(err, this.t));
     }
@@ -466,10 +575,11 @@ export class EnergyMapperLive extends LitElement {
   /** The panel closes while an appliance runs: keep its switch-on. */
   private saveOpenGuided(): void {
     const g = this._guided;
-    if (g.step !== "running" || !this.hass) return;
+    if (!["running", "off", "unclear"].includes(g.step) || !this.hass) return;
     const entry = g.event !== undefined ? this._store.events.get(g.event) : undefined;
     if (!entry) return;
     void this.hass.callWS(guidedMessage(guidedFinish(g), entry, this.appliances ?? [])).catch(() => undefined);
+    void this.tellGuided("end", { outcome: "the panel closed: saved without the stop" });
     this._guided = guidedIdle();
   }
 
@@ -872,7 +982,7 @@ export class EnergyMapperLive extends LitElement {
     const threshold = formatPower(effectiveThreshold(store), info);
     const open = g.step !== "idle";
     const ev = (id: number | undefined) => (id !== undefined ? store.events.get(id)?.ev : undefined);
-    const active = { name: 0, wait: 1, weak: 1, none: 1, confirm: 2, pick: 2, running: 3, save: 3, saving: 3, error: 3, done: 4, idle: -1 }[g.step];
+    const active = { name: 0, wait: 1, weak: 1, none: 1, confirm: 2, pick: 2, running: 3, off: 3, unclear: 3, save: 3, saving: 3, error: 3, done: 4, idle: -1 }[g.step];
     const steps: Array<{ title: string; body?: TemplateResult }> = [];
     // 1. which appliance
     steps.push({
@@ -924,10 +1034,10 @@ export class EnergyMapperLive extends LitElement {
             ${(g.choices ?? []).map((id) => {
               const e = ev(id);
               return e
-                ? this.textButton(t("live_label_title", { delta: stepText(e.delta_w, info), time: formatTime(e.t_on, info, true) }), () => (this._guided = guidedYes(this._guided, id)), { accent: true })
+                ? this.textButton(t("live_label_title", { delta: stepText(e.delta_w, info), time: formatTime(e.t_on, info, true) }), () => this.guidedConfirm(id), { accent: true })
                 : nothing;
             })}
-            ${this.textButton(t("live_g_neither"), () => (this._guided = guidedNo(this._guided, this.streamNow)))}
+            ${this.textButton(t("live_g_neither"), () => this.guidedReject())}
           </div>`,
       });
     } else if (active >= 2 && proposed) {
@@ -935,8 +1045,8 @@ export class EnergyMapperLive extends LitElement {
         title: t("live_g_detected", { delta: stepText(proposed.delta_w, info), time: formatTime(proposed.t_on, info, true) }),
         body: html`<span class="secondary">${t("live_g_detected_text", { s: formatNumber(Math.max(0, Math.round(proposed.t_on - (g.since ?? proposed.t_on))), info) })}</span>
           <div class="g-actions">
-            ${this.textButton(t("live_g_yes"), () => (this._guided = guidedYes(this._guided)), { accent: true })}
-            ${this.textButton(t("live_g_no"), () => (this._guided = guidedNo(this._guided, this.streamNow)))}
+            ${this.textButton(t("live_g_yes"), () => this.guidedConfirm(), { accent: true })}
+            ${this.textButton(t("live_g_no"), () => this.guidedReject())}
           </div>`,
       });
     } else {
@@ -952,22 +1062,29 @@ export class EnergyMapperLive extends LitElement {
           this._guided = guidedRetrySave(this._guided);
           void this.saveGuided();
         }, { accent: true })}</div>`;
+    } else if (g.step === "off") {
+      const wait = Math.max(0, Math.ceil((g.offDeadline ?? 0) - this.streamNow));
+      off = html`<span class="secondary">${t("live_g_search_text")}</span>
+        <span class="live-badge waiting"><i class="pulse"></i>${t("live_g_searching", { s: formatNumber(wait, info) })}</span>
+        <div class="g-actions">${this.textButton(t("live_g_finish"), () => this.finishGuided())}</div>`;
+    } else if (g.step === "unclear" && proposed) {
+      off = this.renderUnclear(g, proposed, t);
     } else {
       off = html`<span class="secondary">${t("live_g_off_text")}</span>
         <span class="live-badge waiting"><i class="pulse"></i>${t("live_g_running", { d: liveDuration(running, info) })}</span>
-        <div class="g-actions">${this.textButton(t("live_g_finish"), () => {
-          this._guided = guidedFinish(this._guided);
-          void this.saveGuided();
-        })}</div>`;
+        <div class="g-actions">
+          ${this.textButton(t("live_g_said_off"), () => void this.saidOff(), { accent: true })}
+          ${this.textButton(t("live_g_finish"), () => this.finishGuided())}
+        </div>`;
     }
-    steps.push({ title: t("live_g_off"), body: off });
+    steps.push({ title: g.step === "unclear" ? t("live_g_unclear") : g.step === "off" ? t("live_g_search") : t("live_g_off"), body: off });
 
     return html`<section class="card live-guided" aria-labelledby="live-guided-title">
       <div class="live-guided-head">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d=${mdiLightbulbOutline}></path></svg>
         <h2 id="live-guided-title">${t("live_guided_title")}</h2>
         <span class="spacer"></span>
-        ${open ? this.textButton(t("live_guided_close"), () => (this._guided = guidedIdle())) : nothing}
+        ${open ? this.textButton(t("live_guided_close"), () => this.closeGuided()) : nothing}
       </div>
       ${!open
         ? html`<p class="secondary">${t("live_guided_intro")}</p>
@@ -1003,9 +1120,51 @@ export class EnergyMapperLive extends LitElement {
     </section>`;
   }
 
-  private arm(): void {
-    const next = guidedArm(this._guided, this.streamNow);
-    if (next !== this._guided) this._guided = next;
+  /** No clear stop (#129): what was seen, with the curve around it, and
+   * the ways out: take the drop, type the time, finish without, cancel. */
+  private renderUnclear(g: Guided, ev: LiveEvent, t: Translate): TemplateResult {
+    const info = this.info;
+    const now = this.streamNow;
+    const best = g.best ?? null;
+    const typed = this._stopTime || timeInputValue(best ? best.ts : (g.saidOff ?? now), info.time_zone);
+    // the curve from before the switch-on to now, the use shaded up to the drop proposed
+    const from = Math.max(ev.t_on - 60, now - this._store.history_s);
+    const d = zoomDrawing(this._store.curve, from, now, ev.t_on, best ? best.ts : now, 300, 64);
+    return html`<span class="secondary">
+        ${best
+          ? t("live_g_unclear_drop", { time: formatTime(best.ts, info, true), power: formatPower(best.drop_w, info) })
+          : t("live_g_unclear_none")}
+      </span>
+      ${d
+        ? html`<svg class="zoom g-zoom" viewBox="0 0 300 64" preserveAspectRatio="none" role="img" aria-label=${t("live_g_unclear_curve")}>
+            ${svg`<rect class="zoom-span" x=${d.x} y="0" width=${d.w} height="64"></rect>
+            <path class="zoom-line" d=${d.path}></path>`}
+          </svg>`
+        : nothing}
+      ${best
+        ? html`<div class="g-actions">
+            ${this.textButton(t("live_g_use_drop", { time: formatTime(best.ts, info, true) }), () => void this.stopAt(best.ts), { accent: true })}
+          </div>`
+        : nothing}
+      <label class="g-time">
+        <span class="secondary">${t("live_g_stop_time")}</span>
+        <input
+          class="text-input"
+          type="time"
+          step="1"
+          .value=${typed}
+          @input=${(e: Event) => {
+            this._stopTime = (e.target as HTMLInputElement).value;
+            this._stopError = false;
+          }}
+        />
+        ${this.textButton(t("live_g_stop_set"), () => void this.stopAt(stopTimeFromInput(typed, ev.t_on, now, info.time_zone)))}
+      </label>
+      ${this._stopError ? html`<div class="field-error" role="alert">${t("live_g_stop_invalid", { time: formatTime(ev.t_on, info, true) })}</div>` : nothing}
+      <div class="g-actions">
+        ${this.textButton(t("live_g_finish"), () => this.finishGuided())}
+        ${this.textButton(t("live_g_cancel"), () => this.closeGuided())}
+      </div>`;
   }
 
   private renderKnow(t: Translate): TemplateResult {

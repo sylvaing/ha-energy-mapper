@@ -506,6 +506,22 @@ export const liveStyles = css`
     flex-wrap: wrap;
     gap: 8px;
   }
+  /* the guided mode's "no clear stop": the curve since the switch-on, a time to type */
+  .zoom.g-zoom,
+  :host([narrow]) .zoom.g-zoom {
+    width: 100%;
+    height: 64px;
+  }
+  .g-time {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .g-time .text-input {
+    width: auto;
+    min-width: 0;
+  }
 
   /* now */
   .live-now,

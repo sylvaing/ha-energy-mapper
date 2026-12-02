@@ -282,6 +282,9 @@
           case "energy_mapper/live/label":
             await sleep(400);
             return liveLabel(msg);
+          case "energy_mapper/live/guided":
+            await sleep(200);
+            return liveGuided(msg);
           case "energy_mapper/analyze":
             await sleep(1500);
             return { day: msg.day, ok: true };
@@ -1034,6 +1037,59 @@
           if (manual.id !== null) scheduleStop(manual);
           manual = null;
         }
+      }
+      // energy_mapper/live/guided (#129): the add-on's search for the stop,
+      // faked: the first "it is off" asks to wait 12 s, the next one settles
+      // with a drop to propose; a stop given by hand closes the event
+      const guidedSim = { event: null, asked: 0 };
+      function liveGuided(msg) {
+        const ev = msg.event_id !== undefined ? sim.events.get(msg.event_id) : null;
+        if (["arm", "end", "reject"].includes(msg.action)) {
+          guidedSim.event = null;
+          guidedSim.asked = 0;
+          return { session: sim.session, guided: null };
+        }
+        if (!ev) throw { code: "not_found", message: `no live switch-on ${msg.event_id}` };
+        if (guidedSim.event !== ev.id) {
+          guidedSim.event = ev.id;
+          guidedSim.asked = 0;
+        }
+        if (msg.action === "stop" && ev.running) {
+          Object.assign(ev, {
+            running: false,
+            t_off: msg.t_off,
+            off_w: ev.delta_w,
+            duration_s: Math.round(msg.t_off - ev.t_on),
+            closed_by: "user",
+          });
+          sim.changed.add(ev.id);
+        }
+        let settled = false;
+        let best = null;
+        let wait_s = null;
+        if (msg.action === "off" && ev.running) {
+          guidedSim.asked += 1;
+          settled = guidedSim.asked > 1;
+          wait_s = settled ? null : 12;
+          const ts = Math.max(ev.t_on + 5, nowS() - 25);
+          if (settled) best = { ts, start: ts - 2, drop_w: Math.round(ev.delta_w * 0.3), before_w: 0, after_w: 0 };
+        }
+        return {
+          session: sim.session,
+          guided: {
+            event_id: ev.id,
+            baseline_w: null,
+            said_off: null,
+            until: null,
+            stopped: !ev.running,
+            how: ev.running ? null : (ev.closed_by ?? "step"),
+            stop: null,
+            settled,
+            best,
+            level_w: null,
+            wait_s,
+          },
+        };
       }
       // energy_mapper/live/label: what the integration answers, in memory
       let liveAppliances = 0;

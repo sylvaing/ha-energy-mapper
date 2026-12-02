@@ -375,7 +375,14 @@ now, below). The tab and the day are kept in the address, so a view can be bookm
     it on*, switch it on within 2 minutes; Energy Mapper shows the step it saw (*Detected:
     +850 W at 14:32:05, is it?*), waits for you to switch it off (or *Finish without the
     stop*) and saves it. Two steps at once are both offered; a change too small for the curve
-    says so and suggests a measuring plug instead (*Learn from a plug*);
+    says so and suggests a measuring plug instead (*Learn from a plug*). The stop is taken
+    when the house power is back to what it was before the switch-on, so a small appliance, a
+    stop in stages or one that another appliance moved with is seen too (add-on 0.28.0+).
+    If it is not, click **It is off**: Energy Mapper looks harder for a short while, then
+    never keeps you waiting: *No clear stop seen. Use the power drop at 14:41:10?* with the
+    curve since the switch-on, a field to give the time of the stop yourself, *Finish without
+    the stop* or *Cancel*. The add-on's log tells what each guided use saw (`guided mode
+    «name»: …`);
   - **Good to know**: the limits below.
 
   Limits of the live view: a step is provisional after about 3 meter readings (5–10 s) and
@@ -1097,7 +1104,14 @@ dans l'adresse : une vue peut être mise en favori.
     14:32:05, c'est bien lui ?*), attend que vous l'éteigniez (ou *Terminer sans l'arrêt*) et
     l'enregistre. Deux marches à la fois sont proposées toutes les deux ; une variation trop
     faible pour la courbe est signalée, avec le conseil d'une prise de mesure (*Apprendre d'une
-    prise*) ;
+    prise*). L'arrêt est pris quand la puissance de la maison est revenue à ce qu'elle était
+    avant l'allumage : un petit appareil, un arrêt par paliers ou un arrêt en même temps qu'un
+    autre appareil sont vus aussi (add-on 0.28.0+). Sinon, cliquez **Il est éteint** :
+    Energy Mapper cherche mieux pendant un court moment, puis ne vous laisse jamais
+    attendre : *Pas d'arrêt net. Utiliser la baisse de puissance de 14:41:10 ?* avec la
+    courbe depuis l'allumage, un champ pour indiquer vous-même l'heure de l'arrêt, *Terminer
+    sans l'arrêt* ou *Annuler*. Le journal de l'add-on dit ce que chaque utilisation guidée a
+    vu (`guided mode «nom»: …`) ;
   - **À savoir** : les limites ci-dessous.
 
   Limites du direct : une marche est provisoire après environ 3 relevés du compteur (5 à

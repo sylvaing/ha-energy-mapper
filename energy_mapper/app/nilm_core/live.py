@@ -36,6 +36,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from .activations import BURSTS, BurstConfig, burst_series
+from .guided import SAID_OFF, WATCH, Drop, baseline_before, find_stop
 from .registry import GROUPS, MULTIPHASE, Matcher, is_ignored
 from .signal import Sample, SampleBuilder
 from .signatures import DURATION_BANDS, duration_band
@@ -95,6 +96,9 @@ class LiveEvent:
     step_id: int | None = None  # the live step that started it
     pending: LiveStep | None = field(default=None, repr=False)  # provisional next cycle
     series: bool = False
+    # closed by the guided mode's search or by the user (#129), not by an
+    # off-step of the feed: "baseline", "drop" or "user"
+    closed_by: str | None = None
 
     @property
     def running(self) -> bool:
@@ -171,6 +175,7 @@ class LiveEvent:
             "pv_moved": self.pv_moved,
             "confidence": confidence(top),
             "candidates": self.candidates,
+            "closed_by": self.closed_by,
         }
 
 
@@ -207,6 +212,11 @@ class LivePairer:
       the others, which are cancelled (they leave the feed). The next
       bursts open a line each, and join the series when they close.
 
+    :meth:`close` ends a running event without an off-step of the feed: the
+    guided mode found its stop otherwise, or the user gave it (#129). The
+    off-steps of that stop (it may come in stages, or be confirmed later)
+    then open no line of their own.
+
     Simplifications: the night splits a step that combines a cycle and
     another appliance, and validates its pairs against the load; live does
     neither. Once in a series, the bursts of a fast train count one by one
@@ -237,6 +247,9 @@ class LivePairer:
         self._by_step: dict[int, LiveEvent] = {}
         self._units: list[_Unit] = []  # the closed bursts, by start
         self._next_id = first_id  # the caller keeps ids unique across detectors
+        # stops given by close(): (event id, from, to, largest step) of the
+        # off-steps that are that stop
+        self._claims: list[tuple[int, float, float, float]] = []
 
     def feed(self, step: LiveStep) -> list[LiveEvent]:
         """One step update; returns the events that appeared or changed."""
@@ -290,7 +303,45 @@ class LivePairer:
             best.t_off, best.off_w = step.ts, -step.delta
             self._by_step[step.id] = best
             return self._series(best, step.ts)
+        if self._claimed(step.ts, -step.delta):
+            return []  # the stop of an event closed by close(): already told
         return [self._new(step, CONFIRMED)]
+
+    # an off-step this long before or after a stop given by close() is that
+    # stop: its stages before, its late confirmation after
+    CLAIM_BEFORE_S = 180.0
+    CLAIM_AFTER_S = 90.0
+
+    def close(self, ev: LiveEvent, ts: float, off_w: float, by: str) -> list[LiveEvent]:
+        """End the running event ``ev`` at ``ts`` with a fall of ``off_w``
+        (#129: found by the guided mode, ``by`` "baseline" or "drop", or
+        given by the user, "user"). Returns the events that changed, ``ev``
+        first: the off-steps of that stop which had opened a line of their
+        own (each smaller than the pairing asks for) are cancelled, and
+        those confirmed later will open none."""
+        if ev.state != CONFIRMED or not ev.running:
+            return []
+        ts = max(ts, ev.steps[-1][0])
+        off_w = max(1.0, off_w)
+        ev.steps.append((ts, -off_w))
+        ev.t_off, ev.off_w, ev.closed_by = ts, off_w, by
+        if ev.pending is not None:
+            self._by_step.pop(ev.pending.id, None)
+            ev.pending = None
+        since = max(ev.t_on, ts - self.CLAIM_BEFORE_S)
+        self._claims.append((ev.id, since, ts + self.CLAIM_AFTER_S, 1.5 * off_w + self.tol_w))
+        gone = []
+        for o in self.events.values():
+            if o.delta_w < 0 and o.state == CONFIRMED and self._claimed(o.t_on, -o.delta_w):
+                o.state = CANCELLED
+                gone.append(o)
+        ids = {o.id for o in gone}
+        self._by_step = {k: v for k, v in self._by_step.items() if v.id not in ids}
+        out = self._series(ev, ts)
+        return [*out, *(o for o in gone if all(o is not x for x in out))]
+
+    def _claimed(self, ts: float, size: float) -> bool:
+        return any(lo < ts <= hi and size <= largest for _, lo, hi, largest in self._claims)
 
     def _new(self, step: LiveStep, state: str) -> LiveEvent:
         ev = LiveEvent(
@@ -426,6 +477,7 @@ class LivePairer:
         for i in drop:
             del self.events[i]
         self._by_step = {k: v for k, v in self._by_step.items() if v.id not in drop}
+        self._claims = [c for c in self._claims if c[2] >= before]
 
 
 # ---------------------------------------------------------------------------
@@ -575,6 +627,51 @@ class LiveUpdate:
     events: list[LiveEvent] = field(default_factory=list)  # appeared or changed
 
 
+def _clock(ts: float | None) -> str:
+    """A time for the decisions of a guided use, as the logs write them (UTC)."""
+    return "?" if ts is None else time.strftime("%H:%M:%S", time.gmtime(ts)) + "Z"
+
+
+@dataclass
+class GuidedUse:
+    """The use the guided mode follows (#129): the event the user said is
+    the appliance, and what is known about its stop.
+
+    ``baseline_w``: the level before the switch-on. ``said_off``: when the
+    user said it is off; the readings up to ``until`` then count. ``how``:
+    how the stop was found, once it is: "step" (the feed's own pairing),
+    "baseline" or "drop" (:func:`~.guided.find_stop`), "user" (a time the
+    user gave). ``settled``: the user said it is off, every reading that
+    counts was looked at and no clear stop was seen; ``best`` is then the
+    drop to propose, if any.
+    """
+
+    event_id: int
+    baseline_w: float | None = None
+    said_off: float | None = None
+    until: float | None = None
+    how: str | None = None
+    stop: Drop | None = None
+    best: Drop | None = None
+    level_w: float | None = None
+    settled: bool = False
+    fixed: bool = field(default=False, repr=False)  # the baseline is final
+
+    def to_dict(self) -> dict:
+        return {
+            "event_id": self.event_id,
+            "baseline_w": None if self.baseline_w is None else round(self.baseline_w),
+            "said_off": self.said_off,
+            "until": self.until,
+            "stopped": self.how is not None,
+            "how": self.how,
+            "stop": self.stop.to_dict() if self.stop else None,
+            "settled": self.settled,
+            "best": self.best.to_dict() if self.best and self.how is None else None,
+            "level_w": None if self.level_w is None else round(self.level_w),
+        }
+
+
 class LiveDetector:
     """The live pipeline: push raw states (:meth:`push`), then build up to a
     bound (:meth:`advance`), a few seconds behind the clock so that every
@@ -614,9 +711,18 @@ class LiveDetector:
     the stream also gives the night's ``low`` steps. They are listed in the
     updates (``LiveStep.low``) and go no further: no event, no candidate.
     The feed is what it is with the option off.
+
+    The guided mode (#129) follows one event (:meth:`guide`): its stop is
+    also looked for in the readings (:func:`~.guided.find_stop`: the level
+    back to what it was before the switch-on), with wider rules once the
+    user said it is off (:meth:`guided_off`), and the user can give it
+    (:meth:`guided_stop`). Each decision is a line of ``guided_log`` (the
+    caller logs them); nothing changes for the events nobody guides.
     """
 
     PV_KEEP_S = 600.0
+    POINTS_KEEP_S = 900.0  # the readings kept for the guided mode's search
+    GUIDED_LAG_S = 30.0  # a stop may be read this long after the user said it is off
     ECHO_KEEP_S = 600.0  # samples kept for the sub-meters' echoes, beyond the windows
     SWITCH_KEEP = 200
 
@@ -660,6 +766,9 @@ class LiveDetector:
         self._held: deque[LiveStep] = deque()  # confirmed by the stream, a sub-meter may explain them
         self._subs: deque[tuple[float, ...]] = deque()  # Sample.subs of the samples the hold keeps
         self.now: float | None = None  # time of the last sample
+        self._points: deque[tuple[float, float]] = deque()  # what the step detector read
+        self.guided: GuidedUse | None = None
+        self.guided_log: list[str] = []  # the decisions of the guided uses, to log
 
     @property
     def entities(self) -> list[str]:
@@ -710,6 +819,203 @@ class LiveDetector:
                     out.append(ev)
         return out
 
+    # -- the guided mode (#129) -------------------------------------------------
+    @property
+    def guided_lag_s(self) -> float:
+        """How long after the user said "it is off" a reading can still be
+        the stop: three reports of the meter, and the solar doubt."""
+        lag = max(self.GUIDED_LAG_S, 3.0 * (self.stream.interval_s or 0.0))
+        return lag + (PV_QUIET_S if self.hold is not None else 0.0)
+
+    def guide(self, event_id: int) -> tuple[GuidedUse | None, list[LiveEvent]]:
+        """Follow this event, the appliance of the guided mode: None when it
+        is not a switch-on the detector holds. Returns the use and the
+        events that changed (its stop may already be there)."""
+        ev = self.pairer.events.get(event_id)
+        if ev is None or ev.state == CANCELLED or ev.delta_w <= 0:
+            return None, []
+        g = self.guided
+        if g is not None and g.event_id == event_id:
+            return g, []
+        g = self.guided = GuidedUse(event_id)
+        self._guided_baseline(g, ev)
+        self._note(
+            f"event {ev.id} is the appliance: +{ev.delta_w:.0f} W at {_clock(ev.t_on)} ({ev.state}), "
+            f"baseline {self._w(g.baseline_w)}, step threshold {self.stream.threshold:.0f} W, "
+            f"meter every {self._s(self.stream.interval_s)}"
+        )
+        changed: dict[int, LiveEvent] = {}
+        self._guided_search(changed)
+        return self.guided, list(changed.values())
+
+    def guided_off(self, ts: float) -> tuple[GuidedUse | None, list[LiveEvent]]:
+        """The user says the appliance is off (at ``ts``): look for its stop
+        with the wider rules. Returns the use and the events that changed."""
+        g = self.guided
+        if g is None:
+            return None, []
+        changed: dict[int, LiveEvent] = {}
+        if g.said_off is None and g.how is None:
+            g.said_off, g.until, g.settled = ts, ts + self.guided_lag_s, False
+            self._note(
+                f"event {g.event_id}: the user says it is off at {_clock(ts)}; looking for the stop up to "
+                f"{_clock(g.until)} (level now {self._w(self._points[-1][1] if self._points else None)}, "
+                f"baseline {self._w(g.baseline_w)})"
+            )
+            self._guided_search(changed)
+        return g, list(changed.values())
+
+    def guided_stop(self, ts: float) -> tuple[GuidedUse | None, list[LiveEvent]]:
+        """The user gives the stop (the drop proposed, or a time typed)."""
+        g = self.guided
+        ev = self.pairer.events.get(g.event_id) if g is not None else None
+        if g is None or ev is None or ev.state != CONFIRMED or not ev.running or ts <= ev.last_on:
+            return None, []
+        after = [v for t, v in self._points if t >= ts][:3]
+        before = [v for t, v in self._points if ev.last_on <= t < ts][-3:]
+        fall = statistics.median(before) - statistics.median(after) if before and after else ev.delta_w
+        off_w = self._off_w(ev.delta_w, fall)
+        events = self.pairer.close(ev, ts, off_w, "user")
+        g.how, g.stop = "user", Drop(ts, ts, off_w, 0.0, 0.0)
+        self._note(
+            f"event {ev.id}: stop given by the user at {_clock(ts)} "
+            f"(fall read there {fall:.0f} W, kept {off_w:.0f} W)"
+        )
+        return g, self._ranked(events)
+
+    def guided_end(self, why: str = "") -> None:
+        """The guided use is over (saved, given up, the panel closed)."""
+        if self.guided is not None:
+            self._note(f"event {self.guided.event_id}: guided use ended" + (f" ({why})" if why else ""))
+        self.guided = None
+
+    @staticmethod
+    def _off_w(on_w: float, fall: float) -> float:
+        """The off-step of a stop found by its level or given by hand, for
+        the power of the use (the mean of its two steps): the fall read
+        there when it can be the appliance's own (an inrush at the start: a
+        smaller one), the size of the switch-on when other loads are in it
+        or when only its last stage was read."""
+        if not 0.5 * on_w <= fall <= 1.6 * on_w:
+            return on_w
+        return min(fall, 1.25 * on_w)
+
+    def _note(self, line: str) -> None:
+        self.guided_log.append(line)
+
+    @staticmethod
+    def _w(value: float | None) -> str:
+        return "unknown" if value is None else f"{value:.0f} W"
+
+    @staticmethod
+    def _s(value: float | None) -> str:
+        return "? s" if value is None else f"{value:.1f} s"
+
+    def _ranked(self, events: list[LiveEvent]) -> list[LiveEvent]:
+        for ev in events:
+            if ev.state != CANCELLED and self.now is not None:
+                ev.candidates = self.ranker.rank(ev, self.now, self.switches)
+        return events
+
+    def _guided_baseline(self, g: GuidedUse, ev: LiveEvent) -> None:
+        """The level before the switch-on; final once the event is confirmed
+        (a provisional step can still move)."""
+        if g.fixed:
+            return
+        level = baseline_before(self._points, ev.t_on, self.stream.window_s)
+        if level is not None:
+            g.baseline_w = level
+        g.fixed = ev.state == CONFIRMED
+
+    def _guided_search(self, changed: dict[int, LiveEvent]) -> None:
+        """Look for the stop of the guided use in what was read so far."""
+        g = self.guided
+        if g is None or g.how is not None:
+            return
+        ev = self.pairer.events.get(g.event_id)
+        if ev is None or ev.state == CANCELLED:
+            self._note(f"event {g.event_id}: cancelled (a spike, or explained by a sub-meter)")
+            self.guided = None
+            return
+        if not g.fixed and ev.state == CONFIRMED:
+            was = g.baseline_w
+            self._guided_baseline(g, ev)
+            self._note(
+                f"event {ev.id}: confirmed, +{ev.delta_w:.0f} W at {_clock(ev.t_on)}, "
+                f"baseline {self._w(g.baseline_w)}"
+                + ("" if was == g.baseline_w else f" (was {self._w(was)})")
+            )
+        if ev.state != CONFIRMED:
+            self._guided_baseline(g, ev)
+            return
+        if not ev.running:
+            # the feed paired an off-step with it, as for any event
+            g.how = ev.closed_by or "step"
+            self._note(
+                f"event {ev.id}: stop at {_clock(ev.t_off)}, the off-step of {ev.off_w or 0:.0f} W "
+                f"paired by the feed (on-step {ev.delta_w:.0f} W)"
+            )
+            return
+        if g.baseline_w is None or not self._points:
+            return
+        said = g.said_off is not None
+        if said and g.settled:
+            return
+        t_on = ev.last_on
+        res = find_stop(
+            [p for p in self._points if p[0] >= t_on],
+            t_on,
+            ev.delta_w,
+            g.baseline_w,
+            SAID_OFF if said else WATCH,
+            until=g.until,
+            interval_s=self.stream.interval_s,
+        )
+        g.level_w = res.level_w
+        if res.found is not None:
+            d = res.found
+            g.how, g.stop, g.best = res.rule, d, None
+            off_w = self._off_w(ev.delta_w, d.drop_w)
+            for o in self._ranked(self.pairer.close(ev, d.ts, off_w, res.rule)):
+                changed[o.id] = o
+            self._note(
+                f"event {ev.id}: stop found at {_clock(d.ts)} ({res.rule}"
+                + (", after the user said it is off" if said else "")
+                + f"): the level fell by {d.drop_w:.0f} W from {_clock(d.start)}, {d.before_w:.0f} W -> "
+                f"{d.after_w:.0f} W (baseline {g.baseline_w:.0f} W, on-step {ev.delta_w:.0f} W, "
+                f"off-step kept {off_w:.0f} W)"
+            )
+        elif said:
+            g.best = res.best
+            if self._points[-1][0] >= g.until:
+                g.settled = True
+                self._note(self._unclear(g, ev, res.readings))
+
+    def _unclear(self, g: GuidedUse, ev: LiveEvent, readings: int) -> str:
+        best = g.best
+        return (
+            f"event {ev.id}: no clear stop in the {readings} reading(s) from {_clock(ev.last_on)} to "
+            f"{_clock(g.until)}: level {self._w(g.level_w)}, baseline {self._w(g.baseline_w)}, "
+            f"on-step {ev.delta_w:.0f} W; "
+            + (
+                f"largest lasting drop {best.drop_w:.0f} W at {_clock(best.ts)} "
+                f"({best.before_w:.0f} W -> {best.after_w:.0f} W)"
+                if best
+                else "no lasting drop"
+            )
+        )
+
+    def guided_verdict(self) -> GuidedUse | None:
+        """The guided use, settled now: the caller waited long enough (its
+        own clock), whatever the meter still has to say."""
+        g = self.guided
+        if g is not None and g.how is None and g.said_off is not None and not g.settled:
+            ev = self.pairer.events.get(g.event_id)
+            g.settled = True
+            if ev is not None:
+                self._note(self._unclear(g, ev, sum(1 for t, _ in self._points if t >= ev.last_on)))
+        return g
+
     def _process(self, samples: list[Sample], final: bool) -> LiveUpdate:
         update = LiveUpdate(samples=samples)
         changed: dict[int, LiveEvent] = {}
@@ -739,6 +1045,8 @@ class LiveDetector:
                 del self._pv_v[:k]
         if self.echoes is not None and self.now is not None:
             self.echoes.prune(self.now - self.ECHO_KEEP_S - 4 * self.stream.window_s)
+        if self.guided is not None and (samples or final):
+            self._guided_search(changed)
         update.events = list(changed.values())
         return update
 
@@ -748,6 +1056,10 @@ class LiveDetector:
         echoes with what the sub-meters took out of that sample."""
         if self.echoes is not None:
             self.echoes.add(ts, value, self._subs.popleft())
+        if not self._points or ts >= self._points[-1][0]:
+            self._points.append((ts, value))
+        while self._points[0][0] < ts - self.POINTS_KEEP_S:
+            self._points.popleft()
         for st in self.stream.push(ts, value):
             self._handle(st, now, update, changed)
 
@@ -898,6 +1210,7 @@ def replay(
 
 __all__ = [
     "CandidateRanker",
+    "GuidedUse",
     "LiveDetector",
     "LiveEvent",
     "LivePairer",

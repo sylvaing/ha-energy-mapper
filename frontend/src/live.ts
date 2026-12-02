@@ -71,6 +71,9 @@ export interface LiveEvent {
   confidence: Confidence;
   candidates: LiveCandidate[];
   steps?: Array<[number, number]>;
+  /** closed by the guided mode's search ("baseline", "drop") or by the user
+   * ("user"), not by an off-step of the feed (#129, add-on 0.28.0+) */
+  closed_by?: string | null;
 }
 
 export interface LiveSubmeter {

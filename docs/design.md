@@ -1173,6 +1173,53 @@ flowchart LR
    changes, and `rerank(now)` for running events.
 5. **Replay** (`live.replay`) streams a stored day (the raw histories of `analyze`) reading
    by reading through the whole pipeline, with the night's meter interval by default.
+6. **The stop of a guided use** (`guided.find_stop`, #129, add-on 0.28.0+). The pairing of
+   3 is the right rule for a feed nobody helps; it never closes the event of an appliance
+   whose stop is not one confirmed step of its size. For the one event the guided mode
+   follows (`LiveDetector.guide`), more is known: the level before its switch-on (the
+   **baseline**: the median of the window before it, final once the step is confirmed) and,
+   later, the user's word that it is off. `find_stop` reads the points the step detector
+   read since the switch-on (kept 15 minutes) with two rules:
+
+   | Rule | Without the user's word (`WATCH`) | Once "it is off" (`SAID_OFF`) |
+   |---|---|---|
+   | **Back to the baseline**: the last stretch where the level (the median of the next readings) stays within the tolerance of the baseline, entered by a fall; the stop is its first reading | `max(30 W, 15 %` of the on-step`)`, 3 readings (2 from a 20 s meter), a fall of ≥ 50 % of the on-step within 90 s | `max(40 W, 30 %)`, 2 readings (1 on a slow meter), a fall of ≥ 20 % within 120 s; a rise in that stretch whose height is not the on-step's within 35 % is another load that came and went, and is looked past |
+   | **A drop of the size of the switch-on**, when the level is not back: the fall ending at a reading (the largest begun within the window before it), where the level stops falling, which did not come back up to where it was | – | 50 % to 160 % of the on-step, summed over at most 120 s; the closest in size, the last of equals |
+
+   With the user's word, only the readings up to `guided_lag_s` after it count (30 s, or
+   three reports of the meter; one minute more with a solar meter, whose samples wait for
+   the solar doubt). When they are all in and neither rule holds, the use is `settled` with
+   `best`, the largest lasting drop (at least `max(10 W, 10 %)`), for the user to take or
+   not; `guided_stop(ts)` closes the event at a time the user gave. A stop found closes the
+   event through `LivePairer.close` (`closed_by`: `baseline`, `drop` or `user`): its off-step
+   is the fall when that can be the appliance's own (50 % to 160 % of the on-step, capped at
+   125 %), else the on-step (other loads are in the fall, or only its last stage was read),
+   so `power_w` stays the mean of two steps. The off-steps of that stop are *claimed*: those
+   that had opened a line of their own in the 180 s before it are cancelled, those the stream
+   confirms up to 90 s after it open none (each at most 1.5 times the off-step plus the
+   pairing tolerance; a step the pairing gives to another running event stays that event's).
+   The feed's own pairing still applies to the guided event (`how: step`), and nothing
+   changes for the others: the stream, the steps and the night are untouched. Each decision
+   is a line of `LiveDetector.guided_log`, which the service logs.
+
+   | Likely cause (#129) | The feed alone | Guided |
+   |---|---|---|
+   | Small appliance, inrush: +340 W at the start, 250 W when it stops (threshold 300 W) | No off-step: runs for ever | Baseline, three readings after the stop |
+   | Stop in stages (930 W, two halves 40 s apart) or as a ramp over a minute | Two unknown stops of 465 W, the event runs for ever | Baseline at the end of the last stage; the two half steps leave the feed |
+   | Off-step smaller than the on-step (1 kW at the start, 600 W at the stop) | An unknown stop of 600 W | Baseline; power 800 W |
+   | A 150 W compressor stops in the same seconds as a 400 W appliance | An unknown stop of 550 W | Not the baseline (150 W under it): found as a drop once the user says it is off |
+   | A heater starts 3 s after the stop / in the same second | One step of +1100 W | Baseline (two readings at it are enough for the median of three) / nothing to read: `settled`, the user gives the time |
+   | Meter reporting once a minute | Confirmed more than 3 minutes after the stop | Second reading after the stop; the first with the user's word |
+
+   Calibration: replayed on a real day of a meter reporting every 8 s (15 s at times) with
+   electric heaters cycling in two stages, the feed's pairing left 24 of 165 switch-ons
+   running for ever and paired many others with a later step of the same size. Followed one
+   at a time as a guided use would, 131 were closed by the baseline rule (most within a
+   minute of their start: the two-stage stops), 30 by the feed's pairing, 4 by neither. With
+   the first rule off and the user's word 20 s after that stop, the search gave the same
+   time within 16 s for 103 of the 122 tried. That day is no ground truth (nobody noted the
+   stops) and a house that busy is the hard case; the bounds above come from it and from
+   the synthetic causes.
 
 The service that runs this pipeline while a panel watches, and its API, are in § 8.8.
 
@@ -1191,7 +1238,16 @@ with the same start, end, count, on-time, period and duty; kettles, a microwave 
 times, a hob session and eight synthetic days of multi-phase cycles are unchanged; a
 dishwasher's candidate cycle is the same with a heater bursting next to it; a radiator
 behind a relay (two levels) is one use; a slow thermostat makes its series with the
-service's pruning.
+service's pruning. The stop of a guided use (`tests/test_guided_stop.py`, #129): `find_stop`
+on hand-made readings (the baseline and how many readings say it, a dip, a level under the
+baseline, a drop of the size of the on-step and one that is not, a stage of a larger fall, a
+thermostat's pauses, another load between the stop and the user's word, `until`, a slow
+meter); each cause of the table above as a synthetic stream fed reading by reading, where the
+feed alone keeps the event running and the guided use closes it at the right time with one
+line in the feed; a stop hidden by a load starting in the same second (nothing made up, the
+user gives the time), an irregular meter with a gap around the stop, a clean stop (the same
+use as the feed's, told earlier), the lines logged, an appliance still running when the user
+says it is off, a meter gone silent, a spike followed, late off-steps opening no line.
 
 ### 4.12 Sub-meters off the grid meter's clock (`submeters.py`, #85)
 
@@ -2385,6 +2441,7 @@ JSON in and out; request bodies are limited to 64 KB (413 above).
 | `GET /api/self_test` | `200 {"enabled", "devices_per_night", "window_days", "min_uses", "last_day", "devices": [...]}`: per tested device `{entity_id, name, appliance, state, tests, nights, first_day, last_day, uses, found, detections, correct, recall, precision, truth_kwh, detected_kwh, energy_ratio, rate, trend, learned, signature, history}` (§ 8.7) |
 | `GET /api/live?since=<seq>&wait=<s>` | The live view's long-poll (§ 8.8): `200 {"seq", "session", "available": true, "reset", "history_s", "threshold_w", "night_threshold_w", "time_zone", "curve", "events", "now"}`, or `200 {"seq", "available": false, "reason", "error"?, "retry_at"?}`; `400 invalid_query` |
 | `GET /api/live/stats` | `200` the live view's state, counters and timings (§ 8.8); does not start it |
+| `POST /api/live/guided` | The guided mode tells what the user did (§ 8.8, add-on 0.28.0+): body `{"action": "arm" \| "on" \| "reject" \| "off" \| "stop" \| "end", "session", "event_id"?, "name"?, "t_off"?, "outcome"?}`; `200 {"session", "guided": <the use> \| null}`; `400 invalid_guided` / `invalid_json`, `404 not_found` (not a switch-on the session holds), `409 session_ended`, `422 invalid_stop`. Does not start the view |
 | `GET /api/live/event?id=<id>&session=<session>` | `200 {"session", "event"}`: one event of the running live session, to label it (§ 8.9); `404 not_found` (cancelled, or pruned 15 min after it ended), `409 session_ended` (another session, or none running), `400 invalid_query`. Does not start the view |
 | `GET /api/examples` | `200 {"last_day", "appliances": [...]}`: per appliance with labelled examples, what the analysed days found of them: `{key, name, measured, total, found, other, pending, signature, link, replace, conflict, disagreement, examples}` (§ 8.9) |
 
@@ -2401,7 +2458,7 @@ Other paths answer `404 {"error": "not_found"}`, other methods on known paths
 
 Registered once in `async_setup`. Every command needs an authenticated user; `analyze` needs an
 administrator. Except `status`, `day_stats`, `appliances`, `tracking`, `take_over`, `undo_take_over`, `teaching`, `teach`,
-`stop_teaching`, `connected_devices`, `self_test`, `live/subscribe` and `live/label`, each command relays one add-on request and returns its JSON unchanged.
+`stop_teaching`, `connected_devices`, `self_test`, `live/subscribe` and `live/label`, each command relays one add-on request and returns its JSON unchanged (`live/guided` is such a relay).
 
 | Command | Parameters | Result |
 |---|---|---|
@@ -2428,6 +2485,7 @@ administrator. Except `status`, `day_stats`, `appliances`, `tracking`, `take_ove
 | `energy_mapper/connected_devices` | – | The devices that can teach from their state (#79): `{"supported", "devices": [{"device_id", "name", "appliance", "entities": [{"entity_id", "name", "role", "options", "unit", "recorded", "appliance"}], "proposal": {"entity_id", "on_states", "phase_entity", "energy_entity", "program_entity", "power_entity"}}]}`; answered by the integration alone; admin only. Integration 0.12.0+ |
 | `energy_mapper/self_test` | – | `GET /api/self_test` and `"supported"` (false for an add-on before 0.11.0: `{"supported": false, "enabled": false, "devices": []}`), for every user (§ 8.7). Integration 0.9.0+ |
 | `energy_mapper/live/subscribe` | – | A **subscription** (§ 8.8), for every user, read-only: the result, then `snapshot`, `update` and `status` event messages until `unsubscribe_events`. Integration 0.10.0+ |
+| `energy_mapper/live/guided` | `action` (`arm`, `on`, `reject`, `off`, `stop`, `end`), `session`, `event_id`?, `name`?, `t_off`?, `outcome`? | Relays `POST /api/live/guided` (§ 8.8): `{"session", "guided"}`; admin only. `addon_too_old` before add-on 0.28.0 (from the health's version, or the add-on's bare 404), else the add-on's codes (`not_found`, `session_ended`, `invalid_stop`). Integration 0.24.0+ |
 | `energy_mapper/live/label` | `target`, the use (`event_id` + `session`, and/or `t_on`, `t_off`, `power_w`), `source`, and per target `signature_id`, `appliance`, `name`, `track`, `entity_id`, `on_states` | Labels a live event (§ 8.9): `{"effect", "appliance", "signature", "example", "open", "confirmed", "other_appliance"}`; admin only. Integration 0.10.0+ |
 
 The review commands take `signature_id` (`id` is the websocket message's own id).
@@ -3371,6 +3429,27 @@ empty lists. Events leave the detector (and the service) 15 minutes after they e
 | Start fails (Home Assistant down, no grid meter) | `error` (`ha_error`, `no_grid`, `internal`), retried by the next request after 30 s |
 | `live_view: false` | `disabled`: nothing starts |
 
+**Guided requests** (`LiveService.guided`, `POST /api/live/guided`, #129, add-on 0.28.0+).
+The panel's guided mode (§ 8.10) tells what the user did; the engine side is § 4.11, 6.
+`arm` (about to switch `name` on), `on` (`event_id` is the appliance: `LiveDetector.guide`),
+`reject`, `off` (the user says it is off: `guided_off` at the service's clock), `stop` (the
+stop is `t_off`: `guided_stop`), `end` (`outcome`). `off` and `stop` imply `on`. The answer
+is the use: `{"event_id", "baseline_w", "said_off", "until", "stopped", "how", "stop",
+"settled", "best", "level_w", "wait_s"}`. `wait_s` is what is left of `until` + the delay of
+the samples (5 s) + a margin (5 s): the panel asks `off` again then, and gets the verdict
+even if the meter has gone silent (`guided_verdict`: the service's clock decides). A request
+runs on the HTTP thread: it takes the detector's lock (`_det_lock`, which the live thread
+holds for each reading pushed and each round) and publishes the events it changed under a
+new seq, so a stop found or given reaches every subscriber as any event update. The search
+itself runs in the live thread's rounds (`LiveDetector._process`), only while a use is
+followed. A guided request is not a "someone watches" signal and never starts the view; the
+use dies with the session. **Log**: every line of `guided_log` is written at INFO level as
+`guided mode «name»: …` (the name and the outcome are free text from the panel: capped at
+100 characters and put on one line by the endpoint), so the add-on's log explains a stop
+that was not seen: the event taken and its baseline, the confirmation, the user's word, the
+stop found and by which rule (with the levels), or the readings looked at and the largest
+drop when none was.
+
 The thread never takes the analysis lock: the nightly analysis is never affected. Cost: zero
 without a viewer; one snapshot and a 15-minute history request per session; then a fraction of a
 millisecond per round (a 2 s meter on a desktop: median 0.2 ms, 99th percentile 0.6 ms) (`GET /api/live/stats`:
@@ -3399,10 +3478,15 @@ a new seq, an old `since` gets a diff, a future one a snapshot); idle stop frees
 and a new session gives a snapshot; an add-on restart replays the history; reconnection
 fills the gap without duplicates; the kill switch; self-protection and its pause; a failed
 start; a new registry ranks again; a configuration change starts a new session; the frame
-kept across a `recv_text` timeout. Integration (`tests_integration/test_live.py`, a fake
+kept across a `recv_text` timeout; the guided requests (a stop in stages found, published
+and logged, its half steps opening no line; no clear stop, the wait, the verdict by the
+service's clock, a stop given by hand and its refusal; reject and end logged; the endpoint's
+validation and errors; no session). Integration (`tests_integration/test_live.py`, a fake
 long-polling add-on): snapshot then updates, a non-admin subscriber joining gets the merged
 snapshot, a cancelled event leaves it, a reset, unsubscribing stops the poll, every status
-reason, an add-on too old, not loaded, unload.
+reason, an add-on too old, not loaded, unload. `tests_integration/test_live_guided.py`: the
+relay of each action, the schema, the admin check, the add-on's errors, an add-on too old
+(by its version, or by its bare 404).
 
 ### 8.9 Labelled examples (#17)
 
@@ -3577,8 +3661,8 @@ appliance?* (a name; an existing appliance's name adds to it) → **I'm switchin
 stream's time is noted) → *Switch it on now*, waiting up to 2 minutes for a switch-on dated
 after the click (3 s of slack) → *Detected: +850 W at 14:32:05, is it?* **Yes** / **Not it,
 keep waiting** (that event is not proposed again, a minute more at least) → *Switch it off
-whenever you like*, until the event stops or **Finish without the stop** (after 30 minutes the
-switch-on alone is kept) → saved: `live/label` with `source: "guided"`, `target: "new"`
+whenever you like*, until the event stops, **It is off** or **Finish without the stop** (after
+30 minutes the switch-on alone is kept) → saved: `live/label` with `source: "guided"`, `target: "new"`
 (tracked in the curve) or `"appliance"`, the event and its explicit times → the sentence of the
 `effect`, **Learn another appliance**. Two switch-ons within 10 s are both offered (*Two steps at
 once*: pick one, or *Neither*); a proposed step that is cancelled goes back to waiting. With no
@@ -3587,6 +3671,30 @@ night threshold when `night_threshold_w` is set and `now.pv_quiet`; median of th
 after the click against the 15 s before) shows **Too weak** after 30 s, with the advice of a
 measuring plug (#14); otherwise **Nothing detected** after 2 minutes; both offer *Try again*.
 If the panel closes while the appliance runs, its switch-on is saved (open example).
+
+**The stop in the guided mode** (#129, integration 0.24.0+ with add-on 0.28.0+). The panel
+tells the add-on each thing the user does (`energy_mapper/live/guided`: `arm` on *I'm
+switching it on*, `on` on *Yes*, `reject`, `end` with the outcome; failures are ignored: with
+an older add-on the mode works on what the stream shows). From `on`, the add-on also closes
+the event when the house level is back to its baseline (§ 4.11, 6), and the stream brings
+that stop as any other. **It is off** (`guidedSaidOff`) goes to *Looking for the stop*: `off`
+is sent, the answer's `wait_s` (10 to 300 s; 45 s without an answer) sets the deadline shown
+as a countdown. A stop found arrives with the stream and saves. At the deadline
+(`guidedTick`), or as soon as the add-on answers `settled`, the mode never waits on: *No
+clear stop seen*, with `off` asked once more for the verdict (`guidedVerdict`), the house
+curve from a minute before the switch-on to now (`zoomDrawing`, the use shaded up to the
+drop proposed) and four ways out: **Yes, it stopped at 14:41:10** when the add-on proposes a
+drop (*Use the power drop at 14:41:10 (310 W)?*), a time field and **Use this time**
+(`stopTimeFromInput`: a wall-clock time in Home Assistant's time zone, the first one after
+the switch-on, not in the future), **Finish without the stop**, **Cancel**. A stop given
+(`guidedStopAt`) is sent as `stop` (the add-on closes the event there) and saved with its
+explicit `t_off` in `live/label`, which is enough when the add-on could not be told. The
+question stays as long as the user does not answer; a stop that still arrives (a slow meter)
+saves. Unit tests (`frontend/test/guided.test.ts`): the bounded wait and the add-on's
+`wait_s`, answers that change nothing (none, another event's, already stopped), the stop
+arriving with the stream, the deadline, the verdict and its drop, taking it, refusing a time
+before the switch-on or in the future, finishing without, a cancelled event, typed times
+(time zones, seconds or not, over midnight, not a time).
 
 Every status reason of the stream has its message (`statusView`): *connecting*, *disabled*
 (the `live_view` option), *starting*, *overloaded* (with `retry_at`), *error*,
@@ -3598,7 +3706,9 @@ of 15 minutes (an unnamed appliance running, a named one that ran, a hob in cycl
 +850 W switch-on), then an update every 2 seconds with appliances starting at random (a
 spike that is cancelled among them); the dev bar picks the status (`live=`), turns the random
 appliances off (`random=0`) and adds a +850 W switch-on, its stop, a +180 W rise (too weak) or
-two switch-ons at once, to try the guided mode. `live/label` answers in memory.
+two switch-ons at once, to try the guided mode. `live/label` answers in memory, and
+`live/guided` fakes the add-on's search: the first *It is off* asks to wait 12 s, the next
+answer is `settled` with a drop to propose, and a stop given closes the event.
 
 ### 8.11 Benchmark on real history (`tools/benchmark.py`, #84)
 

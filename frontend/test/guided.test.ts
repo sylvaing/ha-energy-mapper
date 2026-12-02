@@ -9,11 +9,20 @@ import {
   guidedName,
   guidedNo,
   guidedRetrySave,
+  guidedSaidOff,
   guidedSaving,
   guidedStart,
+  guidedStopAt,
   guidedTick,
+  guidedVerdict,
   guidedYes,
+  type GuidedUse,
   MAX_RUN_S,
+  OFF_WAIT_MAX_S,
+  OFF_WAIT_MIN_S,
+  OFF_WAIT_S,
+  stopTimeFromInput,
+  timeInputValue,
   WAIT_S,
   WEAK_AFTER_S,
 } from "../src/guided.ts";
@@ -147,3 +156,105 @@ test("finish without the stop, the 30-minute limit, a failed save", () => {
   const failed = { ...guidedSaving(g), step: "error" as const, error: "boom" };
   assert.equal(guidedRetrySave(failed).step, "save");
 });
+
+// -- the stop (#129) -------------------------------------------------------------
+const heater = event(20, { t_on: T0 + 2, delta_w: 930, power_w: 930 });
+const followed = () => guidedYes(guidedTick(armed(), entries(heater), flat, 300, T0 + 5));
+const use = (over: Partial<GuidedUse> = {}): GuidedUse => ({
+  event_id: 20,
+  baseline_w: 400,
+  stopped: false,
+  how: null,
+  settled: false,
+  best: null,
+  wait_s: null,
+  ...over,
+});
+
+test("it is off: the stop is looked for, for a bounded time", () => {
+  let g = followed();
+  assert.equal(guidedSaidOff(armed(), T0).step, "wait"); // only while it runs
+  g = guidedSaidOff(g, T0 + 300);
+  assert.equal(g.step, "off");
+  assert.equal(g.saidOff, T0 + 300);
+  assert.equal(g.offDeadline, T0 + 300 + OFF_WAIT_S);
+  // the add-on says how long it needs (the meter's lag), within bounds
+  assert.equal(guidedVerdict(g, use({ wait_s: 70 }), T0 + 301).offDeadline, T0 + 371);
+  assert.equal(guidedVerdict(g, use({ wait_s: 0 }), T0 + 301).offDeadline, T0 + 301 + OFF_WAIT_MIN_S);
+  assert.equal(guidedVerdict(g, use({ wait_s: 9999 }), T0 + 301).offDeadline, T0 + 301 + OFF_WAIT_MAX_S);
+  // an older add-on (no answer), another event's answer, a stop already found: nothing changes
+  assert.equal(guidedVerdict(g, null, T0 + 301), g);
+  assert.equal(guidedVerdict(g, use({ event_id: 3, settled: true }), T0 + 301), g);
+  assert.equal(guidedVerdict(g, use({ stopped: true, how: "baseline" }), T0 + 301), g);
+  // still running in the stream: wait on
+  g = guidedTick(g, entries(heater), flat, 300, T0 + 320);
+  assert.equal(g.step, "off");
+  // the add-on found the stop: the event closes in the stream, saved
+  const stopped = { ...heater, running: false, t_off: T0 + 290, duration_s: 288, closed_by: "baseline" };
+  const saved = guidedTick(g, entries(stopped), flat, 300, T0 + 322);
+  assert.equal(saved.step, "save");
+  assert.equal(saved.t_off, T0 + 290);
+});
+
+test("never waits for ever: no clear stop, the drop is proposed", () => {
+  let g = guidedSaidOff(followed(), T0 + 300);
+  g = guidedTick(g, entries(heater), flat, 300, T0 + 300 + OFF_WAIT_S - 1);
+  assert.equal(g.step, "off");
+  g = guidedTick(g, entries(heater), flat, 300, T0 + 300 + OFF_WAIT_S);
+  assert.equal(g.step, "unclear");
+  assert.equal(g.best, null);
+  // the add-on's verdict brings the largest drop it saw
+  const best = { ts: T0 + 280, drop_w: 240, before_w: 1330, after_w: 1090 };
+  g = guidedVerdict(g, use({ settled: true, best }), T0 + 346);
+  assert.equal(g.step, "unclear");
+  assert.deepEqual(g.best, best);
+  // the verdict can also come before the panel's own deadline
+  const early = guidedVerdict(guidedSaidOff(followed(), T0 + 300), use({ settled: true, best }), T0 + 310);
+  assert.equal(early.step, "unclear");
+  // "yes, it stopped there"
+  const taken = guidedStopAt(g, best.ts, heater, T0 + 350);
+  assert.equal(taken?.step, "save");
+  assert.equal(taken?.t_off, T0 + 280);
+  const msg = guidedMessage(taken!, { ev: heater, stream: 2 }, APPLIANCES);
+  assert.equal(msg.t_off, T0 + 280);
+  assert.equal(msg.t_on, T0 + 2);
+  const done = guidedDone(guidedSaving(taken!), "created", heater);
+  assert.equal(done.duration, 278);
+  // not before the switch-on, not in the future, not without the event
+  assert.equal(guidedStopAt(g, T0 + 2, heater, T0 + 350), null);
+  assert.equal(guidedStopAt(g, T0 + 400, heater, T0 + 350), null);
+  assert.equal(guidedStopAt(g, T0 + 280, undefined, T0 + 350), null);
+  assert.equal(guidedStopAt(followed(), T0 + 280, heater, T0 + 350), null); // only when asked
+  // finish without the stop, from the search or from the question
+  assert.equal(guidedFinish(g).t_off, null);
+  assert.equal(guidedFinish(guidedSaidOff(followed(), T0 + 300)).step, "save");
+  // the stop still comes (a slow meter): saved with it
+  const stopped = { ...heater, running: false, t_off: T0 + 305, duration_s: 303 };
+  assert.equal(guidedTick(g, entries(stopped), flat, 300, T0 + 400).t_off, T0 + 305);
+  // the event was cancelled meanwhile: wait for another switch-on
+  const back = guidedTick(g, entries(), flat, 300, T0 + 400);
+  assert.equal(back.step, "wait");
+  assert.equal(back.best, undefined);
+  // no 30-minute limit once the user said it is off: the question stays
+  assert.equal(guidedTick(g, entries(heater), flat, 300, T0 + MAX_RUN_S + 100).step, "unclear");
+});
+
+test("the stop typed by hand is a wall-clock time after the switch-on", () => {
+  // T0 is 2027-01-15 08:00:00 UTC
+  const on = T0 + 125; // 08:02:05
+  const now = T0 + 900;
+  assert.equal(timeInputValue(on, "UTC"), "08:02:05");
+  assert.equal(timeInputValue(on, "Europe/Paris"), "09:02:05");
+  assert.equal(stopTimeFromInput("08:10:30", on, now, "UTC"), T0 + 630);
+  assert.equal(stopTimeFromInput("09:10", on, now, "Europe/Paris"), T0 + 600);
+  assert.equal(stopTimeFromInput(" 8:10 ", on, now, "UTC"), T0 + 600);
+  // before the switch-on, in the future, or not a time
+  assert.equal(stopTimeFromInput("08:02:05", on, now, "UTC"), null);
+  assert.equal(stopTimeFromInput("08:01:00", on, now, "UTC"), null);
+  assert.equal(stopTimeFromInput("08:20:00", on, now, "UTC"), null);
+  for (const bad of ["", "soon", "25:00", "08:61", "08:10:99"]) assert.equal(stopTimeFromInput(bad, on, now, "UTC"), null);
+  // over midnight: the first such time after the switch-on
+  const late = T0 + 15 * 3600 + 50 * 60; // 23:50:00
+  assert.equal(stopTimeFromInput("00:05", late, late + 1200, "UTC"), late + 900);
+});
+

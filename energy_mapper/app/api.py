@@ -32,6 +32,11 @@ GET  /api/live?since=<seq>&wait=<s>
                               without since, else what changed after it (at most wait s,
                               25 by default); {"seq", "available", ...}
 GET  /api/live/stats          the live view's state and timings (does not start it)
+POST /api/live/guided         the guided mode of the live view (#129): {"action": "arm" | "on" |
+                              "reject" | "off" | "stop" | "end", "session", "event_id"?, "name"?,
+                              "t_off"?, "outcome"?} -> {"session", "guided"}: which event is the
+                              appliance, "it is off" (its stop is then looked for in the level of
+                              the house), a stop given by hand; each decision is logged (INFO)
 GET  /api/live/event?id=<id>&session=<session>
                               {"session", "event"}: one event of the running session, to
                               label it; 404 not_found, 409 session_ended
@@ -50,7 +55,7 @@ from appliances import AppliancesError
 from appliances import validate as validate_appliances
 from const import VERSION
 from ha_client import HAError
-from live_service import WAIT_S, LiveService
+from live_service import GUIDED_ACTIONS, WAIT_S, LiveService
 from nilm_core.hourly import hourly_breakdown
 from nilm_core.registry import GROUPS, annotate_report, empty_registry
 from review import ACTIONS as REVIEW_ACTIONS
@@ -196,6 +201,57 @@ def _live_event(live, query: dict) -> tuple[int, dict]:
     return 200, answer
 
 
+def _live_guided(live, body: bytes) -> tuple[int, dict]:
+    """``POST /api/live/guided`` (#129): the guided mode tells what the user
+    did; see ``LiveService.guided``."""
+    usage = (
+        'expected {"action": "arm" | "on" | "reject" | "off" | "stop" | "end", "session": <session>, '
+        '"event_id"?, "name"?, "t_off"?, "outcome"?}'
+    )
+    try:
+        data = json.loads(body or b"{}")
+    except ValueError:
+        return 400, {"error": "invalid_json", "message": "the body is not JSON"}
+
+    def whole(value) -> bool:
+        return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+    def text(value) -> bool:
+        return value is None or (isinstance(value, str) and len(value) <= 100)
+
+    if (
+        not isinstance(data, dict)
+        or set(data) - {"action", "session", "event_id", "name", "t_off", "outcome"}
+        or data.get("action") not in GUIDED_ACTIONS
+        or not whole(data.get("session"))
+        or not text(data.get("name"))
+        or not text(data.get("outcome"))
+    ):
+        return 400, {"error": "invalid_guided", "message": usage}
+    action, event_id, t_off = data["action"], data.get("event_id"), data.get("t_off")
+    if action in ("on", "reject", "off", "stop") and not whole(event_id):
+        return 400, {"error": "invalid_guided", "message": f"{action}: event_id is required"}
+    if action == "stop" and (
+        isinstance(t_off, bool) or not isinstance(t_off, int | float) or not 0 < t_off < 1e11
+    ):
+        return 400, {"error": "invalid_guided", "message": "stop: t_off (a time in seconds) is required"}
+    if live is None:
+        return 409, {"error": "session_ended", "message": "the live view is disabled"}
+    # names and outcomes go to the log: one line each
+    clean = {k: " ".join(data[k].split()) for k in ("name", "outcome") if data.get(k)}
+    found, answer = live.guided(action, data["session"], event_id, t_off=t_off, **clean)
+    if found == "session_ended":
+        return 409, {"error": "session_ended", "message": "the live session has ended"}
+    if found == "not_found":
+        return 404, {"error": "not_found", "message": f"no live switch-on {event_id}"}
+    if found == "invalid_stop":
+        return 422, {
+            "error": "invalid_stop",
+            "message": "the stop must be after the switch-on, while it runs",
+        }
+    return 200, answer
+
+
 def route(
     analyzer: Analyzer,
     store: ReportStore,
@@ -214,6 +270,9 @@ def route(
 
     if path == "/api/live/event" and method == "GET":
         return _live_event(live, query)
+
+    if path == "/api/live/guided" and method == "POST":
+        return _live_guided(live, body)
 
     if path == "/api/examples" and method == "GET":
         return 200, analyzer.examples()
@@ -357,6 +416,7 @@ def route(
         "/api/live",
         "/api/live/stats",
         "/api/live/event",
+        "/api/live/guided",
         "/api/examples",
     }
     if path in known or path.startswith(("/api/report/", "/api/hourly/")):

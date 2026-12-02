@@ -174,6 +174,12 @@ class EnergyMapperClient:
             params["session"] = str(session)
         return await self._request("GET", "/api/live/event", params=params)
 
+    async def live_guided(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """The guided mode of the live view tells what the user did (add-on
+        0.28.0+, #129): which event is the appliance, "it is off", a stop
+        given by hand. ``{"session", "guided"}``."""
+        return await self._request("POST", "/api/live/guided", json=payload)
+
     async def examples(self) -> dict[str, Any]:
         """``{"last_day", "appliances": [...]}``: the labelled examples found
         again in the analysed days (add-on 0.12.0+)."""

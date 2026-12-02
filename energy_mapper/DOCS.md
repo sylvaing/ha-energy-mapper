@@ -601,6 +601,7 @@ announces itself to Home Assistant through Supervisor discovery.
 | `GET /api/self_test` | The success rate of each measured device hidden by the nightly self-test (see [Self-test](#self-test)) |
 | `GET /api/live?since=<seq>&wait=<s>` | The [live view](#live-view), a long-poll: a snapshot without `since`, else what changed after it |
 | `GET /api/live/stats` | The live view's state and timings (does not start it) |
+| `POST /api/live/guided` | The guided mode's [search for the stop](#guided-mode-the-stop) (add-on 0.28.0+): `{"action", "session", "event_id"?, "name"?, "t_off"?, "outcome"?}` → `{"session", "guided"}`; 404 `not_found`, 409 `session_ended`, 422 `invalid_stop`, 400 `invalid_guided` |
 | `GET /api/live/event?id=<id>&session=<session>` | One event of the running live session, to label it: `{"session", "event"}`; 404 `not_found` (cancelled, or gone 15 minutes after it ended), 409 `session_ended` |
 | `GET /api/examples` | The [labelled examples](#labelled-examples) of each appliance, found again in the analysed days |
 
@@ -1228,7 +1229,9 @@ the running session (the view restarted, or the add-on did) gets a snapshot:
   15 minutes and those still running (not the cancelled ones); a later answer
   the events that appeared or changed, each whole, with the `seq` of its last
   change: a provisional step confirmed or `cancelled` (a spike: remove the
-  line), an off-step that completes it (`t_off`, `off_w`, `duration_s`), a
+  line), an off-step that completes it (`t_off`, `off_w`, `duration_s`;
+  `closed_by` is then `null`, or `baseline`, `drop` or `user` when the
+  [guided mode](#guided-mode-the-stop) closed it, add-on 0.28.0+), a
   new cycle of a `session`, new candidates (the registry changed, or the
   elapsed time ruled a duration band out). The bursts of a thermostat are
   one event each until the fourth regular one; they then become one
@@ -1259,6 +1262,58 @@ When the view cannot run: `{"seq", "available": false, "reason"}` with
 within `wait`: ask again), `overloaded` (with `retry_at`) or `error` (with
 `error`: `{"code", "message"}`, codes `ha_error`, `no_grid`, `internal`, and
 `retry_at`, 30 s later).
+
+#### Guided mode: the stop
+
+In the panel's guided mode ("I'm switching an appliance on") the user says
+which switch-on is the appliance, then switches it off. The feed closes an
+event with a confirmed off-step of about the size of its switch-on (within
+`max(60 W, 25 %)`), as the night pairs its steps. That misses the stop of a
+small appliance whose start passed the step threshold but whose stop does
+not, a stop in stages or as a ramp, a stop another load moved with, an
+off-step smaller than the on-step, and it comes minutes late on a slow
+meter. Since add-on 0.28.0 the panel tells the add-on what the user did,
+and the add-on looks for the stop of *that* event in the level of the house:
+
+| `action` | Needs | What it does |
+|---|---|---|
+| `arm` | `name`? | The user is about to switch it on (logged) |
+| `on` | `event_id`, `name`? | That event is the appliance. The level before its switch-on is kept (the *baseline*). From then on its stop is also "the level is back to the baseline, within `max(30 W, 15 %` of the on-step`)`, for three readings (two on a meter slower than 20 s), after a fall of half the on-step at least within 90 s" |
+| `reject` | `event_id` | It is not (logged) |
+| `off` | `event_id` | The user says it is off. The stop is looked for in what was read up to 30 s later (three reports of a slow meter; one minute more with a solar meter), with wider rules: back to the baseline within `max(40 W, 30 %)` for two readings (one on a slow meter), whatever came and went since if it is not of the size of the appliance; else a drop of 50 % to 160 % of the on-step, in one step or spread over two minutes, that did not come back up. Asked again once `wait_s` has passed, it gives the verdict |
+| `stop` | `event_id`, `t_off` | The user gives the stop (after the switch-on): the event is closed there |
+| `end` | `outcome`? | The guided use is over (logged) |
+
+`session` is the `session` of the live answers. The answer is `{"session",
+"guided": {"event_id", "baseline_w", "said_off", "until", "stopped", "how",
+"stop", "settled", "best", "level_w", "wait_s"} | null}`: `how` is `step`
+(the feed's own pairing), `baseline`, `drop` or `user`; `wait_s` how long to
+wait before asking `off` again; `settled` that no clear stop was seen, and
+`best` then the largest lasting drop since the switch-on, `{"ts", "start",
+"drop_w", "before_w", "after_w"}`, or `null`. A stop found closes the event
+in the stream (`running: false`, `t_off`, `closed_by`); its power is the mean
+of its two steps as for any event, the fall counting for the off-step when
+it is between 50 % and 160 % of the on-step (at most 125 % of it), else the
+on-step. The off-steps of that stop, in the 3 minutes before it or confirmed
+in the 90 s after it, open no line of their own.
+
+Every decision is logged at INFO level, with the name the user typed, so
+that a stop that was not seen can be explained afterwards:
+
+```
+guided mode «Radiator»: waiting for a switch-on (step threshold 300 W, meter every 8.0 s)
+guided mode «Radiator»: event 12 is the appliance: +930 W at 18:02:05Z (provisional), baseline 412 W, step threshold 300 W, meter every 8.0 s
+guided mode «Radiator»: event 12: confirmed, +932 W at 18:02:05Z, baseline 412 W
+guided mode «Radiator»: event 12: the user says it is off at 18:09:40Z; looking for the stop up to 18:10:10Z (level now 880 W, baseline 412 W)
+guided mode «Radiator»: event 12: no clear stop in the 58 reading(s) from 18:02:05Z to 18:10:10Z: level 878 W, baseline 412 W, on-step 932 W; largest lasting drop 310 W at 18:08:51Z (1188 W -> 878 W)
+guided mode «Radiator»: event 12: stop given by the user at 18:08:51Z (fall read there 310 W, kept 932 W)
+guided mode «Radiator»: event 12: guided use ended (saved)
+```
+
+Limits: a stop hidden by another load switching on in the same seconds
+cannot be read in the curve (the user is asked for its time); while the
+appliance runs, a load of the same size that was on before it and stops
+makes the level come back to the baseline, as it would pair in the feed.
 
 `GET /api/live/stats` answers `{"enabled", "state"` (`idle`, `starting`,
 `running`, `overloaded`, `error`, `disabled`), `"error", "retry_at", "seq",

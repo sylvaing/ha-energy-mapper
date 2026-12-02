@@ -25,6 +25,13 @@ seconds (self-protection). The nightly analysis runs in its own thread and is
 never affected. The add-on option ``live_view`` (on by default) is the kill
 switch.
 
+``guided(action, ...)`` is ``POST /api/live/guided`` (#129): the panel's
+guided mode tells which event is the appliance being taught, then that it
+is off; the detector then looks for its stop in the readings (the level back
+to what it was before the switch-on, :mod:`nilm_core.guided`) and closes the
+event, or says what it saw for the user to decide. Every decision of a
+guided use is logged at INFO level (``guided mode: ...``).
+
 ``poll(since, wait)`` is the long-poll of ``GET /api/live``: with no
 ``since`` (or one from before the running session), a snapshot of the last
 15 minutes (``reset: true``); else what changed after ``since``, as soon as
@@ -62,6 +69,8 @@ PING_S = 30.0
 SILENCE_S = 75.0  # no message (not even a pong) for this long: reconnect
 RECONNECT_S = (1.0, 2.0, 5.0, 10.0, 30.0)
 TIMINGS_KEPT = 1000
+GUIDED_ACTIONS = ("arm", "on", "reject", "off", "stop", "end")
+GUIDED_MARGIN_S = 5.0  # added to what the detector waits for after "it is off"
 
 # why the view is not available
 DISABLED = "disabled"  # the live_view option is off
@@ -110,6 +119,11 @@ class LiveService:
         self._retry_at: float | None = None
         self._last_request: float | None = None
         self._next_event_id = 1
+        # the detector belongs to the live thread; a guided request (#129)
+        # takes this lock to use it between two rounds
+        self._det_lock = threading.Lock()
+        self._live: _Session | None = None
+        self._guided_name: str | None = None
         self._reset_published()
         self._stats_reset()
 
@@ -180,6 +194,102 @@ class LiveService:
                 "session": self._session,
                 "event": {**ev, "candidates": list(ev.get("candidates") or [])},
             }
+
+    def guided(
+        self,
+        action: str,
+        session: int | None = None,
+        event_id: int | None = None,
+        name: str | None = None,
+        t_off: float | None = None,
+        outcome: str | None = None,
+    ) -> tuple[str, dict | None]:
+        """The guided mode of the panel (#129), ``POST /api/live/guided``.
+
+        ``arm``: the user is about to switch ``name`` on (logged). ``on``:
+        ``event_id`` is the appliance; from then on its stop is also looked
+        for in the level of the house. ``reject``: it is not. ``off``: the
+        user says it is off: the stop is looked for with wider rules;
+        called again once ``wait_s`` has passed, it gives the verdict (the
+        drop to propose, if any). ``stop``: the user gives the stop,
+        ``t_off``. ``end``: the guided use is over (``outcome``, logged).
+
+        Returns ``("ok", {"session", "guided": <the use> | None})``, or
+        ``("session_ended" | "not_found" | "invalid_stop", None)``. Not a
+        request: it does not start the view.
+        """
+        with self._cond:
+            live = self._live
+            if self._session is None or live is None or (session is not None and session != self._session):
+                return "session_ended", None
+            running = self._session
+        with self._det_lock:
+            det = live.det
+            if det is None or self._session != running:
+                return "session_ended", None
+            now = self.clock()
+            events: list[LiveEvent] = []
+            if action == "arm":
+                self._guided_name = name
+                det.guided_end("a new guided use starts")
+                self._guided_log(
+                    det,
+                    f"waiting for a switch-on (step threshold {det.stream.threshold:.0f} W"
+                    + (f", {det.night_threshold_w:.0f} W at night" if det.night_threshold_w else "")
+                    + f", meter every {det.stream.interval_s or 0:.1f} s)",
+                )
+            elif action == "end":
+                if det.guided is None:
+                    self._guided_log(det, f"ended ({outcome or 'no outcome given'})")
+                det.guided_end(outcome or "")
+                self._guided_log(det)
+                self._guided_name = None
+                return "ok", {"session": running, "guided": None}
+            elif action == "reject":
+                self._guided_log(det, f"event {event_id}: not the appliance, says the user")
+                if det.guided is not None and det.guided.event_id == event_id:
+                    det.guided_end("not the appliance")
+            else:
+                if name:
+                    self._guided_name = name
+                use, events = det.guide(event_id) if event_id is not None else (None, [])
+                if use is None:
+                    self._guided_log(det, f"event {event_id}: not a switch-on the live view holds")
+                    return "not_found", None
+                if action == "off":
+                    use, more = det.guided_off(now)
+                    events += more
+                    if use.how is None and now >= use.until + DELAY_S + GUIDED_MARGIN_S:
+                        det.guided_verdict()  # waited long enough, whatever the meter still says
+                elif action == "stop":
+                    use, more = det.guided_stop(float(t_off)) if use.how is None else (use, [])
+                    if use is None:
+                        self._guided_log(
+                            det, f"event {event_id}: stop at {t_off} refused (not after its switch-on)"
+                        )
+                        return "invalid_stop", None
+                    events += more
+            self._guided_log(det)
+            if events:
+                live.publish(events)
+            use = det.guided
+            answer = None
+            if use is not None:
+                answer = use.to_dict()
+                answer["wait_s"] = (
+                    None
+                    if use.until is None or use.how is not None or use.settled
+                    else round(max(0.0, use.until + DELAY_S + GUIDED_MARGIN_S - now), 1)
+                )
+            return "ok", {"session": running, "guided": answer}
+
+    def _guided_log(self, det: LiveDetector, line: str | None = None) -> None:
+        """Log the decisions of the guided use (INFO): they tell afterwards
+        why a stop was or was not seen (#129)."""
+        who = f" «{self._guided_name}»" if self._guided_name else ""
+        for text in [*([line] if line else []), *det.guided_log]:
+            _LOGGER.info("guided mode%s: %s", who, text)
+        det.guided_log.clear()
 
     def stats(self) -> dict:
         """``GET /api/live/stats`` (not a request: it does not start the view)."""
@@ -302,6 +412,8 @@ class LiveService:
     def _session_loop(self) -> None:
         session = _Session(self)
         try:
+            with self._cond:
+                self._live = session
             session.open()
             while not self._stop.is_set():
                 if self._idle():
@@ -311,6 +423,8 @@ class LiveService:
         except _Stopped:
             _LOGGER.info("live view stopped while reconnecting")
         finally:
+            with self._cond:
+                self._live = None
             session.close()
 
     # -- publishing (called by the session) -------------------------------------
@@ -448,7 +562,8 @@ class _Session:
         if ts <= self.last_ts.get(entity_id, float("-inf")):
             return  # already pushed (the history and the subscription overlap)
         self.last_ts[entity_id] = ts
-        self.det.push(entity_id, ts, state)
+        with self.svc._det_lock:
+            self.det.push(entity_id, ts, state)
         self.svc._readings += 1
         if live and ts >= self.opened_at:
             delay = now - ts
@@ -488,24 +603,31 @@ class _Session:
         except HAError as err:
             self._reconnect(err)
 
+    def publish(self, events: list[LiveEvent]) -> None:
+        """Publish events changed between two rounds (a guided request,
+        under the detector's lock)."""
+        self.svc._publish([], events, self.det, self._summary([]))
+
     def _tick(self, now: float, rerank: bool = False) -> None:
         svc, det = self.svc, self.det
         t0 = time.perf_counter()
-        update = det.advance(now - DELAY_S)
-        changed = {ev.id: ev for ev in update.events}
-        version = svc.store.registry_version
-        if version != self.registry_version:
-            self.registry_version = version
-            det.set_registry(svc.store.load_registry())
-            rerank = True
-        if rerank:
-            for ev in det.rerank(now):
-                changed[ev.id] = ev
-        det.pairer.prune(now - HISTORY_S)
-        svc._next_event_id = det.pairer._next_id
-        svc._steps += len(update.steps)
-        summary = self._summary(update.samples)
-        svc._publish(update.samples, list(changed.values()), det, summary)
+        with svc._det_lock:
+            update = det.advance(now - DELAY_S)
+            changed = {ev.id: ev for ev in update.events}
+            version = svc.store.registry_version
+            if version != self.registry_version:
+                self.registry_version = version
+                det.set_registry(svc.store.load_registry())
+                rerank = True
+            if rerank:
+                for ev in det.rerank(now):
+                    changed[ev.id] = ev
+            det.pairer.prune(now - HISTORY_S)
+            svc._next_event_id = det.pairer._next_id
+            svc._steps += len(update.steps)
+            svc._guided_log(det)
+            summary = self._summary(update.samples)
+            svc._publish(update.samples, list(changed.values()), det, summary)
         elapsed = time.perf_counter() - t0
         svc._timings.append(elapsed * 1000.0)
         svc._buffered = (

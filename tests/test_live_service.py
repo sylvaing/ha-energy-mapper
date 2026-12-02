@@ -460,6 +460,177 @@ class LiveServiceTest(unittest.TestCase):
         self.assertEqual(h.subscribe_entities, [])
 
 
+class GuidedTest(unittest.TestCase):
+    """The guided mode's requests (#129): which event is the appliance, "it
+    is off", the verdict, a stop given by hand, and the log."""
+
+    def start(self, loads, upto=120.0):
+        """A running view with the appliance switched on at T0 + 60, fed up
+        to ``upto``: the harness, the session and the event."""
+        h = Harness(self, House(loads), idle_s=10_000)
+        first = h.svc.poll(None, wait=5)
+        h.feed(T0, T0 + upto)
+        answers = h.poll_until(
+            first["seq"], lambda a: any(e["state"] == "confirmed" and e["delta_w"] > 0 for e in a["events"])
+        )
+        (ev,) = [e for e in answers[-1]["events"] if e["delta_w"] > 0]
+        self.assertIsNone(ev["closed_by"])
+        return h, first["session"], ev
+
+    def feed(self, h, start, end):
+        h.feed(start, end)
+        h.until(lambda: h.clock() >= end - STEP_S)
+
+    def test_stop_in_stages_is_found_and_logged(self):
+        # two elements of 465 W switched on together, off 30 s apart: the
+        # feed's pairing never closes the +930 W event
+        loads = [(T0 + 60, T0 + 200, 465), (T0 + 60, T0 + 230, 465)]
+        with self.assertLogs("live_service", level="INFO") as logs:
+            h, session, ev = self.start(loads)
+            self.assertEqual(
+                h.svc.guided("arm", session, name="Radiator"), ("ok", {"session": session, "guided": None})
+            )
+            found, answer = h.svc.guided("on", session, ev["id"], name="Radiator")
+            self.assertEqual(found, "ok")
+            use = answer["guided"]
+            self.assertEqual((use["event_id"], use["baseline_w"], use["stopped"]), (ev["id"], 300, False))
+            self.assertIsNone(use["wait_s"])
+            h.feed(T0 + 120, T0 + 400)
+            answers = h.poll_until(
+                answer["session"],
+                lambda a: any(e["id"] == ev["id"] and not e["running"] for e in a["events"]),
+            )
+            (closed,) = [e for e in answers[-1]["events"] if e["id"] == ev["id"]]
+            self.assertEqual(closed["closed_by"], "baseline")
+            self.assertAlmostEqual(closed["t_off"], T0 + 230, delta=STEP_S)
+            self.assertEqual((closed["delta_w"], closed["off_w"], closed["power_w"]), (930, 930, 930))
+            self.assertEqual(closed["steps"], [[closed["t_on"], 930], [closed["t_off"], -930]])
+            h.until(lambda: h.clock() >= T0 + 398)
+            found, answer = h.svc.guided("off", session, ev["id"])  # too late to matter: already stopped
+            self.assertEqual((answer["guided"]["stopped"], answer["guided"]["how"]), (True, "baseline"))
+            self.assertEqual(answer["guided"]["stop"]["drop_w"], 930)
+            # the two half steps, confirmed by the feed later, are no lines of their own
+            snapshot = h.svc.poll(None, wait=1)
+            self.assertEqual([e["id"] for e in snapshot["events"]], [ev["id"]])
+            self.assertEqual(snapshot["now"]["running"], [])
+            self.assertEqual(
+                h.svc.guided("end", session, outcome="saved"), ("ok", {"session": session, "guided": None})
+            )
+        text = "\n".join(r.getMessage() for r in logs.records)
+        self.assertIn("guided mode «Radiator»: waiting for a switch-on (step threshold 300 W", text)
+        self.assertRegex(
+            text, rf"guided mode «Radiator»: event {ev['id']} is the appliance: \+930 W at .*baseline 300 W"
+        )
+        self.assertRegex(text, rf"guided mode «Radiator»: event {ev['id']}: stop found at \S+ \(baseline\)")
+        self.assertRegex(text, rf"guided mode «Radiator»: event {ev['id']}: guided use ended \(saved\)")
+
+    def test_no_clear_stop_then_given_by_the_user(self):
+        # the appliance still draws when the user says it is off
+        with self.assertLogs("live_service", level="INFO") as logs:
+            h, session, ev = self.start([(T0 + 60, T0 + 5000, 1000)])
+            self.assertEqual(h.svc.guided("off", session, ev["id"] + 50), ("not_found", None))
+            self.feed(h, T0 + 120, T0 + 200)
+            _found, answer = h.svc.guided("off", session, ev["id"], name="Heater")  # "on" is implied
+            use = answer["guided"]
+            self.assertEqual((use["stopped"], use["settled"], use["best"]), (False, False, None))
+            self.assertAlmostEqual(use["said_off"], T0 + 200, delta=STEP_S)
+            self.assertEqual(use["until"], use["said_off"] + 30)
+            self.assertEqual(use["wait_s"], 40.0)  # the meter's lag, the delay of the samples, a margin
+            # the meter goes silent: the service's clock ends the wait
+            h.clock.set(T0 + 230)
+            self.assertEqual(h.svc.guided("off", session, ev["id"])[1]["guided"]["wait_s"], 10.0)
+            h.clock.set(T0 + 241)
+            use = h.svc.guided("off", session, ev["id"])[1]["guided"]
+            self.assertEqual(
+                (use["stopped"], use["settled"], use["best"], use["wait_s"]), (False, True, None, None)
+            )
+            self.assertEqual(use["level_w"], 1300)
+            # the user gives the time: not before the switch-on
+            self.assertEqual(h.svc.guided("stop", session, ev["id"], t_off=T0 + 30), ("invalid_stop", None))
+            _found, answer = h.svc.guided("stop", session, ev["id"], t_off=T0 + 150)
+            self.assertEqual((answer["guided"]["stopped"], answer["guided"]["how"]), (True, "user"))
+            snapshot = h.svc.poll(None, wait=1)
+            (closed,) = snapshot["events"]
+            self.assertEqual(
+                (closed["running"], closed["closed_by"], closed["t_off"]), (False, "user", T0 + 150)
+            )
+            self.assertEqual(closed["power_w"], 1000)
+            self.assertEqual(snapshot["now"]["running"], [])
+            self.assertEqual(
+                h.svc.guided("stop", session, ev["id"], t_off=T0 + 160)[0], "ok"
+            )  # already stopped
+            # another session, or none
+            self.assertEqual(h.svc.guided("on", session - 1, ev["id"]), ("session_ended", None))
+        text = "\n".join(r.getMessage() for r in logs.records)
+        self.assertRegex(text, r"guided mode «Heater»: event \d+: the user says it is off at")
+        self.assertRegex(text, r"guided mode «Heater»: event \d+: no clear stop in the \d+ reading\(s\)")
+        self.assertIn("no lasting drop", text)
+        self.assertRegex(text, r"guided mode «Heater»: event \d+: stop given by the user at")
+        self.assertRegex(text, r"guided mode «Heater»: event \d+: stop at \S+ refused")
+
+    def test_reject_and_nothing_detected_are_logged(self):
+        with self.assertLogs("live_service", level="INFO") as logs:
+            h, session, ev = self.start([(T0 + 60, T0 + 5000, 1000)])
+            h.svc.guided("arm", session, name="Lamp")
+            self.assertEqual(h.svc.guided("on", session, ev["id"])[0], "ok")
+            self.assertEqual(
+                h.svc.guided("reject", session, ev["id"]), ("ok", {"session": session, "guided": None})
+            )
+            self.assertEqual(h.svc.guided("end", session, outcome="nothing detected")[0], "ok")
+        text = "\n".join(r.getMessage() for r in logs.records)
+        self.assertIn(f"guided mode «Lamp»: event {ev['id']}: not the appliance, says the user", text)
+        self.assertIn("guided mode «Lamp»: ended (nothing detected)", text)
+
+    def test_endpoint(self):
+        h, session, ev = self.start([(T0 + 60, T0 + 5000, 1000)])
+
+        def post(data, live=h.svc):
+            body = data if isinstance(data, bytes) else json.dumps(data).encode()
+            return route(h.analyzer, h.store, "POST", "/api/live/guided", body, live=live)
+
+        status, body = post(
+            {"action": "on", "session": session, "event_id": ev["id"], "name": "Kettle\n\tfake line"}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual((body["session"], body["guided"]["event_id"]), (session, ev["id"]))
+        self.assertEqual(h.svc._guided_name, "Kettle fake line")  # one line in the log
+        self.assertEqual(post({"action": "off", "session": session, "event_id": ev["id"]})[0], 200)
+        status, body = post({"action": "stop", "session": session, "event_id": ev["id"], "t_off": T0 + 10})
+        self.assertEqual((status, body["error"]), (422, "invalid_stop"))
+        status, body = post({"action": "on", "session": session, "event_id": 999})
+        self.assertEqual((status, body["error"]), (404, "not_found"))
+        status, body = post({"action": "on", "session": session + 1, "event_id": ev["id"]})
+        self.assertEqual((status, body["error"]), (409, "session_ended"))
+        status, body = post({"action": "arm", "session": session}, live=None)
+        self.assertEqual((status, body["error"]), (409, "session_ended"))
+        self.assertEqual(post({"action": "end", "session": session, "outcome": "cancelled"})[0], 200)
+        for bad in (
+            b"{",
+            [],
+            {"session": session},
+            {"action": "dance", "session": session},
+            {"action": "arm"},
+            {"action": "arm", "session": "x"},
+            {"action": "arm", "session": session, "name": 3},
+            {"action": "arm", "session": session, "name": "x" * 101},
+            {"action": "arm", "session": session, "more": 1},
+            {"action": "on", "session": session},
+            {"action": "on", "session": session, "event_id": True},
+            {"action": "stop", "session": session, "event_id": ev["id"]},
+            {"action": "stop", "session": session, "event_id": ev["id"], "t_off": "now"},
+            {"action": "stop", "session": session, "event_id": ev["id"], "t_off": True},
+        ):
+            status, body = post(bad)
+            self.assertEqual(status, 400, bad)
+            self.assertIn(body["error"], ("invalid_guided", "invalid_json"))
+        self.assertEqual(route(h.analyzer, h.store, "GET", "/api/live/guided", live=h.svc)[0], 405)
+
+    def test_no_session(self):
+        h = Harness(self, House())
+        self.assertEqual(h.svc.guided("arm", 1, name="x"), ("session_ended", None))
+        self.assertEqual(h.subscribe_entities, [])  # not a request: nothing starts
+
+
 class SubscriptionTest(unittest.TestCase):
     def test_entity_changes(self):
         first = {"a": {GRID: {"s": "300", "a": {"unit_of_measurement": "W"}, "lc": T0, "lu": T0 + 1}}}

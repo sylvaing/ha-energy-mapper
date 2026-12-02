@@ -25,7 +25,14 @@ from .api import EnergyMapperApiError, EnergyMapperClient, EnergyMapperConnectio
 from .appliances import TEACHER_POWER, TEACHER_STATE
 from .connected import devices as connected_devices
 from .connected import recorder_filter
-from .const import CONF_URL, CONNECTED_MIN_ADDON, DOMAIN, OPT_REVIEW_REPAIR, OPT_SETTINGS
+from .const import (
+    CONF_URL,
+    CONNECTED_MIN_ADDON,
+    DOMAIN,
+    GUIDED_MIN_ADDON,
+    OPT_REVIEW_REPAIR,
+    OPT_SETTINGS,
+)
 from .coordinator import EnergyMapperConfigEntry, EnergyMapperCoordinator, ReviewError
 from .labels import TARGETS, TRACKS, async_label
 from .takeover import TakeoverError
@@ -39,6 +46,7 @@ MAX_CACHED_STATS = 400
 
 ERR_NOT_LOADED = "not_loaded"
 ERR_ADDON_UNAVAILABLE = "addon_unavailable"
+ERR_ADDON_TOO_OLD = "addon_too_old"
 
 
 @callback
@@ -71,6 +79,7 @@ def async_register_commands(hass: HomeAssistant) -> None:
         ws_self_test,
         ws_live_subscribe,
         ws_live_label,
+        ws_live_guided,
     ):
         websocket_api.async_register_command(hass, handler)
 
@@ -738,3 +747,49 @@ async def ws_live_label(
     example to an appliance, create a new appliance, or never propose a
     signature again. Answers what it did (``effect``)."""
     await _review(hass, connection, msg, lambda coordinator: async_label(coordinator, msg))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "energy_mapper/live/guided",
+        vol.Required("action"): vol.In(["arm", "on", "reject", "off", "stop", "end"]),
+        vol.Required("session"): vol.All(int, vol.Range(min=0)),
+        vol.Optional("event_id"): vol.All(int, vol.Range(min=0)),
+        vol.Optional("name"): vol.All(str, vol.Length(min=1, max=100)),
+        vol.Optional("t_off"): vol.All(vol.Coerce(float), vol.Range(min=1, max=1e11)),
+        vol.Optional("outcome"): vol.All(str, vol.Length(min=1, max=100)),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_live_guided(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """The guided mode of the live view tells the add-on what the user did
+    (#129, ``POST /api/live/guided``): ``arm`` (about to switch ``name``
+    on), ``on`` (``event_id`` is the appliance), ``reject``, ``off`` (the
+    user says it is off: the add-on looks for the stop; asked again after
+    ``wait_s``, it gives its verdict), ``stop`` (the stop is ``t_off``),
+    ``end``. Answers ``{"session", "guided"}``; the add-on logs each
+    decision. ``addon_too_old`` before add-on 0.28.0."""
+    entry = _entry(hass)
+    if entry is None or entry.state is not ConfigEntryState.LOADED:
+        connection.send_error(msg["id"], ERR_NOT_LOADED, "Energy Mapper is not set up")
+        return
+    too_old = f"the guided search for the stop needs add-on {GUIDED_MIN_ADDON} or newer"
+    if not entry.runtime_data.coordinator.addon_at_least(GUIDED_MIN_ADDON):
+        connection.send_error(msg["id"], ERR_ADDON_TOO_OLD, too_old)
+        return
+    payload = {k: v for k, v in msg.items() if k not in ("id", "type")}
+    try:
+        result = await entry.runtime_data.client.live_guided(payload)
+    except EnergyMapperConnectionError as err:
+        connection.send_error(msg["id"], ERR_ADDON_UNAVAILABLE, str(err))
+    except EnergyMapperApiError as err:
+        if err.status == 404 and err.code == "not_found" and err.message == err.code:
+            # the path itself is unknown (the add-on's version was not known)
+            connection.send_error(msg["id"], ERR_ADDON_TOO_OLD, too_old)
+        else:
+            connection.send_error(msg["id"], err.code, err.message)
+    else:
+        connection.send_result(msg["id"], result)
