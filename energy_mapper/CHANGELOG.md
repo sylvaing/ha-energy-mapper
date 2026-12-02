@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.31.0
+
+- Live view, guided mode (#129): the stop of the appliance being taught is
+  no longer left to the feed's pairing alone (a confirmed off-step of about
+  the size of the switch-on), which never saw the stop of a small appliance
+  whose inrush passed the step threshold, a stop in stages or as a ramp, a
+  stop another load moved with, an off-step smaller than the on-step, and
+  came minutes late on a slow meter. Once the panel says which event is the
+  appliance (`POST /api/live/guided`), the add-on also looks for its stop in
+  the level of the house: back to what it was before the switch-on, for
+  three readings. When the user says "it is off", it looks with wider rules
+  (a wider tolerance on that level, two readings, a load of another size
+  that came and went since, or a drop of about the on-step, in one step or
+  spread over two minutes, when the level is not back) and, if nothing is
+  clear after the meter's lag, answers with the largest drop it saw for the
+  user to accept, or to give the time of the stop. An event closed that way
+  carries `closed_by` (`baseline`, `drop`, `user`); the off-steps of that
+  stop open no line of their own in the feed.
+- Each decision of a guided use is logged at INFO level (`guided mode
+  «name»: ...`): the event taken, its baseline, the stop found and by which
+  rule, or what was seen when none was.
+- Nothing changes for the events nobody guides, nor for the nightly
+  analysis.
+
 ## 0.30.0
 
 - Taught small appliances (#80): the stop as the house has it (#120). The
@@ -33,27 +57,6 @@
   declares it, the signature is `proposed` again, whatever its number of
   uses, instead of `ignored` as after a deleted appliance; it stays so until
   another decision. Nothing else changes: reports and registry are the same.
-- Live view, guided mode (#129): the stop of the appliance being taught is
-  no longer left to the feed's pairing alone (a confirmed off-step of about
-  the size of the switch-on), which never saw the stop of a small appliance
-  whose inrush passed the step threshold, a stop in stages or as a ramp, a
-  stop another load moved with, an off-step smaller than the on-step, and
-  came minutes late on a slow meter. Once the panel says which event is the
-  appliance (`POST /api/live/guided`), the add-on also looks for its stop in
-  the level of the house: back to what it was before the switch-on, for
-  three readings. When the user says "it is off", it looks with wider rules
-  (a wider tolerance on that level, two readings, a load of another size
-  that came and went since, or a drop of about the on-step, in one step or
-  spread over two minutes, when the level is not back) and, if nothing is
-  clear after the meter's lag, answers with the largest drop it saw for the
-  user to accept, or to give the time of the stop. An event closed that way
-  carries `closed_by` (`baseline`, `drop`, `user`); the off-steps of that
-  stop open no line of their own in the feed.
-- Each decision of a guided use is logged at INFO level (`guided mode
-  «name»: ...`): the event taken, its baseline, the stop found and by which
-  rule, or what was seen when none was.
-- Nothing changes for the events nobody guides, nor for the nightly
-  analysis.
 
 ## 0.28.0
 

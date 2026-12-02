@@ -601,7 +601,7 @@ announces itself to Home Assistant through Supervisor discovery.
 | `GET /api/self_test` | The success rate of each measured device hidden by the nightly self-test (see [Self-test](#self-test)) |
 | `GET /api/live?since=<seq>&wait=<s>` | The [live view](#live-view), a long-poll: a snapshot without `since`, else what changed after it |
 | `GET /api/live/stats` | The live view's state and timings (does not start it) |
-| `POST /api/live/guided` | The guided mode's [search for the stop](#guided-mode-the-stop) (add-on 0.29.0+): `{"action", "session", "event_id"?, "name"?, "t_off"?, "outcome"?}` → `{"session", "guided"}`; 404 `not_found`, 409 `session_ended`, 422 `invalid_stop`, 400 `invalid_guided` |
+| `POST /api/live/guided` | The guided mode's [search for the stop](#guided-mode-the-stop) (add-on 0.31.0+): `{"action", "session", "event_id"?, "name"?, "t_off"?, "outcome"?}` → `{"session", "guided"}`; 404 `not_found`, 409 `session_ended`, 422 `invalid_stop`, 400 `invalid_guided` |
 | `GET /api/live/event?id=<id>&session=<session>` | One event of the running live session, to label it: `{"session", "event"}`; 404 `not_found` (cancelled, or gone 15 minutes after it ended), 409 `session_ended` |
 | `GET /api/examples` | The [labelled examples](#labelled-examples) of each appliance, found again in the analysed days |
 
@@ -1253,7 +1253,7 @@ the running session (the view restarted, or the add-on did) gets a snapshot:
   change: a provisional step confirmed or `cancelled` (a spike: remove the
   line), an off-step that completes it (`t_off`, `off_w`, `duration_s`;
   `closed_by` is then `null`, or `baseline`, `drop` or `user` when the
-  [guided mode](#guided-mode-the-stop) closed it, add-on 0.29.0+), a
+  [guided mode](#guided-mode-the-stop) closed it, add-on 0.31.0+), a
   new cycle of a `session`, new candidates (the registry changed, or the
   elapsed time ruled a duration band out). The bursts of a thermostat are
   one event each until the fourth regular one; they then become one
@@ -1294,7 +1294,7 @@ event with a confirmed off-step of about the size of its switch-on (within
 small appliance whose start passed the step threshold but whose stop does
 not, a stop in stages or as a ramp, a stop another load moved with, an
 off-step smaller than the on-step, and it comes minutes late on a slow
-meter. Since add-on 0.29.0 the panel tells the add-on what the user did,
+meter. Since add-on 0.31.0 the panel tells the add-on what the user did,
 and the add-on looks for the stop of *that* event in the level of the house:
 
 | `action` | Needs | What it does |

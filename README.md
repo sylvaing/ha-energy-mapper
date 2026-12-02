@@ -382,7 +382,7 @@ now, below). The tab and the day are kept in the address, so a view can be bookm
     stop*) and saves it. Two steps at once are both offered; a change too small for the curve
     says so and suggests a measuring plug instead (*Learn from a plug*). The stop is taken
     when the house power is back to what it was before the switch-on, so a small appliance, a
-    stop in stages or one that another appliance moved with is seen too (add-on 0.29.0+).
+    stop in stages or one that another appliance moved with is seen too (add-on 0.31.0+).
     If it is not, click **It is off**: Energy Mapper looks harder for a short while, then
     never keeps you waiting: *No clear stop seen. Use the power drop at 14:41:10?* with the
     curve since the switch-on, a field to give the time of the stop yourself, *Finish without
@@ -1129,7 +1129,7 @@ dans l'adresse : une vue peut être mise en favori.
     faible pour la courbe est signalée, avec le conseil d'une prise de mesure (*Apprendre d'une
     prise*). L'arrêt est pris quand la puissance de la maison est revenue à ce qu'elle était
     avant l'allumage : un petit appareil, un arrêt par paliers ou un arrêt en même temps qu'un
-    autre appareil sont vus aussi (add-on 0.29.0+). Sinon, cliquez **Il est éteint** :
+    autre appareil sont vus aussi (add-on 0.31.0+). Sinon, cliquez **Il est éteint** :
     Energy Mapper cherche mieux pendant un court moment, puis ne vous laisse jamais
     attendre : *Pas d'arrêt net. Utiliser la baisse de puissance de 14:41:10 ?* avec la
     courbe depuis l'allumage, un champ pour indiquer vous-même l'heure de l'arrêt, *Terminer

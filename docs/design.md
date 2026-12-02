@@ -1200,7 +1200,7 @@ flowchart LR
    changes, and `rerank(now)` for running events.
 5. **Replay** (`live.replay`) streams a stored day (the raw histories of `analyze`) reading
    by reading through the whole pipeline, with the night's meter interval by default.
-6. **The stop of a guided use** (`guided.find_stop`, #129, add-on 0.29.0+). The pairing of
+6. **The stop of a guided use** (`guided.find_stop`, #129, add-on 0.31.0+). The pairing of
    3 is the right rule for a feed nobody helps; it never closes the event of an appliance
    whose stop is not one confirmed step of its size. For the one event the guided mode
    follows (`LiveDetector.guide`), more is known: the level before its switch-on (the
@@ -2572,7 +2572,7 @@ JSON in and out; request bodies are limited to 64 KB (413 above).
 | `GET /api/self_test` | `200 {"enabled", "devices_per_night", "window_days", "min_uses", "last_day", "devices": [...]}`: per tested device `{entity_id, name, appliance, state, tests, nights, first_day, last_day, uses, found, detections, correct, recall, precision, truth_kwh, detected_kwh, energy_ratio, rate, trend, learned, signature, history}` (§ 8.7) |
 | `GET /api/live?since=<seq>&wait=<s>` | The live view's long-poll (§ 8.8): `200 {"seq", "session", "available": true, "reset", "history_s", "threshold_w", "night_threshold_w", "time_zone", "curve", "events", "now"}`, or `200 {"seq", "available": false, "reason", "error"?, "retry_at"?}`; `400 invalid_query` |
 | `GET /api/live/stats` | `200` the live view's state, counters and timings (§ 8.8); does not start it |
-| `POST /api/live/guided` | The guided mode tells what the user did (§ 8.8, add-on 0.29.0+): body `{"action": "arm" \| "on" \| "reject" \| "off" \| "stop" \| "end", "session", "event_id"?, "name"?, "t_off"?, "outcome"?}`; `200 {"session", "guided": <the use> \| null}`; `400 invalid_guided` / `invalid_json`, `404 not_found` (not a switch-on the session holds), `409 session_ended`, `422 invalid_stop`. Does not start the view |
+| `POST /api/live/guided` | The guided mode tells what the user did (§ 8.8, add-on 0.31.0+): body `{"action": "arm" \| "on" \| "reject" \| "off" \| "stop" \| "end", "session", "event_id"?, "name"?, "t_off"?, "outcome"?}`; `200 {"session", "guided": <the use> \| null}`; `400 invalid_guided` / `invalid_json`, `404 not_found` (not a switch-on the session holds), `409 session_ended`, `422 invalid_stop`. Does not start the view |
 | `GET /api/live/event?id=<id>&session=<session>` | `200 {"session", "event"}`: one event of the running live session, to label it (§ 8.9); `404 not_found` (cancelled, or pruned 15 min after it ended), `409 session_ended` (another session, or none running), `400 invalid_query`. Does not start the view |
 | `GET /api/examples` | `200 {"last_day", "appliances": [...]}`: per appliance with labelled examples, what the analysed days found of them: `{key, name, measured, total, found, other, pending, signature, link, replace, conflict, disagreement, examples}` (§ 8.9) |
 
@@ -2617,7 +2617,7 @@ administrator. Except `status`, `day_stats`, `appliances`, `tracking`, `take_ove
 | `energy_mapper/connected_devices` | – | The devices that can teach from their state (#79): `{"supported", "devices": [{"device_id", "name", "appliance", "entities": [{"entity_id", "name", "role", "options", "unit", "recorded", "appliance"}], "proposal": {"entity_id", "on_states", "phase_entity", "energy_entity", "program_entity", "power_entity"}}]}`; answered by the integration alone; admin only. Integration 0.12.0+ |
 | `energy_mapper/self_test` | – | `GET /api/self_test` and `"supported"` (false for an add-on before 0.11.0: `{"supported": false, "enabled": false, "devices": []}`), for every user (§ 8.7). Integration 0.9.0+ |
 | `energy_mapper/live/subscribe` | – | A **subscription** (§ 8.8), for every user, read-only: the result, then `snapshot`, `update` and `status` event messages until `unsubscribe_events`. Integration 0.10.0+ |
-| `energy_mapper/live/guided` | `action` (`arm`, `on`, `reject`, `off`, `stop`, `end`), `session`, `event_id`?, `name`?, `t_off`?, `outcome`? | Relays `POST /api/live/guided` (§ 8.8): `{"session", "guided"}`; admin only. `addon_too_old` before add-on 0.29.0 (from the health's version, or the add-on's bare 404), else the add-on's codes (`not_found`, `session_ended`, `invalid_stop`). Integration 0.25.0+ |
+| `energy_mapper/live/guided` | `action` (`arm`, `on`, `reject`, `off`, `stop`, `end`), `session`, `event_id`?, `name`?, `t_off`?, `outcome`? | Relays `POST /api/live/guided` (§ 8.8): `{"session", "guided"}`; admin only. `addon_too_old` before add-on 0.31.0 (from the health's version, or the add-on's bare 404), else the add-on's codes (`not_found`, `session_ended`, `invalid_stop`). Integration 0.26.0+ |
 | `energy_mapper/live/label` | `target`, the use (`event_id` + `session`, and/or `t_on`, `t_off`, `power_w`), `source`, and per target `signature_id`, `appliance`, `name`, `track`, `entity_id`, `on_states` | Labels a live event (§ 8.9): `{"effect", "appliance", "signature", "example", "open", "confirmed", "other_appliance"}`; admin only. Integration 0.10.0+ |
 
 The review commands take `signature_id` (`id` is the websocket message's own id).
@@ -3631,7 +3631,7 @@ empty lists. Events leave the detector (and the service) 15 minutes after they e
 | Start fails (Home Assistant down, no grid meter) | `error` (`ha_error`, `no_grid`, `internal`), retried by the next request after 30 s |
 | `live_view: false` | `disabled`: nothing starts |
 
-**Guided requests** (`LiveService.guided`, `POST /api/live/guided`, #129, add-on 0.29.0+).
+**Guided requests** (`LiveService.guided`, `POST /api/live/guided`, #129, add-on 0.31.0+).
 The panel's guided mode (§ 8.10) tells what the user did; the engine side is § 4.11, 6.
 `arm` (about to switch `name` on), `on` (`event_id` is the appliance: `LiveDetector.guide`),
 `reject`, `off` (the user says it is off: `guided_off` at the service's clock), `stop` (the
@@ -3874,7 +3874,7 @@ after the click against the 15 s before) shows **Too weak** after 30 s, with the
 measuring plug (#14); otherwise **Nothing detected** after 2 minutes; both offer *Try again*.
 If the panel closes while the appliance runs, its switch-on is saved (open example).
 
-**The stop in the guided mode** (#129, integration 0.25.0+ with add-on 0.29.0+). The panel
+**The stop in the guided mode** (#129, integration 0.26.0+ with add-on 0.31.0+). The panel
 tells the add-on each thing the user does (`energy_mapper/live/guided`: `arm` on *I'm
 switching it on*, `on` on *Yes*, `reject`, `end` with the outcome; failures are ignored: with
 an older add-on the mode works on what the stream shows). From `on`, the add-on also closes

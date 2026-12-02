@@ -800,7 +800,7 @@ async def ws_live_guided(
     user says it is off: the add-on looks for the stop; asked again after
     ``wait_s``, it gives its verdict), ``stop`` (the stop is ``t_off``),
     ``end``. Answers ``{"session", "guided"}``; the add-on logs each
-    decision. ``addon_too_old`` before add-on 0.29.0."""
+    decision. ``addon_too_old`` before add-on 0.31.0."""
     entry = _entry(hass)
     if entry is None or entry.state is not ConfigEntryState.LOADED:
         connection.send_error(msg["id"], ERR_NOT_LOADED, "Energy Mapper is not set up")
