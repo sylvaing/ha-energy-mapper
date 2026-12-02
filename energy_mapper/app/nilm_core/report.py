@@ -62,6 +62,17 @@ from .variable import VARIABLE, VariableConfig, absorb, find_blocks, of_model
 
 REPORT_VERSION = 1
 
+# per-device detail of the sub-meters (#64): at most this many changes of
+# power kept per device and day (one per 5 minutes on average), so the size
+# of a report stays bounded whatever the devices do
+SUBMETER_POINTS = 288
+# a change is kept when it is larger than both, tried in turn until the
+# series fits: (W, share of the higher of the two powers)
+SUBMETER_TOLERANCES = ((1.0, 0.02), (2.0, 0.04), (4.0, 0.08), (8.0, 0.16))
+# the devices named in a peak's measured (or estimated) part
+PEAK_DEVICES = 5
+PEAK_DEVICE_SHARE = 0.05  # ... of the part or more
+
 
 @dataclass
 class SubmeterConfig:
@@ -633,7 +644,7 @@ def analyze(
         acts = [*acts, *blocks]
 
     # the cold appliances take their energy in the curve as the signatures do
-    curve, totals = _curve(samples, config, known, [*acts, *tracks], start, end)
+    curve, totals, devices = _curve(samples, config, known, [*acts, *tracks], start, end)
     houses = [s.house for s in samples if start <= s.ts < end and s.house is not None]
     max_house = max(houses) if houses else None
     threshold = peak_threshold(config, max_house)
@@ -665,6 +676,9 @@ def analyze(
         "max_house_w": round(max_house) if max_house is not None else None,
         "peak_threshold_w": round(threshold) if threshold is not None else None,
         "curve": curve,
+        # the sub-meters one by one (#64); ``power`` in buckets of the curve
+        "curve_step_s": config.curve_resolution_s,
+        "submeters": devices,
         "peaks": peaks,
         "signatures": [s.to_dict() for s in signatures]
         + small_sigs
@@ -898,8 +912,73 @@ def _activation(a) -> dict:
     return out
 
 
+def encode_changes(
+    values: list[tuple[int, float]],
+    limit: int = SUBMETER_POINTS,
+    tolerances: tuple[tuple[float, float], ...] = SUBMETER_TOLERANCES,
+) -> list[list[int]]:
+    """The power of one device, ``[(bucket, W)]`` in time order, as its
+    changes ``[[bucket, W]]``: the power holds until the next entry, and is 0
+    before the first. A change smaller than the tolerance is not kept (a
+    standby that flickers by a watt is one entry), switching on and off
+    always is. The tolerance is widened until at most ``limit`` entries are
+    left; a device that still has more (it switches all day) gets the means
+    of ``limit`` equal slices of the day instead."""
+
+    def encode(points: list[tuple[int, float]], abs_w: float, rel: float) -> list[list[int]]:
+        out: list[list[int]] = []
+        last = 0
+        for k, v in points:
+            w = round(v) if v >= 0.5 else 0
+            if w == last:
+                continue
+            if (w == 0) != (last == 0) or abs(w - last) > max(abs_w, rel * max(w, last)):
+                out.append([k, w])
+                last = w
+        return out
+
+    for abs_w, rel in tolerances:
+        out = encode(values, abs_w, rel)
+        if len(out) <= limit:
+            return out
+    if not values:
+        return []
+    first, last = values[0][0], values[-1][0]
+    width = max(-(-(last - first + 1) // limit), 1)
+    slices: dict[int, list[float]] = {}
+    for k, v in values:
+        slices.setdefault((k - first) // width, []).append(v)
+    means = [(first + i * width, _mean(group)) for i, group in sorted(slices.items())]
+    return encode(means, 0.0, 0.0)
+
+
+def _submeter_detail(config, rows: list[tuple[int, list]], res: float) -> list[dict]:
+    """Each sub-meter's own part of the curve (#64): its energy over the
+    buckets of the curve (``rows``: bucket index and samples) and the changes
+    of its per-bucket power (:func:`encode_changes`). Only those that drew
+    something; the curve's ``submetered`` and ``estimated`` are their sums."""
+    out = []
+    for i, m in enumerate(config.submeters):
+        means = [(k, _mean([s.subs[i] for s in group if i < len(s.subs)])) for k, group in rows]
+        energy = sum(v for _, v in means) * res / 3600 / 1000
+        power = encode_changes(means)
+        if not power and energy < 0.0005:
+            continue
+        out.append(
+            {
+                "entity_id": m.entity_id,
+                "name": m.name,
+                "estimated": bool(m.estimated),
+                "energy_kwh": round(energy, 3),
+                "power": power,
+            }
+        )
+    return out
+
+
 def _curve(samples, config, known, acts, start, end):
-    """Per-bucket stacked breakdown of the house load.
+    """Per-bucket stacked breakdown of the house load, the totals, and the
+    per-device detail of the sub-meters (:func:`_submeter_detail`).
 
     Measured parts (sub-meters) are kept as measured; estimated parts (known
     loads, signatures) are scaled down if they explain more than what is left;
@@ -912,6 +991,7 @@ def _curve(samples, config, known, acts, start, end):
             buckets.setdefault(int((s.ts - start) // res), []).append(s)
 
     rows = []
+    kept: list[tuple[int, list]] = []  # the buckets that make a row
     for k in sorted(buckets):
         b0 = start + k * res
         b1 = b0 + res
@@ -919,6 +999,7 @@ def _curve(samples, config, known, acts, start, end):
         houses = [s.house for s in group if s.house is not None]
         if not houses:
             continue
+        kept.append((k, group))
         house = _mean(houses)
         row = {
             "t": b0,
@@ -995,7 +1076,7 @@ def _curve(samples, config, known, acts, start, end):
 
     totals = rnd(totals)
     totals["base_w"] = round(base)
-    return rows, totals
+    return rows, totals, _submeter_detail(config, kept, res)
 
 
 def peak_threshold(config: AnalysisConfig, period_max_w: float | None) -> float | None:
@@ -1006,6 +1087,19 @@ def peak_threshold(config: AnalysisConfig, period_max_w: float | None) -> float 
         return config.peak_threshold_w
     ref = max((x for x in (period_max_w, config.peak_reference_w) if x is not None), default=None)
     return None if ref is None else config.peak_relative * ref
+
+
+def _peak_devices(config, sample, estimated: bool) -> list[dict]:
+    """The sub-meters (measured ones, or estimated ones) that count at
+    ``sample``: those drawing :data:`PEAK_DEVICE_SHARE` of their total or
+    more, the :data:`PEAK_DEVICES` largest first."""
+    mine = [
+        (c, v) for c, v in zip(config.submeters, sample.subs, strict=False) if bool(c.estimated) == estimated
+    ]
+    floor = max(PEAK_DEVICE_SHARE * sum(v for _, v in mine), 0.5)
+    found = [{"entity_id": c.entity_id, "name": c.name, "power_w": round(v)} for c, v in mine if v >= floor]
+    found.sort(key=lambda d: -d["power_w"])
+    return found[:PEAK_DEVICES]
 
 
 def _peaks(samples, config, known, acts, start, end, threshold):
@@ -1041,6 +1135,11 @@ def _peaks(samples, config, known, acts, start, end, threshold):
             parts.append({"kind": "submetered", "name": "submetered", "power_w": round(measured)})
         if m.estimated > 0.5:
             parts.append({"kind": "estimated", "name": "estimated", "power_w": round(m.estimated)})
+        for part in parts:
+            # which devices (#64): the largest, the part stays their total
+            devices = _peak_devices(config, m, part["kind"] == "estimated")
+            if devices:
+                part["devices"] = devices
         loads = [({"kind": "known", "name": kl.name}, kl.power_at(m.ts)) for kl in known]
         uses = [
             ({"kind": "signature", "name": a.signature or "?", "since": a.start}, a.power_at(m.ts))

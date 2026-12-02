@@ -534,7 +534,8 @@ def derive(
         out.findings.append(Finding("unavailable", house, f"{house}: sensor unavailable", {"name": house}))
         house = None
     if options.get("submeters") is not None:
-        submeters = [SubmeterConfig(e, e) for e in options["submeters"]]
+        # named as Home Assistant names them (#64: one row each in the panel)
+        submeters = [SubmeterConfig(e, idx.attrs(e).get("friendly_name") or e) for e in options["submeters"]]
         dormant = []  # the exact list was given
     # also those of the add-on option (derive_options drops the exclusions
     # when the settings give the exact list)

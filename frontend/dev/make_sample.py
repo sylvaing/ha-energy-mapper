@@ -1,7 +1,8 @@
 """Generate the SYNTHETIC sample data of the panel's dev harness.
 
 A made-up household (no real data): a few appliances at fixed hours, a
-measured heat pump, a water heater on a switch and some solar, simulated with
+measured heat pump, a television and a desk on smart plugs, lights whose power
+is estimated, a water heater on a switch and some solar, simulated with
 the helpers of ``tests/synth.py`` and analysed with ``nilm_core`` exactly as
 the add-on does. The answers of the websocket commands are written to
 ``frontend/dev/sample/``:
@@ -26,6 +27,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 from nilm_core import AnalysisConfig, SubmeterConfig, SwitchedLoadConfig, analyze  # noqa: E402
 from nilm_core.registry import RegistryConfig, annotate_report  # noqa: E402
 from nilm_core.registry import update as update_registry  # noqa: E402
+from storage import summary_of  # noqa: E402
 from synth import Cycling, Steady, switch_history  # noqa: E402
 
 OUT = pathlib.Path(__file__).resolve().parent / "sample"
@@ -38,6 +40,9 @@ DT = 10.0
 GRID = "sensor.grid_power"
 PV = "sensor.solar_power"
 HEAT_PUMP = "sensor.heat_pump_power"
+TV = "sensor.television_plug_power"
+DESK = "sensor.desk_plug_power"
+LIGHTS = "sensor.living_room_lights_power"  # an estimate, not a measurement
 WATER_HEATER = "switch.water_heater"
 
 
@@ -66,17 +71,29 @@ def simulate(day: dt.date, seed: int) -> tuple[dict, float, float]:
     heater = (j(1.5, 0.1), j(4.0, 0.2))
     loads.append(Steady(heater[0], heater[1], 2400))
     hp = [Steady(j(6.0), j(9.0), 850), Steady(j(18.0), j(22.0), 900)]
+    # smart plugs and an estimate (#64): drawn after the rest, the day is unchanged
+    plugs = random.Random(seed + 1000)
+    tv_on = (at(start, 19.6 + plugs.uniform(-0.3, 0.3)), at(start, 22.4 + plugs.uniform(-0.3, 0.3)))
+    desk_on = (at(start, 8.8 + plugs.uniform(-0.3, 0.3)), at(start, 17.2 + plugs.uniform(-0.3, 0.3)))
+    lights_on = [(at(start, 6.4), at(start, 7.6)), (at(start, 18.2), at(start, 23.0))]
     cloud = rnd.uniform(0.4, 1.0)
     base = 230.0
 
     grid, pv, sub = [], [], []
+    tv, desk, lights = [], [], []
     t = t0
     while t < end:
         h = (t - start) / 3600
         prod = 3200 * cloud * math.sin(math.pi * (h - 8) / 10) if 8 <= h <= 18 else 0.0
         prod *= 1 + rnd.gauss(0, 0.03)
         heat = sum(x.power_at(t) for x in hp) + (rnd.gauss(0, 20) if any(x.power_at(t) for x in hp) else 0)
-        cons = base + sum(x.power_at(t) for x in loads) + heat + rnd.gauss(0, 15)
+        tv_w = 115 + plugs.gauss(0, 6) if tv_on[0] <= t < tv_on[1] else 1.0
+        desk_w = 75 + 15 * math.sin(t / 900) + plugs.gauss(0, 3) if desk_on[0] <= t < desk_on[1] else 3.0
+        lights_w = 60.0 if any(a <= t < b for a, b in lights_on) else 0.0
+        cons = base + sum(x.power_at(t) for x in loads) + heat + rnd.gauss(0, 15) + tv_w + desk_w + lights_w
+        tv.append((t, f"{tv_w:.0f}"))
+        desk.append((t, f"{desk_w:.0f}"))
+        lights.append((t, f"{lights_w:.0f}"))
         grid.append((t, f"{cons - prod:.1f}"))
         pv.append((t, f"{max(prod, 0):.0f}"))
         sub.append((t, f"{max(heat, 0):.0f}"))
@@ -85,6 +102,9 @@ def simulate(day: dt.date, seed: int) -> tuple[dict, float, float]:
         GRID: grid,
         PV: pv,
         HEAT_PUMP: sub,
+        TV: tv,
+        DESK: desk,
+        LIGHTS: lights,
         WATER_HEATER: [(t0, "off"), *switch_history([heater])],
     }
     return histories, start, end
@@ -94,7 +114,12 @@ def config() -> AnalysisConfig:
     return AnalysisConfig(
         grid_entity=GRID,
         pv_entity=PV,
-        submeters=[SubmeterConfig(HEAT_PUMP, "Heat pump")],
+        submeters=[
+            SubmeterConfig(HEAT_PUMP, "Heat pump"),
+            SubmeterConfig(TV, "Television"),
+            SubmeterConfig(DESK, "Desk"),
+            SubmeterConfig(LIGHTS, "Living room lights", estimated=True),
+        ],
         switched_loads=[SwitchedLoadConfig(WATER_HEATER, "Water heater")],
     )
 
@@ -156,7 +181,7 @@ def main() -> None:
 
     days = sorted(reports)
     last_end = reports[days[-1]]["end"]
-    summaries = {d: {k: v for k, v in r.items() if k != "curve"} for d, r in reports.items()}
+    summaries = {d: summary_of(r) for d, r in reports.items()}
     registry = update_registry(
         None,
         summaries,

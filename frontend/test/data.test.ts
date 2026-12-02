@@ -10,6 +10,9 @@ import {
   dayEntries,
   dayPresets,
   type DayStats,
+  DEVICE_ROWS,
+  expandSubmeters,
+  peakParts,
   hourProfile,
   neighbourDay,
   peakPartName,
@@ -29,7 +32,7 @@ import {
 } from "../src/data.ts";
 import { localeInfo } from "../src/format.ts";
 import { translator } from "../src/i18n.ts";
-import type { Peak, Registry, Report } from "../src/types.ts";
+import type { Peak, Registry, Report, SubmeterDetail } from "../src/types.ts";
 
 function report(): Report {
   return {
@@ -241,8 +244,18 @@ test("hour profile is scaled to the busiest hour", () => {
 
 test("the synthetic sample report is consistent with the stack", () => {
   const url = new URL("../dev/sample/report-2027-03-09.json", import.meta.url);
-  const r = JSON.parse(readFileSync(url, "utf8")) as Report;
+  const r = expandSubmeters(JSON.parse(readFileSync(url, "utf8")) as Report);
   const stack = stackSeries(r, null);
+  // the plugs and the estimate of the sample, one series each (#64)
+  assert.deepEqual(
+    stack.filter((x) => x.entity_id).map((x) => [x.name, x.kind]),
+    [
+      ["Heat pump", "submetered"],
+      ["Desk", "submetered"],
+      ["Living room lights", "estimated"],
+      ["Television", "submetered"],
+    ],
+  );
   for (const p of r.curve) {
     const total = stack.reduce((a, s) => a + seriesValue(p, s), 0);
     // the stack explains the house load (sub-meters can exceed it by noise)
@@ -528,4 +541,183 @@ test("time span: one time for the same minute", () => {
   const t = Date.UTC(2027, 2, 9, 7, 10) / 1000;
   assert.equal(timeSpan([t, t + 20], en), "07:10");
   assert.equal(timeSpan([t, t + 600], en), "07:10 – 07:20");
+});
+
+// -- one row per measured or estimated device (#64) -------------------------
+
+const H8 = Date.UTC(2027, 2, 9, 8, 0) / 1000;
+
+/** Ten minutes from 08:00 with a television on a plug (1 W of standby, 100 W
+ * from 08:02 to 08:06), a dryer on another (2 kW from 08:04 to 08:08) and
+ * lights whose power is estimated (60 W all along). */
+function devicesReport(): Report {
+  const r = report();
+  r.start = H8;
+  r.end = H8 + 86400;
+  r.curve_step_s = 60;
+  const tv = (i: number) => (i >= 2 && i < 6 ? 100 : 1);
+  const dryer = (i: number) => (i >= 4 && i < 8 ? 2000 : 0);
+  r.curve = Array.from({ length: 10 }, (_, i) => ({
+    t: H8 + i * 60,
+    house: 3000,
+    grid: 3000,
+    pv: 0,
+    submetered: tv(i) + dryer(i) + 60,
+    estimated: 60,
+    base: 170,
+    other: 30,
+    known: {},
+    signatures: {},
+  }));
+  r.energy_kwh = { ...r.energy_kwh, submetered: 0.146, estimated: 0.01, known: {}, signatures: {} };
+  r.signatures = [];
+  r.submeters = [
+    { entity_id: "sensor.tv_plug_power", name: "Television", estimated: false, energy_kwh: 0.007, power: [[0, 1], [2, 100], [6, 1]] },
+    { entity_id: "sensor.dryer_plug_power", name: "Dryer", estimated: false, energy_kwh: 0.133, power: [[4, 2000], [8, 0]] },
+    { entity_id: "sensor.lights_power", name: "Lights", estimated: true, energy_kwh: 0.01, power: [[0, 60]] },
+  ];
+  return r;
+}
+
+test("devices: the power of each device at each point, from its changes", () => {
+  const r = expandSubmeters(devicesReport());
+  assert.deepEqual(r.curve.map((p) => p.sub![0]), [1, 1, 100, 100, 100, 100, 1, 1, 1, 1]);
+  assert.deepEqual(r.curve.map((p) => p.sub![1]), [0, 0, 0, 0, 2000, 2000, 2000, 2000, 0, 0]);
+  assert.deepEqual(r.curve.map((p) => p.sub![2]), Array(10).fill(60));
+  assert.equal(expandSubmeters(r), r); // already done
+  // a report without the detail (older add-on), or without its curve: as it is
+  const old = report();
+  assert.equal(expandSubmeters(old), old);
+  const pruned = { ...devicesReport(), curve: [] };
+  assert.equal(expandSubmeters(pruned), pruned);
+});
+
+test("devices: the changes are kept with a tolerance, the stack still adds up", () => {
+  const r = devicesReport();
+  // the add-on kept 2000 W; the curve has 2040 W that minute for the plugs
+  r.curve[5].submetered = 2040 + 100 + 60;
+  // a minute missing in the curve, and no step given (60 s)
+  r.curve.splice(3, 1);
+  delete r.curve_step_s;
+  const e = expandSubmeters(r);
+  const at = e.curve.find((p) => p.t === H8 + 5 * 60)!;
+  near(at.sub![0] + at.sub![1], 2140);
+  near(at.sub![1] / at.sub![0], 20);
+  assert.equal(at.sub![2], 60);
+  assert.deepEqual(e.curve.map((p) => Math.round(p.sub![0])), [1, 1, 100, 100, 102, 1, 1, 1, 1]);
+  const stack = stackSeries(e, null);
+  for (const p of e.curve) {
+    near(stack.filter((s) => s.devices).reduce((n, s) => n + seriesValue(p, s), 0), p.submetered);
+  }
+});
+
+test("devices: one series and one row each, instead of the aggregated ones", () => {
+  const r = expandSubmeters(devicesReport());
+  const stack = stackSeries(r, null);
+  assert.deepEqual(
+    stack.map((s) => s.id),
+    ["base", "sub:sensor.dryer_plug_power", "sub:sensor.lights_power", "sub:sensor.tv_plug_power", "other"],
+  );
+  assert.deepEqual(stack.slice(1, 4).map((s) => s.kind), ["submetered", "estimated", "submetered"]);
+  const rows = usageRows(r, null).filter((x) => x.kind === "submetered" || x.kind === "estimated");
+  assert.deepEqual(rows.map((x) => [x.name, x.energy_kwh, x.entity_id]), [
+    ["Dryer", 0.133, "sensor.dryer_plug_power"],
+    ["Lights", 0.01, "sensor.lights_power"],
+    ["Television", 0.007, "sensor.tv_plug_power"],
+  ]);
+  const [dryer, lights, tv] = rows;
+  assert.deepEqual(dryer.span, [H8 + 240, H8 + 480]);
+  assert.equal(dryer.runs, 1);
+  assert.equal(dryer.devices, null);
+  // the standby of the television is not a run
+  assert.deepEqual(tv.span, [H8 + 120, H8 + 360]);
+  assert.deepEqual(lights.span, [H8, H8 + 600]);
+  assert.equal(usageDetail(dryer, tEn, en), "measured · 1 run · 08:04 – 08:08");
+  assert.equal(usageDetail(lights, tFr, en), "estimé · 1 fois · 08:00 – 08:10");
+  // the split bar and its categories are those of the aggregated report
+  const kwh = Object.fromEntries(splitParts(r, null).map((p) => [p.key, p.energy_kwh]));
+  near(kwh.measured, 0.14);
+  near(kwh.estimated, 0.01);
+  assert.deepEqual(categorySeries(stack, "measured", null), ["sub:sensor.dryer_plug_power", "sub:sensor.tv_plug_power"]);
+  assert.deepEqual(categorySeries(stack, "estimated", null), ["sub:sensor.lights_power"]);
+});
+
+test("devices: a summary (curve pruned) still has one row each", () => {
+  const r = devicesReport();
+  r.curve = [];
+  r.curve_pruned = true;
+  r.submeters = r.submeters!.map(({ power: _, ...m }) => m);
+  const rows = usageRows(expandSubmeters(r), null).filter((x) => x.entity_id);
+  assert.deepEqual(rows.map((x) => x.name), ["Dryer", "Lights", "Television"]);
+  assert.equal(rows[0].span, null);
+  assert.equal(usageDetail(rows[0], tEn, en), "measured");
+});
+
+test("devices: beyond the largest ones, folded per kind", () => {
+  const r = devicesReport();
+  const many: SubmeterDetail[] = Array.from({ length: DEVICE_ROWS + 4 }, (_, i) => ({
+    entity_id: `sensor.plug_${i}_power`,
+    name: `Plug ${i}`,
+    // the three smallest: two measured, one estimated; and one that drew nothing
+    estimated: i === DEVICE_ROWS + 2,
+    energy_kwh: i === DEVICE_ROWS + 3 ? 0 : 2 - i * 0.1,
+    power: i === DEVICE_ROWS + 3 ? [] : [[0, 100 - i]],
+  }));
+  r.submeters = many;
+  r.curve.forEach((p) => {
+    p.estimated = 100 - (DEVICE_ROWS + 2);
+    p.submetered = many.slice(0, DEVICE_ROWS + 3).reduce((n, _, i) => n + 100 - i, 0);
+  });
+  const e = expandSubmeters(r);
+  const stack = stackSeries(e, null).filter((s) => s.devices);
+  assert.equal(stack.length, DEVICE_ROWS + 2);
+  assert.deepEqual(stack.slice(0, DEVICE_ROWS).map((s) => s.name), many.slice(0, DEVICE_ROWS).map((m) => m.name));
+  const fold = stack[DEVICE_ROWS];
+  // the two small measured ones, under the id (and colour) of the aggregated series
+  assert.equal(fold.id, "submetered");
+  assert.equal(fold.entity_id, undefined);
+  assert.deepEqual(fold.devices, [DEVICE_ROWS, DEVICE_ROWS + 1]);
+  near(fold.energy_kwh, many[DEVICE_ROWS].energy_kwh + many[DEVICE_ROWS + 1].energy_kwh);
+  near(seriesValue(e.curve[0], fold), 100 - DEVICE_ROWS + 100 - DEVICE_ROWS - 1);
+  // a fold of one device is that device
+  assert.equal(stack[DEVICE_ROWS + 1].id, `sub:sensor.plug_${DEVICE_ROWS + 2}_power`);
+  assert.equal(stack[DEVICE_ROWS + 1].kind, "estimated");
+  const row = usageRows(e, null).find((x) => x.id === "submetered")!;
+  assert.equal(row.devices, 2);
+  assert.equal(row.entity_id, null);
+  assert.equal(usageDetail(row, tEn, en), "2 devices · measured · 08:00 – 08:10");
+  assert.equal(usageDetail(row, tFr, en), "2 appareils · mesuré · 08:00 – 08:10");
+});
+
+test("devices: the parts of a peak, one per named device", () => {
+  const peak: Peak = {
+    start: H8, end: H8 + 60, max_ts: H8, house_w: 4000, grid_w: 4000, pv_w: 0, unexplained_w: 0,
+    parts: [
+      {
+        kind: "submetered", name: "submetered", power_w: 2300,
+        devices: [
+          { entity_id: "sensor.dryer_plug_power", name: "Dryer", power_w: 2000 },
+          { entity_id: "sensor.tv_plug_power", name: "Television", power_w: 100 },
+        ],
+      },
+      { kind: "estimated", name: "estimated", power_w: 60, devices: [{ entity_id: "sensor.lights_power", name: "Lights", power_w: 60 }] },
+      { kind: "known", name: "Water heater", power_w: 1800 },
+    ],
+  };
+  assert.deepEqual(
+    peakParts(peak).map((p) => [p.kind, p.name, p.power_w, p.entity_id ?? null]),
+    [
+      ["submetered", "Dryer", 2000, "sensor.dryer_plug_power"],
+      ["submetered", "Television", 100, "sensor.tv_plug_power"],
+      ["submetered", "submetered", 200, null], // the small ones, not named
+      ["estimated", "Lights", 60, "sensor.lights_power"],
+      ["known", "Water heater", 1800, null],
+    ],
+  );
+  // a few watts of standby beside the named ones are not a part
+  peak.parts[0].power_w = 2104;
+  assert.deepEqual(peakParts(peak).map((p) => p.name), ["Dryer", "Television", "Lights", "Water heater"]);
+  // a report of an older add-on: the parts as they are
+  const old: Peak = { ...peak, parts: [{ kind: "submetered", name: "submetered", power_w: 2110 }] };
+  assert.deepEqual(peakParts(old), old.parts);
 });
