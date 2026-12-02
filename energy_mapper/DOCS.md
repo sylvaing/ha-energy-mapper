@@ -933,7 +933,7 @@ the plug says the appliance runs, and the status has a `small` block:
   them, the reactive power when the meter reports it (`reactive_power`), and
   the durations searched (0.75 of the shortest use to 1.5 of the longest).
   It exists once the curve showed a step of three uses (`seen` of `runs`).
-- **Other stops** (add-on 0.28.0+, #120): the plug measures its own appliance,
+- **Other stops** (add-on 0.30.0+, #120): the plug measures its own appliance,
   the house meter sees what stops with it. Each day keeps, with each use,
   every low step down of the house curve at the plug's stop (`house.stop`:
   seconds from the plug's edge, size, reactive power of what stopped). A stop
