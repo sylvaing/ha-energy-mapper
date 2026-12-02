@@ -1508,6 +1508,12 @@ def _taught_lines(t: Mapping) -> list[str]:
             f" (within {tpl['tol_w']:g} W){q}, {round(tpl['min_s'] / 60)} to {round(tpl['max_s'] / 60)} min;"
             f" the curve showed {tpl['seen']} of {tpl['runs']} run(s), both edges of {tpl['both']}"
         )
+        for stop in tpl.get("stops") or []:  # the stops that are not the usual off-edge (#120)
+            q = f", {stop['reactive_var']:g} var" if stop.get("reactive_var") is not None else ""
+            lines.append(
+                f"    another stop: -{stop['w']:g} W (within {stop['tol_w']:g} W){q},"
+                f" seen {stop['seen']} time(s)"
+            )
     else:
         lines.append(f"  no template: the curve showed {t.get('seen')} of {t.get('observed')} run(s)")
     if ev:

@@ -458,7 +458,9 @@ below the step threshold (300 W by default) cannot be learned this way, unless t
 still show is then learned, experimentally
 ([#80](https://github.com/sylvaing/ha-energy-mapper/issues/80), add-on 0.22.0), from what the
 whole-house curve shows when the plug says it runs (its start and its stop as the house meter
-sees them, its reactive power when the meter reports it, how long it runs). Once the curve
+sees them, its reactive power when the meter reports it, how long it runs; since add-on 0.28.0
+also a second way of stopping seen at least twice, with what shares its power strip or in
+stages, [#120](https://github.com/sylvaing/ha-energy-mapper/issues/120)). Once the curve
 showed three uses, each night searches the day for it with what the days before taught, and the card
 says how many uses were found, how many detections were right, and how much of its energy
 was found or was another appliance's. *Finish* is only offered once five uses were searched
@@ -1204,7 +1206,9 @@ encore est alors appris, à titre expérimental
 ([#80](https://github.com/sylvaing/ha-energy-mapper/issues/80), add-on 0.22.0), à partir de
 ce que la courbe de la maison montre quand la prise dit qu'il fonctionne (son démarrage et
 son arrêt tels que le compteur de la maison les voit, sa puissance réactive quand le compteur
-la donne, ses durées). Dès que la courbe a montré trois utilisations, chaque nuit le recherche
+la donne, ses durées ; depuis l'add-on 0.28.0, aussi une seconde façon de s'arrêter vue au
+moins deux fois, avec ce qui partage sa multiprise ou par étapes,
+[#120](https://github.com/sylvaing/ha-energy-mapper/issues/120)). Dès que la courbe a montré trois utilisations, chaque nuit le recherche
 dans la journée avec ce que les jours précédents ont appris, et la carte dit combien d'utilisations
 ont été retrouvées, combien de détections étaient justes, et quelle part de son énergie a été
 retrouvée ou appartenait à un autre appareil. *Terminer* n'est proposé qu'une fois cinq

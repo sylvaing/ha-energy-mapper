@@ -220,6 +220,187 @@ class TemplateTest(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+# the stop as the house has it (#120)
+# ---------------------------------------------------------------------------
+def stopped(*steps, plug=93.0, minutes=120.0, **more) -> dict:
+    """An observation whose stop showed ``steps``: ``(seconds from the
+    plug's edge, size, reactive power or None)``."""
+    return obs(plug, 100, minutes=minutes, stop=[list(s) for s in steps], **more)
+
+
+class StopTest(unittest.TestCase):
+    observed = TemplateTest.observed
+
+    def test_a_reading_in_the_middle_of_a_change_is_not_a_stage(self):
+        """The plug was read while the television switched off: 92 W, 26 W
+        half a minute later, then nothing. One edge of 91 W, from the
+        reading before."""
+        points = [(0.0, 1.0), (4960.0, 37.0), (5000.0, 95.0), (8900.0, 92.0), (9003.0, 26.0), (9040.0, 1.0)]
+        w = tg.watched_run(Run(4960.0, 9040.0, 0.1, 93.0, 95.0, "steady"), points)
+        self.assertEqual((w["end_from"], w["off_plug_w"]), (8900.0, 91.0))
+        self.assertEqual((w["start_from"], w["on_plug_w"]), (0.0, 94.0))
+        # a level of its own, minutes long, is a stage
+        staged = [(0.0, 1.0), (5000.0, 95.0), (8000.0, 50.0), (9040.0, 1.0)]
+        w = tg.watched_run(Run(5000.0, 9040.0, 0.1, 93.0, 95.0, "steady"), staged)
+        self.assertEqual((w["end_from"], w["off_plug_w"]), (8000.0, 49.0))
+
+    def test_every_low_step_down_at_the_plug_s_off_edge(self):
+        """The plug loses 93 W; the house loses 62 W, then 52 W half a
+        minute later: both are kept, with their reactive power."""
+        run = {"start": 5000.0, "end": 9000.0, "power_w": 93.0, "end_from": 8960.0}
+        steps = [
+            Step(8900.0, -80.0, 0, 0, low=True),  # before the plug's last reading at its power
+            Step(8985.0, -62.0, 0, 0, low=True, reactive=26.0, reactive_u=5.0),
+            Step(8990.0, 70.0, 0, 0, low=True),  # not a step down
+            Step(9000.0, -400.0, 0, 0),  # a step of the fixed thresholds
+            Step(9010.0, -30.0, 0, 0, low=True, explained_by="Heater"),
+            Step(9026.0, -52.0, 0, 0, low=True),
+            Step(9100.0, -93.0, 0, 0, low=True),  # more than a minute after the plug showed it off
+        ]
+        o = self.observed(run, steps)
+        self.assertEqual(o["stop"], [[-15, 62.0, -26.0], [26, 52.0, None]])
+        self.assertNotIn("stop_plug_w", o)
+        self.assertNotIn("stop", self.observed(run, steps[:1]))
+
+    def test_the_last_stage_of_a_stop_in_stages(self):
+        """The edge of a stage is still not the appliance's off-edge; what
+        the house loses there is kept, with what the plug lost."""
+        run = {"start": 5000.0, "end": 9000.0, "power_w": 93.0, "end_from": 8960.0, "off_plug_w": 49.0}
+        o = self.observed(run, [Step(8970.0, -45.0, 0, 0, low=True)])
+        self.assertNotIn("off_w", o)
+        self.assertEqual((o["stop"], o["stop_plug_w"]), ([[-30, 45.0, None]], 49.0))
+
+    def test_a_stop_with_other_loads_is_learned_once_seen_twice(self):
+        """The television stops alone (99 W) or with what shares its power
+        strip (the house then loses 140 W, in one step or in two)."""
+        alone = [obs(on=100, off=99, stop=[[-10, 99.0, -38.0]])] * 3
+        self.assertNotIn("stops", tg.learn(alone))
+        once = [*alone, stopped((-12, 141.0, -52.0))]
+        self.assertNotIn("stops", tg.learn(once))
+        twice = [*once, stopped((-20, 97.0, None), (15, 42.0, None))]
+        (stop,) = tg.learn(twice)["stops"]
+        self.assertEqual(stop, {"w": 140.0, "tol_w": 16.8, "seen": 2})
+        self.assertEqual(tg.learn(twice)["off_w"], 99)  # the usual off-edge is what it was
+
+    def test_its_reactive_power_is_that_of_all_that_stops(self):
+        runs = [obs(on=100, off=99)] * 3 + [stopped((-12, 141.0, -52.0)), stopped((5, 138.0, -56.0))]
+        (stop,) = tg.learn(runs)["stops"]
+        self.assertEqual((stop["w"], stop["reactive_var"]), (139.5, -54.0))
+        # two steps make one edge when both were measured
+        runs[-1] = stopped((-20, 97.0, -40.0), (15, 42.0, -14.0))
+        self.assertEqual(tg.learn(runs)["stops"][0]["reactive_var"], -53.0)
+
+    def test_two_steps_more_than_a_minute_apart_are_not_one_stop(self):
+        runs = [obs(on=100, off=99)] * 3 + [
+            stopped((-12, 141.0, None)),
+            stopped((-100, 97.0, None), (15, 42.0, None)),
+        ]
+        self.assertNotIn("stops", tg.learn(runs))
+
+    def test_much_less_than_the_plug_lost_is_another_load(self):
+        """A lamp of 30 W that goes off with the television, twice: not a
+        stop of the appliance. The last stage of a stop in stages is
+        compared with what the plug lost at that stage."""
+        runs = [obs(on=100, off=99)] * 3 + [stopped((-12, 30.0, None)), stopped((5, 31.0, None))]
+        self.assertNotIn("stops", tg.learn(runs))
+        runs = [obs(on=100, off=99)] * 3 + [stopped((-12, 45.0, None), stop_plug_w=49.0)] * 2
+        self.assertEqual(tg.learn(runs)["stops"], [{"w": 45.0, "tol_w": 10.0, "seen": 2}])
+
+    def test_the_stops_of_a_template(self):
+        template = {
+            **TEMPLATE,
+            "stops": [{"w": 140.0, "tol_w": 16.8, "seen": 2, "reactive_var": -54.0}, {"w": 45, "tol_w": 10}],
+        }
+        (t,) = tg.templates_of([{"id": "taught-100w", "template": template}])
+        self.assertEqual(t.stops, ((140.0, 16.8, -54.0), (45.0, 10.0, None)))
+        self.assertEqual(
+            tg.templates_of([{"id": "x", "template": {**TEMPLATE, "stops": [{"w": 140.0}]}}]), []
+        )
+
+
+STRIP = {
+    **TAUGHT,
+    "template": {**TAUGHT["template"], "stops": [{"w": 150.0, "tol_w": 18.0, "reactive_var": -40.0}]},
+}
+STAGED = {
+    **TAUGHT,
+    "template": {**TAUGHT["template"], "stops": [{"w": 40.0, "tol_w": 10.0, "reactive_var": -15.0}]},
+}
+
+
+class OtherStopSearchTest(unittest.TestCase):
+    def test_a_stop_with_what_shares_its_power_strip(self):
+        """A speaker of 50 W is on before the television and goes off
+        with it: the house loses 150 W where the template's off-edge is
+        99 W. Not found with the usual stop alone; found with the stop
+        the plug's days showed, at the television's power."""
+        speaker = Steady(DAY0 + 19 * HOUR, DAY0 + 22 * HOUR, 50.0)
+        loads = [fridge(), pump(), tv(), speaker]
+        self.assertEqual(taught_uses(report_of(loads, config(small_models=[TAUGHT]))), [])
+        (use,) = taught_uses(report_of(loads, config(small_models=[STRIP])))
+        self.assertEqual((use["taught"], use["how"]), ("taught-100w", "detected"))
+        self.assertAlmostEqual(use["start"], DAY0 + 20 * HOUR, delta=60)
+        self.assertAlmostEqual(use["end"], DAY0 + 22 * HOUR, delta=60)
+        self.assertAlmostEqual(use["power_w"], 100, delta=8)
+        self.assertAlmostEqual(use["reactive_var"], -40, delta=12)  # the on-edge's: the television's own
+
+    def test_the_usual_stop_is_found_as_before(self):
+        plain = taught_uses(report_of([fridge(), pump(), tv()], config(small_models=[TAUGHT])))
+        self.assertEqual(
+            taught_uses(report_of([fridge(), pump(), tv()], config(small_models=[STRIP]))), plain
+        )
+
+    def test_another_reactive_power_is_not_that_stop(self):
+        """A motor of 150 W stops two hours after a lamp of the
+        television's power came on: the size of the stop, not its nature."""
+        lamp = Steady(DAY0 + 20 * HOUR, DAY0 + 26 * HOUR, 100.0)
+        motor = Steady(DAY0 + 19 * HOUR, DAY0 + 22 * HOUR, 150.0, var=120.0)
+        self.assertEqual(
+            taught_uses(report_of([fridge(), pump(), lamp, motor], config(small_models=[STRIP]))), []
+        )
+
+    def test_a_stop_in_stages_ends_at_the_last_one(self):
+        """The screen goes off, the box a quarter of an hour later: with
+        the last stage learned, the use ends where the plug's run does."""
+        screen = Steady(DAY0 + 20 * HOUR, DAY0 + 21.75 * HOUR, 60.0, var=-25.0)
+        box = Steady(DAY0 + 20 * HOUR, DAY0 + 22 * HOUR, 40.0, var=-15.0)
+        loads = [fridge(), pump(), screen, box]
+        (use,) = taught_uses(report_of(loads, config(small_models=[STAGED])))
+        self.assertAlmostEqual(use["start"], DAY0 + 20 * HOUR, delta=60)
+        self.assertAlmostEqual(use["end"], DAY0 + 22 * HOUR, delta=60)
+        self.assertAlmostEqual(use["power_w"], 100, delta=8)
+        before = taught_uses(report_of(loads, config(small_models=[TAUGHT])))
+        self.assertTrue(all(u["end"] < DAY0 + 21.8 * HOUR for u in before))
+
+    def test_another_stop_needs_its_own_reactive_power(self):
+        """With a template that knows a reactive power, a stop of another
+        size whose reactive step was not measured, or that was learned
+        without one, is not the appliance's, even after a confirmed
+        on-edge; the usual stop may still be unmeasured."""
+        points = [(float(t), 300.0 + (100.0 if 3600 <= t < 9000 else 0.0)) for t in range(0, 20000, 10)]
+        level = sm.Level(points)
+        on = Step(3600.0, 100.0, 0, 0, low=True, reactive=-40.0, reactive_u=5.0)
+
+        def uses(model, off: Step) -> list:
+            (t,) = tg.templates_of([model])
+            found = tg.find(sm.edges_of([on, off]), level, [t])
+            tg.release(found)
+            return [u.ends[1] for u in found]  # how the end of the use is known
+
+        measured = Step(9000.0, -150.0, 0, 0, low=True, reactive=40.0, reactive_u=5.0)
+        self.assertEqual(uses(STRIP, measured), ["detected"])
+        # the confirmed on-edge is still followed on the level, as without that stop
+        self.assertEqual(uses(STRIP, Step(9000.0, -150.0, 0, 0, low=True)), ["level"])
+        unknown = {**TAUGHT, "template": {**TAUGHT["template"], "stops": [{"w": 150.0, "tol_w": 18.0}]}}
+        self.assertEqual(uses(unknown, measured), ["level"])
+        self.assertEqual(uses(STRIP, Step(9000.0, -100.0, 0, 0, low=True)), ["detected"])
+        # without a reactive power in the template, sizes are all there is
+        blind = {**BLIND_TAUGHT, "template": {**TEMPLATE, "stops": [{"w": 150.0, "tol_w": 18.0}]}}
+        on = Step(3600.0, 100.0, 0, 0, low=True)
+        self.assertEqual(uses(blind, Step(9000.0, -150.0, 0, 0, low=True)), ["detected"])
+
+
+# ---------------------------------------------------------------------------
 # the targeted search, in the daily analysis
 # ---------------------------------------------------------------------------
 class SearchTest(unittest.TestCase):

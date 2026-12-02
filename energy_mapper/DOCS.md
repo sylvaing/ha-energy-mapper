@@ -933,6 +933,18 @@ the plug says the appliance runs, and the status has a `small` block:
   them, the reactive power when the meter reports it (`reactive_power`), and
   the durations searched (0.75 of the shortest use to 1.5 of the longest).
   It exists once the curve showed a step of three uses (`seen` of `runs`).
+- **Other stops** (add-on 0.28.0+, #120): the plug measures its own appliance,
+  the house meter sees what stops with it. Each day keeps, with each use,
+  every low step down of the house curve at the plug's stop (`house.stop`:
+  seconds from the plug's edge, size, reactive power of what stopped). A stop
+  that is not the usual one and that two uses showed (the appliance and what
+  shares its power strip; the last stage of an appliance that stops in
+  stages) is added to the template: `stops: [{"w", "tol_w", "seen",
+  "reactive_var"?}]`. With a reactive power in the template such a stop is
+  only accepted when its own reactive power is known and agrees; the use
+  keeps the power of its start. A stop in stages then ends at its last
+  stage. Stops that come with something different each time (the lights
+  that go off with the television) are not learned.
 - **Evaluation**: from then on each night searches the day for the template
   learned from the days **before**, without changing the analysis, and the
   result is kept with the day. A use is `found` when one detection is that
