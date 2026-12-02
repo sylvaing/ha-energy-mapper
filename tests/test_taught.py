@@ -622,6 +622,72 @@ class SolarTest(unittest.TestCase):
         self.check(True)
 
 
+class SolarReactiveTest(unittest.TestCase):
+    """The reactive step of the edges a template is compared with, read in
+    the solar hours under a steady production (#119): an option, off."""
+
+    def test_a_step_read_under_a_steady_production(self):
+        on, off = Step(3600.0, 100.0, 0, 0, low=True), Step(9000.0, -100.0, 0, 0, low=True)
+        self.assertIsNone(tg.load_var([on]))
+        sunny = {3600.0: (-40.0, 6.0), 9000.0: (38.0, 4.0)}
+        self.assertEqual(tg.load_var([on], sunny), (-40.0, 6.0))
+        self.assertEqual(tg.load_var([off], sunny), (-38.0, 4.0))  # the load's: minus the off-step's
+        self.assertIsNone(tg.load_var([on, Step(3620.0, 30.0, 0, 0, low=True)], sunny))
+        # a step measured where the panels produce nothing keeps that reading
+        night = Step(3600.0, 100.0, 0, 0, low=True, reactive=-44.0, reactive_u=3.0)
+        self.assertEqual(tg.load_var([night], sunny), (-44.0, 3.0))
+
+    def test_it_confirms_or_refuses_an_edge_of_the_day(self):
+        step = Step(3600.0, 100.0, 0, 0, low=True)
+        points = [
+            (float(t), 300.0 + (100.0 if 3600 <= t < 3600 + 5400 else 0.0)) for t in range(0, 20000, 10)
+        ]
+        level = sm.Level(points)
+        (t,) = tg.templates_of([TAUGHT])
+        self.assertEqual(tg.find(sm.edges_of([step]), level, [t]), [])  # nothing confirms it
+        (use,) = tg.find(sm.edges_of([step]), level, [t], sunny={3600.0: (-38.0, 6.0)})
+        self.assertEqual((use.taught, use.ends), ("taught-100w", ("detected", "level")))
+        tg.release([use])
+        # a motor's: never the appliance's, as at night (it makes no pair either)
+        self.assertFalse(step.used)
+        self.assertEqual(tg.find(sm.edges_of([step]), level, [t], sunny={3600.0: (80.0, 6.0)}), [])
+
+    def day(self, **kwargs) -> dict:
+        """A television at midday under panels, its plug watching. A thin
+        sun: with a power factor, the reactive power is known the worse
+        the more power goes through the meter."""
+        loads = [fridge(), pump(at=6.0), tv(at=12.5, hours=1.5)]
+        hist = cold_day(loads, seed=11, pv_peak_w=300.0, solar_noise=0.0)
+        hist[PF] = power_factor_history(hist[GRID], loads)
+        cfg = config(pv_entity=PV, **kwargs)
+        return analyze(hist, cfg, DAY0, DAY0 + DAY, local_hour=HOUR_OF)
+
+    WATCH = [
+        {
+            "key": "appliance:tv",
+            "runs": [{"start": DAY0 + 12.5 * HOUR, "end": DAY0 + 14 * HOUR, "power_w": 100.0}],
+            "template": None,
+        }
+    ]
+
+    def test_off_by_default_and_only_for_the_template_s_edges(self):
+        self.assertFalse(tg.TAUGHT.solar_reactive)
+        (plain,) = self.day(taught_watch=self.WATCH)["taught"][0]["observations"]
+        self.assertNotIn("on_var", plain)
+        self.assertNotIn("off_var", plain)
+        solar = tg.TaughtConfig(solar_reactive=True)
+        report = self.day(taught_watch=self.WATCH, taught=solar)
+        (read,) = report["taught"][0]["observations"]
+        self.assertAlmostEqual(read["on_var"], -40, delta=15)
+        self.assertAlmostEqual(read["off_var"], -40, delta=15)
+        # the steps themselves keep no reactive step: the rest of the report is the same
+        for r in (report, plain_report := self.day(taught_watch=self.WATCH)):
+            r.pop("taught")
+        self.assertEqual(stable(report), stable(plain_report))
+        # and without a template searched or taught, nothing is read at all
+        self.assertEqual(stable(self.day(taught=solar)), stable(self.day()))
+
+
 # ---------------------------------------------------------------------------
 # teaching: the days of a plug, as the add-on keeps them
 # ---------------------------------------------------------------------------

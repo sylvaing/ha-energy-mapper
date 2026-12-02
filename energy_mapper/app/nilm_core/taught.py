@@ -76,6 +76,14 @@ power in the template, only when the stop's own is known and agrees (more
 accepted stops is more wrong pairs). The use then has the power of its
 on-edge, and a stop in stages ends at its last stage.
 
+With ``solar_reactive`` (#119, off: measured on a real house with a power
+factor, it read too few of the daytime edges, and not well enough) the
+reactive step of an edge the solar hours left unmeasured is taken from the
+readings made under a steady production (``sunny``, :func:`load_var`), for
+this search and the observation only: the steps themselves keep no
+reactive step, and the blind search and the cold appliances read what they
+read before.
+
 What is not searched: a use both edges of which are hidden.
 
 Pure and standard library only. Nightly only, behind the adaptive
@@ -123,6 +131,10 @@ class TaughtConfig:
     stop_after_s: float = 60.0
     stop_merge_s: float = 60.0  # ... two of them this close being one edge, as in the search
     min_stop: int = 2  # ... and a stop that is not the usual one is learned once this many runs showed it
+    # the reactive step of the edges a template is compared with is also read in the solar
+    # hours, where the production is steady (#119, :class:`.reactive.Steady`); the blind
+    # search and the cold appliances keep the hours without production
+    solar_reactive: bool = False
 
 
 TAUGHT = TaughtConfig()
@@ -184,6 +196,27 @@ def templates_of(models: Iterable[Mapping]) -> list[Template]:
     return out
 
 
+Sunny = Mapping[float, tuple[float, float]]
+
+
+def load_var(steps: Sequence[Step], sunny: Sunny | None = None) -> tuple[float, float] | None:
+    """:func:`.reactive.of_steps` for the edges a template is compared with
+    (#119): a step whose reactive step was not measured because the panels
+    produce may have one in ``sunny`` (``{time of the step: (reactive step,
+    uncertainty)}``, read under a steady production). None when a step has
+    neither."""
+    total = u = 0.0
+    for s in steps:
+        part = rx.of_load(s)
+        if part is None and sunny and s.ts in sunny:
+            q, q_u = sunny[s.ts]
+            part = (q if s.delta > 0 else -q), q_u
+        if part is None:
+            return None
+        total, u = total + part[0], u + part[1]
+    return (total, u) if steps else None
+
+
 # ---------------------------------------------------------------------------
 # what the house curve shows of a run of the plug
 # ---------------------------------------------------------------------------
@@ -239,7 +272,9 @@ def watched_run(run, points: Sequence[tuple[float, float | None]] = (), cfg: Tau
     return out
 
 
-def _stop_of(steps: Sequence[Step], ts: float, since: float | None, cfg: TaughtConfig) -> list[list]:
+def _stop_of(
+    steps: Sequence[Step], ts: float, since: float | None, cfg: TaughtConfig, sunny: Sunny | None = None
+) -> list[list]:
     """The stop as the house has it (#120): every free low step down between
     the plug's last reading before its off-edge and ``stop_after_s`` after
     the reading that shows it, as ``[seconds from the plug's edge, size,
@@ -249,7 +284,7 @@ def _stop_of(steps: Sequence[Step], ts: float, since: float | None, cfg: TaughtC
     out = []
     for s in steps:
         if s.low and s.delta < 0 and ts - lead <= s.ts <= ts + cfg.stop_after_s:
-            q = rx.of_load(s)
+            q = load_var([s], sunny)
             out.append([round(s.ts - ts), round(-s.delta, 1), None if q is None else round(q[0], 1)])
     return out
 
@@ -260,6 +295,7 @@ def observe(
     level: sm.Level,
     cfg: TaughtConfig = TAUGHT,
     scfg: sm.SmallConfig = sm.SMALL,
+    sunny: Sunny | None = None,
 ) -> list[dict]:
     """One observation per run of the plug (:func:`watched_run`):
     ``{start, end, plug_w}`` with, when the curve has them, ``on_w`` /
@@ -269,7 +305,8 @@ def observe(
     ``stop``: every low step down the curve has at the plug's off-edge
     (:func:`_stop_of`), with ``stop_plug_w`` when the plug lost something
     else than its power there (the last stage of a stop in stages).
-    ``steps``: every step of the analysis nothing measured explains."""
+    ``steps``: every step of the analysis nothing measured explains.
+    ``sunny``: the reactive steps read in the solar hours (:func:`load_var`)."""
     free = sorted((s for s in steps if not s.explained_by), key=lambda s: s.ts)
     edges = sm.edges_of(free, scfg)
     g, ref = scfg.guard_s, scfg.ref_s
@@ -285,7 +322,7 @@ def observe(
         size = float(run.get("off_plug_w") or power)
         if abs(size - power) <= cfg.same_power * power:
             off = _edge_near(edges, end, run.get("end_from"), size, False, cfg)
-        stop = _stop_of(free, end, run.get("end_from"), cfg)
+        stop = _stop_of(free, end, run.get("end_from"), cfg, sunny)
         if stop:
             obs["stop"] = stop
             if abs(size - power) > cfg.same_power * power:
@@ -294,7 +331,7 @@ def observe(
             if edge is None:
                 continue
             obs[f"{name}_w"] = round(edge.size, 1)
-            q = rx.of_steps(edge.steps)
+            q = load_var(edge.steps, sunny)
             if q is not None:
                 obs[f"{name}_var"] = round(q[0], 1)
         a0, a = (on.first, on.last) if on else (start, start)
@@ -430,29 +467,36 @@ def _stops(observations: Sequence[Mapping], off_w: float, tol_w: float, cfg: Tau
 # the targeted search
 # ---------------------------------------------------------------------------
 def _fit(
-    edge: sm.Edge, ref_w: float, tol_w: float, var: float | None, rcfg: rx.ReactiveConfig
+    edge: sm.Edge,
+    ref_w: float,
+    tol_w: float,
+    var: float | None,
+    rcfg: rx.ReactiveConfig,
+    sunny: Sunny | None = None,
 ) -> bool | None:
     """None: the edge is not the template's; True: it is, and its reactive
     power says so (confirmed); False: it is by its size, nothing more is
     known."""
     if edge.used or abs(edge.size - ref_w) > tol_w:
         return None
-    q = rx.of_steps(edge.steps)
+    q = load_var(edge.steps, sunny)
     if q is None or var is None:
         return False
     return True if rx.agree(q[0], var, q[1], 0.0, rcfg) else None
 
 
-def _fit_off(edge: sm.Edge, t: Template, rcfg: rx.ReactiveConfig) -> tuple[bool, bool] | None:
+def _fit_off(
+    edge: sm.Edge, t: Template, rcfg: rx.ReactiveConfig, sunny: Sunny | None = None
+) -> tuple[bool, bool] | None:
     """:func:`_fit` for an off-edge: the template's usual one, else one of
     its other stops (#120), each with its own size, tolerance and reactive
     power. ``(confirmed, other)``; None when it is none of them. When the
     template has a reactive power, another stop must be confirmed by its
     own: its size alone is never enough."""
-    c = _fit(edge, t.off_w, t.tol_w, t.reactive_var, rcfg)
+    c = _fit(edge, t.off_w, t.tol_w, t.reactive_var, rcfg, sunny)
     if c is not None:
         return c, False
-    fits = [c for w, tol, var in t.stops if (c := _fit(edge, w, tol, var, rcfg)) is not None]
+    fits = [c for w, tol, var in t.stops if (c := _fit(edge, w, tol, var, rcfg, sunny)) is not None]
     if t.reactive_var is not None:
         # more accepted stops is more wrong pairs: with a reactive power, another stop is
         # the appliance's on its own reactive power only (that of all that stops there)
@@ -531,14 +575,15 @@ def _find_one(
     taken: Sequence[Activation],
     scfg: sm.SmallConfig,
     rcfg: rx.ReactiveConfig,
+    sunny: Sunny | None = None,
 ) -> list[Activation]:
     cfg = dataclasses.replace(scfg, min_s=t.min_s, max_s=t.max_s)
     ups = [
         (e, c)
         for e in edges
-        if e.delta > 0 and (c := _fit(e, t.on_w, t.tol_w, t.reactive_var, rcfg)) is not None
+        if e.delta > 0 and (c := _fit(e, t.on_w, t.tol_w, t.reactive_var, rcfg, sunny)) is not None
     ]
-    downs = [(e, *c) for e in edges if e.delta < 0 and (c := _fit_off(e, t, rcfg)) is not None]
+    downs = [(e, *c) for e in edges if e.delta < 0 and (c := _fit_off(e, t, rcfg, sunny)) is not None]
     downs.sort(key=lambda x: x[0].first)
     down_ts = [e.first for e, _, _ in downs]
     found = []
@@ -614,14 +659,17 @@ def find(
     templates: Sequence[Template],
     scfg: sm.SmallConfig = sm.SMALL,
     rcfg: rx.ReactiveConfig = rx.REACTIVE,
+    sunny: Sunny | None = None,
 ) -> list[Activation]:
     """The uses of the taught appliances among ``edges`` (those of the free
     low steps, :func:`.small.edges_of`) on ``level``, by start; each one
     has ``taught``, the id of its template. Their steps are ``used``. The
-    template that knows a reactive power first, then the largest."""
+    template that knows a reactive power first, then the largest.
+    ``sunny``: the reactive steps read in the solar hours for these edges
+    only (:func:`load_var`, #119)."""
     out: list[Activation] = []
     for t in sorted(templates, key=lambda t: (t.reactive_var is None, -t.power_w, t.id)):
-        out += _find_one(edges, level, t, out, scfg, rcfg)
+        out += _find_one(edges, level, t, out, scfg, rcfg, sunny)
     out.sort(key=lambda a: a.start)
     return out
 

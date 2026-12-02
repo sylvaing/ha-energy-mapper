@@ -335,6 +335,7 @@ def small_uses(
     taken: set[float] | None = None,
     explained: bool = False,
     watched: list[dict] | None = None,
+    sunny: dict[float, tuple[float, float]] | None = None,
 ) -> list[Activation]:
     """The small uses (#88, #110): what the low steps make, among
     themselves or with a step of the fixed thresholds that nothing else
@@ -385,9 +386,9 @@ def small_uses(
         for w in watch:  # what the template learned so far would find, on the edges as they are
             t = Template.from_dict(w["key"], w.get("template") or {})
             if t is not None:
-                rehearsed[w["key"]] = find_taught(edges, level, [t], cfg, rcfg)
+                rehearsed[w["key"]] = find_taught(edges, level, [t], cfg, rcfg, sunny)
                 release(rehearsed[w["key"]])
-        return find_taught(edges, level, templates, cfg, rcfg)
+        return find_taught(edges, level, templates, cfg, rcfg, sunny)
 
     first = taught_first if templates or watch else None
     long, level = long_uses(low, points, acts or (), known or (), tracks or (), cfg, steps, rcfg, first)
@@ -395,7 +396,7 @@ def small_uses(
         watched.append(
             {
                 "key": w["key"],
-                "observations": observe(w.get("runs") or (), steps, level, config.taught, cfg),
+                "observations": observe(w.get("runs") or (), steps, level, config.taught, cfg, sunny),
                 # None: no template yet, nothing was searched
                 "detections": [_small_use(a) for a in rehearsed[w["key"]]] if w["key"] in rehearsed else None,
             }
@@ -594,6 +595,7 @@ def analyze(
         small = small_uses(
             every_step, read, read_from, config, base_est, window_s, acts=every, known=known,
             tracks=tracks, taken=taken, explained=True, watched=watched,
+            sunny=_sunny_steps(reactive, every_step, window_s, samples, config),
         )  # fmt: skip
         small = [a for a in small if a.end > start and a.start < end]
         # the long ones of a signature the registry knows are activations
@@ -793,6 +795,31 @@ def _reactive_hours(samples: list, config: AnalysisConfig) -> Callable[[float], 
         return night
     sun = Steady(pv, config.reactive)
     return lambda ts: night(ts) or sun(ts)
+
+
+def _sunny_steps(
+    reactive: Reactive | None, steps: list[Step], window_s: float, samples: list, config: AnalysisConfig
+) -> dict[float, tuple[float, float]]:
+    """The reactive step of the low steps the solar hours left unmeasured,
+    read where the production is steady (#119): ``{time of the step:
+    (reactive step, uncertainty)}``, for the edges a taught appliance's
+    template is compared with only (:func:`.taught.load_var`). The steps
+    keep no reactive step: the blind search and the cold appliances read
+    them where the panels produce nothing, as before. Empty without
+    ``taught.solar_reactive``, a solar meter, and a template searched or
+    taught."""
+    if reactive is None or not config.taught.solar_reactive or not config.pv_entity:
+        return {}
+    if not config.taught_watch and not templates_of(config.small_models):
+        return {}
+    steady = Steady([(s.ts, s.pv) for s in samples if s.pv is not None], config.reactive)
+    out = {}
+    for s in steps:
+        if s.low and s.reactive is None and steady(s.ts):
+            found = reactive.change(s.ts, window_s, s.delta)
+            if found is not None:
+                out[s.ts] = found
+    return out
 
 
 def _reactive_quality(reactive: Reactive, steps: list[Step], start: float, end: float) -> dict:

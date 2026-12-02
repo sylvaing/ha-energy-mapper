@@ -102,7 +102,10 @@ it, the detections that are not the appliance, and the energy inside and
 outside the plug's runs. Give the same plug to ``--truth`` to compare with
 every use of its power the analysis has. The hidden analyses of the
 measured devices are made with the taught signature too, so that what it
-takes from the others shows.
+takes from the others shows. ``--teach-solar`` also reads, for the edges
+the template is compared with only, the reactive step of the low steps of
+the solar hours where the production is steady (#119; off in the add-on):
+run it without and with to measure it on an installation.
 
 **Measure what the service does.** The figures only mean something for an
 installation when the analysis is the one its add-on makes:
@@ -155,6 +158,7 @@ from nilm_core.report import reactive_of  # noqa: E402
 from nilm_core.signal import build_samples, parse_numeric, scaled, sum_series  # noqa: E402
 from nilm_core.small import GROUP as SMALL  # noqa: E402
 from nilm_core.steps import PV_QUIET_W  # noqa: E402
+from nilm_core.taught import TaughtConfig  # noqa: E402
 from nilm_core.variable import GROUP as VARIABLE  # noqa: E402
 
 VERSION = 1
@@ -1696,6 +1700,7 @@ def build_config(args: argparse.Namespace) -> AnalysisConfig:
         variable_blocks=getattr(args, "variable", False),
         power_factor_entity=getattr(args, "power_factor", None),
         reactive_entities=list(getattr(args, "reactive", None) or []),
+        taught=TaughtConfig(solar_reactive=bool(getattr(args, "teach_solar", False))),
     )
 
 
@@ -1757,6 +1762,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="plug that teaches a small appliance for its first days, then goes away (#80; needs --adaptive)",
     )
     ap.add_argument("--teach-days", type=int, default=4, help="days the --teach plugs teach (default 4)")
+    ap.add_argument(
+        "--teach-solar",
+        action="store_true",
+        help="read the reactive step of the edges a taught template is compared with in the solar hours"
+        " too, under a steady production (#119)",
+    )
     ap.add_argument(
         "--power-factor",
         metavar="ENTITY",

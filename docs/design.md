@@ -2179,6 +2179,53 @@ looked at (they start under the hob, the level is unknown for most of four of th
 and twice the television's own off-step is taken as the stop of a cold appliance of that
 power).
 
+**The reactive step in the solar hours, measured (#119).** An edge is confirmed by its
+reactive step, and reactive steps are read where the panels produce nothing (§ 4.15): by day
+nothing can be confirmed. `TaughtConfig.solar_reactive` (off; `--teach-solar` of the
+benchmark) reads, **for the edges a template is compared with only**, the reactive step of
+the low steps the solar hours left unmeasured, where the production is steady (it moves by
+at most 50 W within a minute of the step, `reactive.Steady`). The readings are kept beside
+the steps (`report._sunny_steps`, `taught.load_var`), not on them: the blind search, the
+pairing and the cold appliances read what they read before, and nothing is read at all
+without a template searched or taught.
+
+On the reference installation (the same 9 days, power factor of the grid meter):
+
+- of the 745 low steps of the solar hours, 489 are under a steady production and **202**
+  get a reactive step. The others are read too poorly to be kept: a median uncertainty of
+  75 var, for a limit of 30 var or a quarter of the step. A power factor gives the reactive
+  power the worse the more power goes through the meter, and by day that is the production
+  as well as the loads;
+- of the 5 edges the house curve showed of the television's daytime runs (5 runs, three of
+  them in the teaching days), **one** is read, at -45 var where the evening of the teaching days
+  gave -12 and -17 var. The off-edge of the two daytime sessions held out is not read;
+- held out:
+
+| | 3 days of teaching, 7 sessions after | 6 days of teaching, 5 sessions after |
+|---|---|---|
+| Template's reactive power, without / with | -14.5 var / -17.3 var | -14.5 var / -17.3 var |
+| Sessions found whole, without / with | 1 / 1 | 1 / 1 |
+| Detections (right), without / with | 7 (4) / 7 (3) | 3 (2) / 3 (2) |
+| Energy inside its sessions, without / with | 34 % / 28 % | 22 % / 22 % |
+| Energy outside its sessions, without / with | 55 % / 62 % | 38 % / 38 % |
+| Rehearsals while teaching: detections (right), inside, outside | – | 4 (2), 51 %, 80 % / 3 (1), 36 %, 80 % |
+
+With 3 days it finds no session more, loses one right detection of the evening (the wrong
+daytime reading moved the template's reactive power, and an edge that agreed within its
+uncertainty no longer does) and adds a wrong one in the morning (a pair of the right sizes
+that a daytime reading now confirms). With 6 days the days after are the same and the rehearsals worse. The
+rest of the result is identical with 6 days; with 3, the wrong detection takes two edges the
+blind search then no longer has (the long small uses and the shares of the energy move by
+that much). Without a taught signature the result is identical, byte for byte, with the
+option on.
+
+**The decision: left off**, and not offered in the add-on's settings. It stays an option of
+the engine and of the benchmark, so that it can be measured again where it has a chance: a
+meter that reports the reactive power itself (`reactive_entities`), whose uncertainty does
+not grow with the production. With a power factor, the daytime edges of an appliance of
+90 W are not read, and the one that is read is wrong by more than the tolerance; #113 had
+found the same of a compressor's steps when the production moves.
+
 So on this house the answer for the television is the plug: its learning stays `learning`
 (the template exists after the third day, and five rehearsed uses are needed), and had it
 gone on it would have ended `unreliable`. What would change it is in the data: a meter that
@@ -2194,7 +2241,9 @@ readings, nearest in time; a stage's edge and an explained step are not edges); 
 last stage; a stop with other loads learned once seen twice, its reactive power that of all
 that stops, two steps more than a minute apart, much less than the plug lost; a speaker on
 the television's power strip; another reactive power; a stop in stages; another stop without
-its own reactive power); the search in
+its own reactive power); the reactive step in the solar hours (#119: a step read under a
+steady production, the load's sign; it confirms or refuses an edge of the day; off by
+default, for the template's edges only, the rest of the report the same); the search in
 a day with a compressor of the same power (the use names its signature; a fan of the same
 power and another reactive power is left to the blind search, and is taken without a
 reactive power; a duration never seen and another power are not the appliance; an on-edge
@@ -3835,7 +3884,9 @@ after.
   of the cycles found against what the curve drew above its baseline during their runs (the
   run mode of § 4.10).
 - **A plug that teaches, then goes away** (`--teach ENTITY[=NAME]`, `--teach-days N`, with
-  `--adaptive`; #80, #120, § 4.16): the held-out replay of what a user does. For the first `N`
+  `--adaptive`; #80, #120, § 4.16): the held-out replay of what a user does. With
+  `--teach-solar` the reactive step of the edges the template is compared with is also read
+  in the solar hours, under a steady production (#119: measured, left off). For the first `N`
   days its plug reported (4 by default) the days are analysed as the add-on analyses them
   while a plug teaches (observation, rehearsal of the template of the days before, the same
   functions: `teaching.watch_of`, `attach`, `status`); after the last of them the learning

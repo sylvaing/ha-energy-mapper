@@ -42,6 +42,17 @@
   twice, and the held-out figures are those of before (`docs/design.md`,
   § 4.16).
 - `tools/benchmark.py --teach`: the template's other stops are listed.
+- Taught small appliances, the reactive step in the solar hours (#119):
+  measured and left off. The engine can read, for the edges a template is
+  compared with only, the reactive step of the low steps of the solar hours
+  where the production is steady (`TaughtConfig.solar_reactive`,
+  `tools/benchmark.py --teach-solar`); the blind search and the cold
+  appliances keep the hours without production. On the reference
+  installation (power factor of the grid meter) one of the television's 5
+  daytime edges is read, 30 var off, and held out the option finds no
+  session more, with one right detection less and one wrong more
+  (`docs/design.md`, § 4.16). It is not an option of the add-on; reports
+  are unchanged.
 
 ## 0.27.0
 

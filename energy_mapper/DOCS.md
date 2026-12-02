@@ -945,6 +945,11 @@ the plug says the appliance runs, and the status has a `small` block:
   keeps the power of its start. A stop in stages then ends at its last
   stage. Stops that come with something different each time (the lights
   that go off with the television) are not learned.
+- By day, with solar panels, the reactive power of an edge is not read
+  (see [the reactive power](#reactive-power)): a daytime use is only found
+  when both its edges show. Reading it under a steady production for the
+  taught appliances was measured (#119) and is left off: with a power
+  factor it reads too few of the edges, and not well enough.
 - **Evaluation**: from then on each night searches the day for the template
   learned from the days **before**, without changing the analysis, and the
   result is kept with the day. A use is `found` when one detection is that
