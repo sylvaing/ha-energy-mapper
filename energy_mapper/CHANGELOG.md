@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.30.0
+
+- Taught small appliances (#80): the stop as the house has it (#120). The
+  plug measures its own appliance; the house meter sees what stops with it.
+  Each day keeps, with each use of the plug, every low step down of the
+  house curve at the plug's stop (`stop` in the use's `house`: time from the
+  plug's edge, size, reactive power of what stopped), and what the plug lost
+  there when it is the last stage of a stop in stages (`stop_plug_w`).
+- A stop that is not the usual off-step and that two uses showed is learned
+  as a stop of its own (`stops` in the template: size, tolerance, reactive
+  power of all that stops there): the appliance with what shares its power
+  strip, the last stage of a stop in stages. The search accepts an off-step
+  that fits any of them; with a reactive power in the template, another stop
+  only when its own reactive power is known and agrees. The use keeps the
+  power of its on-step, and a stop in stages ends at its last stage.
+- A reading of the plug taken while the appliance switches (92 W, 26 W half
+  a minute later, then nothing) is no longer read as a stage: the off-step
+  of that use is observed.
+- Reports without a taught signature are unchanged, and so is a template
+  whose plug showed no second stop twice. On the reference installation (a
+  television, 9 days of its plug) nothing else stops with it the same way
+  twice, and the held-out figures are those of before (`docs/design.md`,
+  § 4.16).
+- `tools/benchmark.py --teach`: the template's other stops are listed.
+
 ## 0.29.0
 
 - Review: a new decision `reopen` (`POST /api/review`) for a signature that
