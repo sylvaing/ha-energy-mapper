@@ -30,6 +30,7 @@ import {
   type Tracking,
 } from "./appliances.ts";
 import { energyState, parentList, pickList, preselected, type TrackingListing } from "./takeover.ts";
+import { backEffect, type BackResult, backSignatures, undoMessage } from "./back-to-review.ts";
 import { exampleLines } from "./examples.ts";
 import { sensorChoices, teachingLines, teachState, type TeachingListing } from "./teaching.ts";
 import {
@@ -248,6 +249,8 @@ export class EnergyMapperPanel extends LitElement {
     _takeover: { state: true },
     _teaching: { state: true },
     _teach: { state: true },
+    _back: { state: true },
+    _backDone: { state: true },
     _connected: { state: true },
     _connectedForm: { state: true },
     _selfTest: { state: true },
@@ -335,6 +338,12 @@ export class EnergyMapperPanel extends LitElement {
     error: string | null;
   } | null;
 
+  /** the confirmation open on an appliance card: send one of its signatures
+   * back to review (#128) */
+  declare _back: { key: string; sid: string; busy: boolean; error: string | null } | null;
+  /** the last "Back to review" of this session, while it can be undone */
+  declare _backDone: (BackResult & { busy: boolean; error: string | null }) | null;
+
   private started = false;
   private requestId = 0;
   private infoCache: { key: string; info: LocaleInfo } | null = null;
@@ -384,6 +393,8 @@ export class EnergyMapperPanel extends LitElement {
     this._takeover = null;
     this._teaching = null;
     this._teach = null;
+    this._back = null;
+    this._backDone = null;
     this._connected = null;
     this._connectedForm = null;
     this._selfTest = null;
@@ -634,6 +645,51 @@ export class EnergyMapperPanel extends LitElement {
       if (this._teach) this._teach = { ...this._teach, busy: false, error: this.errorText(err) };
     }
     await Promise.all([this.loadAppliances(), this.loadTeaching(), this.loadTracking()]);
+  }
+
+  /** Send a signature of an appliance back to review (#128), after the
+   * confirmation on the card; the notice offers to undo it. */
+  private async applyBack(): Promise<void> {
+    const form = this._back;
+    if (!form || form.busy || !form.sid) return;
+    this._back = { ...form, busy: true, error: null };
+    try {
+      const done = await this.ws<BackResult>({
+        type: "energy_mapper/back_to_review",
+        appliance: form.key,
+        signature_id: form.sid,
+      });
+      this._back = null;
+      this._notice = null;
+      this._backDone = { ...done, busy: false, error: null };
+    } catch (err) {
+      if (this._back) this._back = { ...this._back, busy: false, error: this.errorText(err) };
+    }
+    await this.reloadAfterBack();
+  }
+
+  /** Undo the last "Back to review": the signature is named again as the
+   * appliance it was, or merged back into the appliance that had it. */
+  private async undoBack(): Promise<void> {
+    const done = this._backDone;
+    if (!done || done.busy) return;
+    this._backDone = { ...done, busy: true, error: null };
+    try {
+      await this.ws(undoMessage(done));
+      this._backDone = null;
+      this._notice = this.t("back_undone", { name: done.name });
+    } catch (err) {
+      if (this._backDone) this._backDone = { ...this._backDone, busy: false, error: this.errorText(err) };
+    }
+    await this.reloadAfterBack();
+  }
+
+  private async reloadAfterBack(): Promise<void> {
+    const registry = this.ws<Registry>({ type: "energy_mapper/signatures" }).then(
+      (r) => (this._registry = r),
+      () => undefined,
+    );
+    await Promise.all([registry, this.loadAppliances(), this.loadReview(), this.loadTracking(), this.loadTeaching()]);
   }
 
   private sensorName(entityId: string): string {
@@ -1080,7 +1136,7 @@ export class EnergyMapperPanel extends LitElement {
     return html`
       ${tab === "today" || tab === "appliances" ? this.renderDayBar(entries, t, tab === "today") : nothing}
       ${this._error ? this.alert("error", this._error, t("error")) : nothing}
-      ${this._notice ? this.alert("success", this._notice) : nothing}
+      ${this._notice ? this.alert("success", this._notice) : nothing} ${this.renderBackDone(t)}
       ${tab === "today"
         ? this.renderToday(entries, t)
         : tab === "appliances"
@@ -1309,10 +1365,10 @@ export class EnergyMapperPanel extends LitElement {
           </button>`
         : html`<div class="appliance-main">${body}</div>`}
       ${this.isAdmin ? this.renderTakeover(c, t) : nothing} ${this.renderTeaching(c, t, info)}
-      ${this.renderExampleLines(c, t, info)}
+      ${this.renderExampleLines(c, t, info)} ${this.isAdmin ? this.renderBack(c, t) : nothing}
       ${this.isAdmin
         ? html`<div class="appliance-actions">
-            ${this.teachAction(c)}
+            ${this.backAction(c, t)} ${this.teachAction(c)}
             <a
               class="appliance-settings"
               href=${SETTINGS_PATH}
@@ -1444,6 +1500,87 @@ export class EnergyMapperPanel extends LitElement {
     return html`<div class="appliance-takeover">
       <div class="takeover-line">${line}</div>
       ${confirm}
+    </div>`;
+  }
+
+  /** "Back to review" next to Settings (administrators), for an appliance
+   * recognised from a signature, while its confirmation is closed (#128). */
+  private backAction(c: ApplianceCard, t: Translate): TemplateResult | typeof nothing {
+    const ids = backSignatures(this._appliances?.appliances.find((a) => a.key === c.key));
+    if (!ids.length || this._back?.key === c.key) return nothing;
+    return this.textButton(
+      t("back_action"),
+      () => (this._back = { key: c.key, sid: ids.length === 1 ? ids[0] : "", busy: false, error: null }),
+      false,
+      "plain",
+      t("back_action_hint"),
+    );
+  }
+
+  /** The confirmation of "Back to review" on an appliance card (#128): the
+   * signature when it has several, and what happens, against a deletion. */
+  private renderBack(c: ApplianceCard, t: Translate): TemplateResult | typeof nothing {
+    const form = this._back?.key === c.key ? this._back : null;
+    if (!form) return nothing;
+    const appliance = this._appliances?.appliances.find((a) => a.key === c.key);
+    const ids = backSignatures(appliance);
+    if (!ids.length) return nothing;
+    const effect = form.sid ? backEffect(appliance, form.sid) : null;
+    const namer = this.namer;
+    const label = (id: string) => {
+      const sig = this._registry?.signatures?.find((r) => r.id === id);
+      return sig ? namer(sig) : id;
+    };
+    const selectId = `back-${c.key}`;
+    return html`<div class="appliance-takeover">
+      <div class="takeover-confirm" role="group" aria-label=${t("back_action")}>
+        ${ids.length > 1
+          ? html`<label class="field" for=${selectId}>
+              <span>${t("back_signature")}</span>
+              <select
+                id=${selectId}
+                class="text-input"
+                .value=${form.sid}
+                ?disabled=${form.busy}
+                @change=${(ev: Event) => {
+                  if (this._back) this._back = { ...this._back, sid: (ev.target as HTMLSelectElement).value, error: null };
+                }}
+              >
+                <option value="" ?selected=${!form.sid}></option>
+                ${ids.map((id) => html`<option value=${id} ?selected=${id === form.sid}>${label(id)}</option>`)}
+              </select>
+            </label>`
+          : nothing}
+        <p>
+          ${effect === "removed"
+            ? t("back_confirm_removed", { name: c.name })
+            : effect === "detached"
+              ? t("back_confirm_detached", { name: c.name })
+              : t("back_confirm_pick", { name: c.name })}
+        </p>
+        <p class="takeover-hint">${t("back_not_delete")}</p>
+        ${form.error ? html`<p class="takeover-error" role="alert">${form.error}</p>` : nothing}
+        <div class="takeover-buttons">
+          ${this.textButton(t("takeover_cancel"), () => (this._back = null), form.busy)}
+          ${this.textButton(t("back_action"), () => void this.applyBack(), form.busy || !effect, "accent")}
+        </div>
+      </div>
+    </div>`;
+  }
+
+  /** The notice of the last "Back to review" of this session, with its Undo. */
+  private renderBackDone(t: Translate): TemplateResult | typeof nothing {
+    const done = this._backDone;
+    if (!done) return nothing;
+    const text = done.removed ? t("back_done_removed", { name: done.name }) : t("back_done_detached", { name: done.name });
+    return html`<div class="back-done">
+      ${this.alert("success", text)}
+      ${done.error ? html`<p class="takeover-error" role="alert">${done.error}</p>` : nothing}
+      <div class="takeover-buttons">
+        ${this.textButton(t("back_dismiss"), () => (this._backDone = null), done.busy)}
+        ${this.isAdmin && this._review ? this.textButton(t("back_show"), () => void this.selectTab("review"), done.busy) : nothing}
+        ${this.textButton(t("takeover_undo"), () => void this.undoBack(), done.busy, "accent")}
+      </div>
     </div>`;
   }
 

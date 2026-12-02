@@ -178,12 +178,13 @@
         },
         "reconfigure": {
           "title": "{name}",
-          "description": "Lié à : {link}. Supprimez l'appareil depuis son menu dans la liste.",
+          "description": "Lié à : {link}. Nommé par erreur ? « Remettre en examen » retire le nom de sa signature et la propose à nouveau. Supprimer l'appareil (depuis son menu dans la liste) signifie « pas intéressé » : sa signature est ignorée et son historique d'énergie est effacé.",
           "menu_options": {
             "rename": "Renommer",
             "link_relay": "Lier à un interrupteur",
             "link_sensor": "Lier à un capteur de puissance (sous-compteur)",
-            "merge": "Fusionner un autre appareil dans celui-ci"
+            "merge": "Fusionner un autre appareil dans celui-ci",
+            "back_to_review": "Remettre en examen (ce n'est pas cet appareil)"
           }
         },
         "rename": {
@@ -219,6 +220,13 @@
           "data": {
             "other": "Appareil"
           }
+        },
+        "back_to_review": {
+          "title": "{name} : remettre en examen",
+          "description": "À utiliser quand la signature n'est finalement pas {name} et que vous ne savez pas encore ce que c'est (lié à : {link}).\n\nLa signature perd son nom et revient dans l'onglet *À examiner* du panneau Energy Mapper, avec ses suggestions et ses utilisations ; vos exemples restent avec elle.\n\n- Si {name} n'a rien d'autre, l'appareil est retiré avec son périphérique et ses capteurs, mais son historique d'énergie est conservé : il revient quand la même signature est nommée à nouveau.\n- Si {name} a d'autres liens (un interrupteur, un capteur de puissance, d'autres signatures), seule cette signature est détachée et {name} reste.\n\nCe n'est pas une suppression : supprimer un appareil signifie « pas intéressé », ce qui ignore sa signature et efface son historique d'énergie.",
+          "data": {
+            "signature": "Signature à remettre en examen"
+          }
         }
       },
       "error": {
@@ -230,7 +238,10 @@
       "abort": {
         "not_loaded": "Energy Mapper ne fonctionne pas : démarrez d'abord le module complémentaire.",
         "nothing_to_merge": "Il n'y a pas d'autre appareil.",
-        "merged": "{other} a été fusionné dans {name}."
+        "merged": "{other} a été fusionné dans {name}.",
+        "no_signature": "Cet appareil n'a pas de signature à remettre en examen.",
+        "back_to_review_removed": "La signature de {name} est de nouveau à examiner. {name} a été retiré ; son historique d'énergie est conservé et revient quand la même signature est nommée à nouveau.",
+        "back_to_review_detached": "La signature est de nouveau à examiner. {name} garde ses autres liens."
       }
     }
   },
@@ -315,7 +326,7 @@
         "step": {
           "confirm": {
             "title": "Remettre {device} dans le tableau de bord Énergie",
-            "description": "L'appareil {name} avait pris en charge le suivi de {device} dans le tableau de bord Énergie. Il a été supprimé, avec sa statistique d'énergie : le tableau de bord Énergie ne compte plus cet appareil. Validez pour remettre {device} comme appareil individuel, à la place de {name}. Rien d'autre n'est modifié ; ignorez ce problème pour laisser le tableau de bord Énergie tel quel."
+            "description": "L'appareil {name} avait pris en charge le suivi de {device} dans le tableau de bord Énergie. Il n'existe plus (supprimé, ou sa signature remise en examen) : le tableau de bord Énergie ne compte plus cet appareil. Validez pour remettre {device} comme appareil individuel, à la place de {name}. Rien d'autre n'est modifié ; ignorez ce problème pour laisser le tableau de bord Énergie tel quel."
           }
         },
         "abort": {
@@ -330,7 +341,7 @@
         "step": {
           "confirm": {
             "title": "Retirer {name} du tableau de bord Énergie",
-            "description": "Energy Mapper avait ajouté l'appareil {name} au tableau de bord Énergie comme appareil individuel. Il a été supprimé, avec sa statistique d'énergie : son entrée dans le tableau de bord Énergie ne compte plus rien. Validez pour retirer cette entrée ; les appareils qui y étaient inclus passent à son parent. Rien d'autre n'est modifié ; ignorez ce problème pour laisser le tableau de bord Énergie tel quel."
+            "description": "Energy Mapper avait ajouté l'appareil {name} au tableau de bord Énergie comme appareil individuel. Il n'existe plus (supprimé, ou sa signature remise en examen) : son entrée dans le tableau de bord Énergie ne compte plus rien. Validez pour retirer cette entrée ; les appareils qui y étaient inclus passent à son parent. Rien d'autre n'est modifié ; ignorez ce problème pour laisser le tableau de bord Énergie tel quel."
           }
         },
         "abort": {

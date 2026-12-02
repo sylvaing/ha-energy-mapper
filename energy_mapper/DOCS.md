@@ -594,7 +594,7 @@ announces itself to Home Assistant through Supervisor discovery.
 | `GET /api/appliances` | The user's appliances: `{"appliances": [...]}` (below) |
 | `PUT /api/appliances` | Replaces them: `{"appliances": [...]}` as stored, or 400 `invalid_appliances` |
 | `GET /api/review` | The signatures to review, waiting and ignored, with their entity suggestions (below) |
-| `POST /api/review` | `{"id", "action": "validate", "wait", "ignore" or "restore", "appliance"?}`: records a decision: `{"signature": {...}}` with its `review_state`; 404 `not_found`, 400 `invalid_review` |
+| `POST /api/review` | `{"id", "action": "validate", "wait", "ignore", "restore" or "reopen" (0.28.0+), "appliance"?}`: records a decision: `{"signature": {...}}` with its `review_state`; 404 `not_found`, 400 `invalid_review` |
 | `POST /api/signatures` | `{"kind": "steady" or "cycling", "band": "short", "medium" or "long", "power_w", "label"}`: the signature of an appliance not seen yet: `{"signature": {...}, "created": true}`; an existing unnamed signature at that power is returned as is (`created: false`); 409 `conflict` when it already belongs to another appliance |
 | `GET /api/teaching` | The learning status of the appliances taught by a sensor (see [Learning from a measured device](#learning-from-a-measured-device)) |
 | `POST /api/teaching` | `{"appliance": <key>}`: the signature learned for it, `{"signature", "created", "learned"}` |
@@ -1051,7 +1051,7 @@ days). Each signature of the registry is in one review state:
 
 | `review_state` | When |
 |---|---|
-| `proposed` | Seen often enough, no decision: shown in the *To review* section |
+| `proposed` | Seen often enough, no decision: shown in the *To review* section. Also a signature sent back to review (below), whatever its number of uses |
 | `waiting` | Put on hold: until its uses reach `review_wait_factor` times the number at the decision, or `review_wait_days` days later |
 | `ignored` | Never proposed again, until restored. Also a signature validated for an appliance that was deleted since |
 | `validated` | Named (a signature source of an appliance), or validated by linking it to a switch or a power sensor of an appliance that still exists |
@@ -1059,8 +1059,8 @@ days). Each signature of the registry is in one review state:
 
 The decision is stored in the registry signature as `review`
 (`{"state": "waiting", "at", "count", "until_count", "until"}`,
-`{"state": "ignored", "at"}` or `{"state": "validated", "at", "appliance"}`)
-and follows its id from night to night. An ignored signature is kept after it
+`{"state": "ignored", "at"}`, `{"state": "validated", "at", "appliance"}` or
+`{"state": "proposed", "at"}`) and follows its id from night to night. An ignored signature is kept after it
 fades out (the 100 most recently ignored), so that the same appliance seen
 again later keeps the decision. `GET /api/review` answers the signatures
 `proposed` (most energy first), `waiting` and `ignored`, each with its
@@ -1094,6 +1094,16 @@ again later keeps the decision. `GET /api/review` answers the signatures
 appliance (`appliance`) the integration created for it: the add-on only
 records the decision, the appliance itself is pushed with
 `PUT /api/appliances`.
+
+**Back to review** (add-on 0.28.0, integration 0.24.0): `"action": "reopen"`
+is the decision of a signature that was named by mistake. The integration
+stops declaring it (its `label` is cleared by `PUT /api/appliances`), then
+sends `reopen`: the signature is `proposed` again, even when it was not seen
+often enough to be proposed on its own, until another decision (validate,
+wait, ignore, or restore, which goes back to the rule of the number of
+uses). Unlike a deleted appliance, it is not `ignored`. What happens to the
+appliance and to its energy history is the integration's business (see the
+README, *Appliances in Home Assistant*).
 
 ### Entity suggestions
 

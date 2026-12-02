@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.28.0
+
+- Review: a new decision `reopen` (`POST /api/review`) for a signature that
+  was named by mistake and goes **back to review** (#128, integration
+  0.24.0: *Back to review* on an appliance). Once its appliance no longer
+  declares it, the signature is `proposed` again, whatever its number of
+  uses, instead of `ignored` as after a deleted appliance; it stays so until
+  another decision. Nothing else changes: reports and registry are the same.
+
 ## 0.27.0
 
 - Multi-phase appliances (#26): cycles whose low phases the curve does not

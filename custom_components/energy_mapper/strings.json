@@ -178,12 +178,13 @@
         },
         "reconfigure": {
           "title": "{name}",
-          "description": "Linked to: {link}. Delete the appliance from its menu in the list.",
+          "description": "Linked to: {link}. Named by mistake? \"Back to review\" un-names its signature and proposes it again. Deleting the appliance (from its menu in the list) means \"not interested\": its signature is ignored and its energy history is cleared.",
           "menu_options": {
             "rename": "Rename",
             "link_relay": "Link to a switch",
             "link_sensor": "Link to a power sensor (sub-meter)",
-            "merge": "Merge another appliance into this one"
+            "merge": "Merge another appliance into this one",
+            "back_to_review": "Back to review (it is not this appliance)"
           }
         },
         "rename": {
@@ -219,6 +220,13 @@
           "data": {
             "other": "Appliance"
           }
+        },
+        "back_to_review": {
+          "title": "{name}: back to review",
+          "description": "Use this when the signature is not {name} after all and you do not know yet what it is (linked to: {link}).\n\nThe signature loses its name and comes back in the *To review* tab of the Energy Mapper panel, with its suggestions and its uses; your examples stay with it.\n\n- If {name} has nothing else, the appliance is removed with its device and sensors, but its energy history is kept: naming the same signature again gets it back.\n- If {name} has other links (a switch, a power sensor, other signatures), only this signature is detached and {name} stays.\n\nThis is not a deletion: deleting an appliance means \"not interested\", which ignores its signature and clears its energy history.",
+          "data": {
+            "signature": "Signature to send back to review"
+          }
         }
       },
       "error": {
@@ -230,7 +238,10 @@
       "abort": {
         "not_loaded": "Energy Mapper is not running: start the add-on first.",
         "nothing_to_merge": "There is no other appliance.",
-        "merged": "{other} was merged into {name}."
+        "merged": "{other} was merged into {name}.",
+        "no_signature": "This appliance has no signature to send back to review.",
+        "back_to_review_removed": "The signature of {name} is back in the review. {name} was removed; its energy history is kept and comes back when the same signature is named again.",
+        "back_to_review_detached": "The signature is back in the review. {name} keeps its other links."
       }
     }
   },
@@ -315,7 +326,7 @@
         "step": {
           "confirm": {
             "title": "Restore {device} in the Energy dashboard",
-            "description": "The appliance {name} had taken over the tracking of {device} in the Energy dashboard. It was deleted, and its energy statistic with it, so the Energy dashboard no longer counts this device. Submit to put {device} back as an individual device, where {name} was. Nothing else is changed; ignore this issue to leave the Energy dashboard as it is."
+            "description": "The appliance {name} had taken over the tracking of {device} in the Energy dashboard. It no longer exists (deleted, or its signature sent back to review), so the Energy dashboard no longer counts this device. Submit to put {device} back as an individual device, where {name} was. Nothing else is changed; ignore this issue to leave the Energy dashboard as it is."
           }
         },
         "abort": {
@@ -330,7 +341,7 @@
         "step": {
           "confirm": {
             "title": "Remove {name} from the Energy dashboard",
-            "description": "Energy Mapper had added the appliance {name} to the Energy dashboard as an individual device. It was deleted, and its energy statistic with it, so its entry in the Energy dashboard counts nothing any more. Submit to remove that entry; the devices nested in it move to its parent. Nothing else is changed; ignore this issue to leave the Energy dashboard as it is."
+            "description": "Energy Mapper had added the appliance {name} to the Energy dashboard as an individual device. It no longer exists (deleted, or its signature sent back to review), so its entry in the Energy dashboard counts nothing any more. Submit to remove that entry; the devices nested in it move to its parent. Nothing else is changed; ignore this issue to leave the Energy dashboard as it is."
           }
         },
         "abort": {

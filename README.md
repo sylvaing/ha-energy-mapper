@@ -338,7 +338,9 @@ now, below). The tab and the day are kept in the address, so a view can be bookm
   daily energy over the last 7 days as small bars, from the appliance's energy statistics.
   *7 days* and *30 days* sum those statistics instead. Select a card to see that appliance
   highlighted on *Today*; administrators have a *Settings* link to the integration page, where
-  an appliance is renamed, linked or merged. Below, collapsed under **All signatures**, the
+  an appliance is renamed, linked or merged, and, on an appliance recognised in the curve,
+  *Back to review* when it was named by mistake (see
+  [Appliances in Home Assistant](#appliances-in-home-assistant)). Below, collapsed under **All signatures**, the
   signature registry and the switched loads (the power learned from the curve, the number of
   days seen, and *Inverted* when the appliance runs while its switch is off).
 - **Signatures** (under *All signatures*): the appliances recognised across days, most frequent first: steady or
@@ -419,8 +421,19 @@ you validate**. From the integration page you can:
   signatures of one machine, or a signature that is in fact a switched load): their energy is
   added from then on, the other one's past hours are added to this one's statistic, and the
   other one is deleted;
+- send it **back to review** (its menu → *Reconfigure* → *Back to review*, or *Back to review*
+  on its card of the panel's *Appliances* tab; integration 0.24.0), when you named a signature
+  and it turns out not to be that appliance, without knowing yet what it is: the signature
+  loses its name and is proposed again in *To review*, with its suggested entities, its uses
+  and the examples you gave it. An appliance that had nothing else is removed (device and
+  sensors), but **its energy history is kept**: naming the same signature again, whatever the
+  name, gets it back with its past energy. An appliance that also has a switch, a power sensor
+  or other signatures only loses that signature; the energy of its stored days is counted
+  again without it. The panel offers *Undo* right after. If the appliance was in the Energy
+  dashboard, Home Assistant's *Repairs* offers to put the dashboard back as it was;
 - **delete** it: its device, entities and statistic are removed. A signature loses its name
-  and is no longer proposed; a switch is excluded (see the options) so it does not come back.
+  and is no longer proposed (deleting means "not interested": use *Back to review* when you
+  only named it wrong); a switch is excluded (see the options) so it does not come back.
 
 The appliances are kept in Home Assistant (and its backups) and sent to the add-on after each
 change; a reinstalled integration takes back those the add-on holds.
@@ -1054,7 +1067,9 @@ dans l'adresse : une vue peut être mise en favori.
   en petites barres, d'après les statistiques d'énergie de l'appareil. *7 jours* et *30 jours*
   font la somme de ces statistiques. Choisissez une carte pour voir l'appareil mis en évidence
   dans *Ma journée* ; les administrateurs ont un lien *Réglages* vers la page de
-  l'intégration, où l'on renomme, relie ou fusionne un appareil. Dessous, repliés sous
+  l'intégration, où l'on renomme, relie ou fusionne un appareil, et, sur un appareil reconnu
+  dans la courbe, *Remettre en examen* quand il a été nommé par erreur (voir
+  [Les appareils dans Home Assistant](#les-appareils-dans-home-assistant)). Dessous, repliés sous
   **Toutes les signatures**, le registre des signatures et les appareils pilotés (la puissance
   apprise sur la courbe, le nombre de jours vus, et *Inversé* quand l'appareil fonctionne
   interrupteur éteint).
@@ -1144,9 +1159,22 @@ pour les **appareils pilotés** (dès que leur puissance a été apprise) et, de
   signatures d'une même machine, ou une signature qui est en fait un appareil piloté) : leurs
   énergies s'additionnent ensuite, les heures passées de l'autre sont ajoutées à la
   statistique de celui-ci, et l'autre est supprimé ;
+- le **remettre en examen** (son menu → *Reconfigurer* → *Remettre en examen*, ou *Remettre en
+  examen* sur sa carte dans l'onglet *Appareils* du panneau ; intégration 0.24.0), quand vous
+  avez nommé une signature et que ce n'est finalement pas cet appareil, sans savoir encore ce
+  que c'est : la signature perd son nom et est proposée à nouveau dans *À examiner*, avec ses
+  entités suggérées, ses utilisations et les exemples que vous lui avez donnés. Un appareil
+  qui n'avait rien d'autre est retiré (appareil et capteurs), mais **son historique d'énergie
+  est conservé** : nommer à nouveau la même signature, quel que soit le nom, le retrouve avec
+  son énergie passée. Un appareil qui a aussi un interrupteur, un capteur de puissance ou
+  d'autres signatures ne perd que cette signature ; l'énergie de ses jours conservés est
+  recomptée sans elle. Le panneau propose *Rétablir* juste après. Si l'appareil était dans le
+  tableau de bord Énergie, les *Réparations* de Home Assistant proposent de remettre le
+  tableau comme avant ;
 - le **supprimer** : son appareil, ses entités et sa statistique disparaissent. Une signature
-  perd son nom et n'est plus proposée ; un interrupteur est exclu (voir les options) pour ne
-  pas revenir.
+  perd son nom et n'est plus proposée (supprimer signifie « pas intéressé » : utilisez
+  *Remettre en examen* quand le nom était simplement faux) ; un interrupteur est exclu (voir
+  les options) pour ne pas revenir.
 
 Les appareils sont gardés dans Home Assistant (et ses sauvegardes) et envoyés à l'add-on
 après chaque changement ; une intégration réinstallée reprend ceux que l'add-on connaît.
