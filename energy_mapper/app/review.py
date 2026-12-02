@@ -16,15 +16,19 @@ A signature of the registry is in one of these review states:
   number of uses reached ``wait_factor`` times the number at the decision, or
   ``wait_days`` days later;
 - ``proposed``: mature (at least ``min_uses`` uses on ``min_days`` different
-  days) and not decided: shown in the "To review" section of the panel;
+  days) and not decided: shown in the "To review" section of the panel. Also
+  a signature the user sent **back to review** (#128, the ``reopen``
+  decision: it was named by mistake), whatever its number of uses, until
+  another decision;
 - ``immature``: not seen enough yet.
 
 The decision is stored in the registry signature as ``review``:
 ``{"state": "waiting", "at", "count", "until_count", "until"}``,
-``{"state": "ignored", "at"}`` or ``{"state": "validated", "at",
-"appliance"}``. The registry carries it from night to night with the
-signature's id (``registry.update``). Everything here is pure: the caller
-passes ``now`` and the keys of the declared appliances.
+``{"state": "ignored", "at"}``, ``{"state": "validated", "at",
+"appliance"}`` or ``{"state": "proposed", "at"}`` (sent back to review).
+The registry carries it from night to night with the signature's id
+(``registry.update``). Everything here is pure: the caller passes ``now``
+and the keys of the declared appliances.
 """
 
 from __future__ import annotations
@@ -34,7 +38,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 DAY_S = 86400.0
-ACTIONS = ("validate", "wait", "ignore", "restore")
+ACTIONS = ("validate", "wait", "ignore", "restore", "reopen")
 # states listed by GET /api/review
 LISTED = ("proposed", "waiting", "ignored")
 
@@ -74,6 +78,8 @@ def state(sig: Mapping, now: float, criteria: Criteria, appliances: Iterable[str
         return "validated" if review.get("appliance") in set(appliances) else "ignored"
     if decided == "ignored":
         return "ignored"
+    if decided == "proposed":
+        return "proposed"  # sent back to review (#128), mature or not
     if decided == "waiting":
         more = (sig.get("count") or 0) >= (review.get("until_count") or 0)
         late = now >= float(review.get("until") or 0)
@@ -88,6 +94,9 @@ def decide(sig: dict, action: str, now: float, criteria: Criteria, appliance: st
         sig.pop("review", None)
     elif action == "ignore":
         sig["review"] = {"state": "ignored", "at": now}
+    elif action == "reopen":
+        # back to review (#128): un-named by the user, to be identified again
+        sig["review"] = {"state": "proposed", "at": now}
     elif action == "wait":
         count = int(sig.get("count") or 0)
         sig["review"] = {

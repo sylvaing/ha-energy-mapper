@@ -52,7 +52,7 @@ async def test_relays_what_the_user_did(
     aioclient_mock: AiohttpClientMocker,
     entry: MockConfigEntry,
 ) -> None:
-    mock_addon(aioclient_mock, two_days(), reg(), health={**HEALTH, "version": "0.28.0"})
+    mock_addon(aioclient_mock, two_days(), reg(), health={**HEALTH, "version": "0.29.0"})
     answer = {"session": SESSION, "guided": use(said_off=1000.0, until=1030.0, wait_s=40.0)}
     aioclient_mock.post(GUIDED, json=answer)
     await setup(hass, entry)
@@ -95,7 +95,7 @@ async def test_errors_of_the_addon(
     aioclient_mock: AiohttpClientMocker,
     entry: MockConfigEntry,
 ) -> None:
-    mock_addon(aioclient_mock, two_days(), reg(), health={**HEALTH, "version": "0.28.0"})
+    mock_addon(aioclient_mock, two_days(), reg(), health={**HEALTH, "version": "0.29.0"})
     await setup(hass, entry)
     client = await hass_ws_client(hass)
     for status, body, code in (
@@ -121,13 +121,13 @@ async def test_addon_too_old(
     aioclient_mock: AiohttpClientMocker,
     entry: MockConfigEntry,
 ) -> None:
-    mock_addon(aioclient_mock, two_days(), reg(), health={**HEALTH, "version": "0.27.0"})
+    mock_addon(aioclient_mock, two_days(), reg(), health={**HEALTH, "version": "0.28.0"})
     aioclient_mock.post(GUIDED, json={"session": SESSION, "guided": None})
     await setup(hass, entry)
     client = await hass_ws_client(hass)
     got = await _call(client, action="arm", session=SESSION, name="Toaster")
     assert got["error"]["code"] == "addon_too_old"
-    assert "0.28.0" in got["error"]["message"]
+    assert "0.29.0" in got["error"]["message"]
     assert posted(aioclient_mock) == []  # not even asked
 
 

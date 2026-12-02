@@ -18,7 +18,7 @@ POST /api/signatures          {"kind", "band", "power_w", "label"}: the signatur
 GET  /api/review              {"criteria", "now", "counts", "signatures", "suggest"}: the
                               signatures to review, waiting and ignored (review.py), with
                               their entity "suggestions" (suggest.py)
-POST /api/review              {"id", "action": validate|wait|ignore|restore, "appliance"?}:
+POST /api/review              {"id", "action": validate|wait|ignore|restore|reopen, "appliance"?}:
                               {"signature": <with its review_state>}
 GET  /api/teaching            {"teachers": [...]}: the learning status of each appliance
                               taught by a measured device (teaching.py, #14)

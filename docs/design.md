@@ -1200,7 +1200,7 @@ flowchart LR
    changes, and `rerank(now)` for running events.
 5. **Replay** (`live.replay`) streams a stored day (the raw histories of `analyze`) reading
    by reading through the whole pipeline, with the night's meter interval by default.
-6. **The stop of a guided use** (`guided.find_stop`, #129, add-on 0.28.0+). The pairing of
+6. **The stop of a guided use** (`guided.find_stop`, #129, add-on 0.29.0+). The pairing of
    3 is the right rule for a feed nobody helps; it never closes the event of an appliance
    whose stop is not one confirmed step of its size. For the one event the guided mode
    follows (`LiveDetector.guide`), more is known: the level before its switch-on (the
@@ -2471,14 +2471,14 @@ JSON in and out; request bodies are limited to 64 KB (413 above).
 | `GET /api/appliances` | `200 {"appliances": [...]}`: the user's appliances (§ 8.2) |
 | `PUT /api/appliances` | Replaces them: `200 {"appliances": <as stored>}`; `400 {"error": "invalid_appliances" \| "invalid_json", "message"}` |
 | `GET /api/review` | `200 {"criteria": {min_uses, min_days, wait_days, wait_factor}, "now", "counts": {proposed, waiting, ignored, validated}, "signatures": [...], "suggest": {computed_at, days, candidates, attribute_candidates, min_score, unrecorded_domains, unrecorded_entities}}`: the registry signatures `proposed` (most weighted energy first), `waiting` and `ignored`, each with its `review_state` (§ 8.3) and, when some entity matches, its `suggestions` (§ 8.4) |
-| `POST /api/review` | `{"id", "action": "validate" \| "wait" \| "ignore" \| "restore", "appliance"?}`: `200 {"signature"}` with its `review_state`; `404 not_found`; `400 invalid_review` (`validate` needs `appliance`) |
+| `POST /api/review` | `{"id", "action": "validate" \| "wait" \| "ignore" \| "restore" \| "reopen" (0.29.0+, back to review, § 8.3), "appliance"?}`: `200 {"signature"}` with its `review_state`; `404 not_found`; `400 invalid_review` (`validate` needs `appliance`) |
 | `POST /api/signatures` | `{"kind", "band", "power_w", "label"}`: the signature of an appliance not seen yet: `200 {"signature", "created"}` (an existing unnamed signature at that power is returned, `created: false`); `409 {"error": "conflict", "message", "id"}` when that signature belongs to another appliance; `400 invalid_signature` |
 | `GET /api/teaching` | `200 {"teachers": [...]}`: per appliance with a teacher, `{key, name, entity_id, since, days, first_day, last_day, uses, energy_kwh, learned, signature: {id, kind, band, power_w, label, in_registry, linked}, conflict: {id, appliance} \| null, evaluation, per_day}` (§ 8.6) A small appliance (add-on 0.22.0+, § 8.6) adds `small`: `{state: learning / ready / unreliable / unseen, template, observed, seen, evaluated_days, evaluation, bar: {min_uses, recall, precision}}`, and its `evaluation` (also `covered`, `inside_kwh`, `outside_kwh`, `inside_ratio`, `outside_ratio`) is that of the rehearsals. |
 | `POST /api/teaching` | `{"appliance": <key>}`: `200 {"signature", "created", "learned", "programs"}` (`programs`, 0.14.0+: the other programmes' signatures of a connected appliance, `[{signature, created}]`); `404 not_found` (no appliance with a teacher), `422 not_learned` / `not_recognisable`, `409 conflict` (`id`), `400 invalid_teaching` `422 not_validated` (0.22.0+): a small appliance whose rehearsals do not pass the bar. |
 | `GET /api/self_test` | `200 {"enabled", "devices_per_night", "window_days", "min_uses", "last_day", "devices": [...]}`: per tested device `{entity_id, name, appliance, state, tests, nights, first_day, last_day, uses, found, detections, correct, recall, precision, truth_kwh, detected_kwh, energy_ratio, rate, trend, learned, signature, history}` (§ 8.7) |
 | `GET /api/live?since=<seq>&wait=<s>` | The live view's long-poll (§ 8.8): `200 {"seq", "session", "available": true, "reset", "history_s", "threshold_w", "night_threshold_w", "time_zone", "curve", "events", "now"}`, or `200 {"seq", "available": false, "reason", "error"?, "retry_at"?}`; `400 invalid_query` |
 | `GET /api/live/stats` | `200` the live view's state, counters and timings (§ 8.8); does not start it |
-| `POST /api/live/guided` | The guided mode tells what the user did (§ 8.8, add-on 0.28.0+): body `{"action": "arm" \| "on" \| "reject" \| "off" \| "stop" \| "end", "session", "event_id"?, "name"?, "t_off"?, "outcome"?}`; `200 {"session", "guided": <the use> \| null}`; `400 invalid_guided` / `invalid_json`, `404 not_found` (not a switch-on the session holds), `409 session_ended`, `422 invalid_stop`. Does not start the view |
+| `POST /api/live/guided` | The guided mode tells what the user did (§ 8.8, add-on 0.29.0+): body `{"action": "arm" \| "on" \| "reject" \| "off" \| "stop" \| "end", "session", "event_id"?, "name"?, "t_off"?, "outcome"?}`; `200 {"session", "guided": <the use> \| null}`; `400 invalid_guided` / `invalid_json`, `404 not_found` (not a switch-on the session holds), `409 session_ended`, `422 invalid_stop`. Does not start the view |
 | `GET /api/live/event?id=<id>&session=<session>` | `200 {"session", "event"}`: one event of the running live session, to label it (§ 8.9); `404 not_found` (cancelled, or pruned 15 min after it ended), `409 session_ended` (another session, or none running), `400 invalid_query`. Does not start the view |
 | `GET /api/examples` | `200 {"last_day", "appliances": [...]}`: per appliance with labelled examples, what the analysed days found of them: `{key, name, measured, total, found, other, pending, signature, link, replace, conflict, disagreement, examples}` (§ 8.9) |
 
@@ -2495,7 +2495,7 @@ Other paths answer `404 {"error": "not_found"}`, other methods on known paths
 
 Registered once in `async_setup`. Every command needs an authenticated user; `analyze` needs an
 administrator. Except `status`, `day_stats`, `appliances`, `tracking`, `take_over`, `undo_take_over`, `teaching`, `teach`,
-`stop_teaching`, `connected_devices`, `self_test`, `live/subscribe` and `live/label`, each command relays one add-on request and returns its JSON unchanged (`live/guided` is such a relay).
+`stop_teaching`, `connected_devices`, `self_test`, `back_to_review`, `live/subscribe` and `live/label`, each command relays one add-on request and returns its JSON unchanged (`live/guided` is such a relay).
 
 | Command | Parameters | Result |
 |---|---|---|
@@ -2511,6 +2511,7 @@ administrator. Except `status`, `day_stats`, `appliances`, `tracking`, `take_ove
 | `energy_mapper/validate` | `signature_id`, `name`, `entity_id`?, `on_states`? (at most 20) | Creates the appliance (§ 8.3, § 8.4): `{"appliance": {"key", "name", "sources"}}`; admin only |
 | `energy_mapper/merge_signature` | `signature_id`, `appliance` (its key) | Adds the signature as a source of that appliance (§ 8.4): `{"appliance": {"key", "name", "sources"}}`; admin only |
 | `energy_mapper/wait`, `energy_mapper/ignore`, `energy_mapper/restore` | `signature_id` | `POST /api/review`: `{"signature"}`; admin only |
+| `energy_mapper/back_to_review` | `appliance` (its key), `signature_id`? (needed when it has several signatures) | Un-names that signature and proposes it again (§ 8.3, *Back to review*): `{"signature_id", "key", "name", "removed"}`; `not_found` (no such appliance or signature source); admin only |
 | `energy_mapper/tracking` | – | `{"devices": [{"stat_consumption", "name", "included_in_stat"}], "appliances": [{"key", "statistic_id", "in_dashboard", "taken_over": {"stat_consumption", "name"} \| null, "suggested": [{"stat_consumption", "reason"}], "addable", "added"}]}` (§ 8.5; `addable`/`added` integration 0.21.0+); answered by the integration alone; admin only. Integration 0.8.0+ |
 | `energy_mapper/take_over` | `appliance` (key), `stat_consumption` | Replaces that individual device of the Energy dashboard by the appliance's statistic (§ 8.5): `{"key", "statistic_id", "replaced"}`; admin only |
 | `energy_mapper/undo_take_over` | `appliance` (key) | Puts the replaced device back: `{"key", "restored"}`; admin only |
@@ -2522,7 +2523,7 @@ administrator. Except `status`, `day_stats`, `appliances`, `tracking`, `take_ove
 | `energy_mapper/connected_devices` | – | The devices that can teach from their state (#79): `{"supported", "devices": [{"device_id", "name", "appliance", "entities": [{"entity_id", "name", "role", "options", "unit", "recorded", "appliance"}], "proposal": {"entity_id", "on_states", "phase_entity", "energy_entity", "program_entity", "power_entity"}}]}`; answered by the integration alone; admin only. Integration 0.12.0+ |
 | `energy_mapper/self_test` | – | `GET /api/self_test` and `"supported"` (false for an add-on before 0.11.0: `{"supported": false, "enabled": false, "devices": []}`), for every user (§ 8.7). Integration 0.9.0+ |
 | `energy_mapper/live/subscribe` | – | A **subscription** (§ 8.8), for every user, read-only: the result, then `snapshot`, `update` and `status` event messages until `unsubscribe_events`. Integration 0.10.0+ |
-| `energy_mapper/live/guided` | `action` (`arm`, `on`, `reject`, `off`, `stop`, `end`), `session`, `event_id`?, `name`?, `t_off`?, `outcome`? | Relays `POST /api/live/guided` (§ 8.8): `{"session", "guided"}`; admin only. `addon_too_old` before add-on 0.28.0 (from the health's version, or the add-on's bare 404), else the add-on's codes (`not_found`, `session_ended`, `invalid_stop`). Integration 0.24.0+ |
+| `energy_mapper/live/guided` | `action` (`arm`, `on`, `reject`, `off`, `stop`, `end`), `session`, `event_id`?, `name`?, `t_off`?, `outcome`? | Relays `POST /api/live/guided` (§ 8.8): `{"session", "guided"}`; admin only. `addon_too_old` before add-on 0.29.0 (from the health's version, or the add-on's bare 404), else the add-on's codes (`not_found`, `session_ended`, `invalid_stop`). Integration 0.25.0+ |
 | `energy_mapper/live/label` | `target`, the use (`event_id` + `session`, and/or `t_on`, `t_off`, `power_w`), `source`, and per target `signature_id`, `appliance`, `name`, `track`, `entity_id`, `on_states` | Labels a live event (§ 8.9): `{"effect", "appliance", "signature", "example", "open", "confirmed", "other_appliance"}`; admin only. Integration 0.10.0+ |
 
 The review commands take `signature_id` (`id` is the websocket message's own id).
@@ -2692,7 +2693,8 @@ entry's update listener (`async_subentries_changed`):
 | Rename | *Reconfigure → Rename* | Title; device name, statistic metadata name (empty import), add-on label or switched-load name follow. Entity ids (registry), unique ids, key and statistic id do not change |
 | Change the link | *Reconfigure → Link to a switch / a power sensor* | Sources replaced. Same statistic: the past hours stay, new hours come from the new source (a re-analysed past day uses the new source). A relay no appliance uses any more is excluded; a signature loses its label at the push. A sub-meter-only appliance keeps its device and statistic history; its sensors are removed and no hours are imported |
 | Merge | *Reconfigure → Merge another appliance into this one* | Under the synchronisation lock: every hour of the other appliance's statistic is added to this one's (read from the recorder, so the whole history, not only the retained days; sums recomputed), its sources join this one's, then its subentry is removed (device, entities, statistic). Merging is a union of sources, not a merge of registry clusters: two clusters at different powers would split again at the next nightly re-clustering |
-| Delete | Home Assistant's own *Delete* on the subentry | Home Assistant removes the device and entities; the listener clears the statistic, excludes the relays no appliance uses any more (`excluded_switched_loads`, removed from the manual `switched_loads`), the push clears the labels. No comeback: discovery skips excluded relays and labels with `appliance` |
+| Back to review (#128) | *Reconfigure → Back to review* (offered when the appliance has a signature source; a picker when it has several), or *Back to review* on the appliance's card of the panel | The signature was named by mistake: it is un-named and `proposed` again, never `ignored` (§ 8.3, *Back to review*). A signature-only appliance is removed, **its statistic kept** for the signature's next validation; an appliance with other sources only loses that one |
+| Delete | Home Assistant's own *Delete* on the subentry | "Not interested". Home Assistant removes the device and entities; the listener clears the statistic, excludes the relays no appliance uses any more (`excluded_switched_loads`, removed from the manual `switched_loads`), the push clears the labels and its signatures become `ignored`. No comeback: discovery skips excluded relays and labels with `appliance` |
 
 **Exclusions** (`excluded_switched_loads`, a setting, #33): the add-on does not
 measure an Energy dashboard estimate driven by an excluded switch as a switched load (it is
@@ -2722,8 +2724,11 @@ asked (`review.py`), from the registry and the keys of the appliances the integr
 | `validated` | The signature has a `label`/`appliance` (signature source of an appliance), or its decision is `validated` for an appliance key the add-on currently holds |
 | `ignored` | Decision `ignored`, or `validated` for an appliance that no longer exists (deleting an appliance means "not interested"; restoring brings it back) |
 | `waiting` | Decision `waiting` and neither `count ≥ until_count` (`ceil(count × wait_factor)`, at least one more) nor `now ≥ until` (`wait_days` later) |
-| `proposed` | Mature: `count ≥ min_uses` and `days_seen ≥ min_days` (raw counts over the stored summaries) |
+| `proposed` | Decision `proposed` (sent **back to review**, #128, whatever its counts, until another decision), or no decision in force and mature: `count ≥ min_uses` and `days_seen ≥ min_days` (raw counts over the stored summaries) |
 | `immature` | Otherwise |
+
+The rules are tried in this order: a label wins over any decision, then `validated`,
+`ignored`, `proposed`, `waiting`, and maturity last.
 
 The thresholds are settings (`review_min_uses` 5, `review_min_days` 3, `review_wait_days` 14,
 `review_wait_factor` 2, § 9); a wait stores its own `until_count` and `until`, so changing the
@@ -2758,6 +2763,70 @@ A signature or an entity already used by an appliance is refused (`already_linke
 done from the appliance's own flow). The integration then pushes the appliances at once
 (`PUT /api/appliances`) and records `validate` with the new key (`POST /api/review`), so the
 add-on knows the appliance before the decision names it.
+
+**Back to review** (#128; `energy_mapper/back_to_review`, the subentry flow's
+*Back to review*, both `EnergyMapperCoordinator.async_back_to_review`). The user named a
+signature, then sees it is not that appliance, without knowing yet what it is. Renaming would
+need an invented name and keeps the signature out of the review; deleting means "not
+interested" (statistic cleared, signature `ignored`). This action only takes the name back:
+
+1. *The signature* stops being a source of the appliance; the push clears its
+   `label`/`appliance`, and the decision `reopen` (`POST /api/review`, add-on 0.29.0+) stores
+   `review: {"state": "proposed", "at"}`: it is listed in *To review* again with its
+   suggestions and uses, **even when it is not mature** (an expected signature, a signature
+   named from one live use), until another decision. An older add-on gets `restore` instead
+   (proposed once mature). An add-on that cannot be reached is told at the next
+   synchronisation (`reopen` pending in the record below).
+2. *The appliance*, decided by what else it has:
+
+   | Appliance | Effect |
+   |---|---|
+   | Nothing else (that signature only, no teacher) | The subentry is removed, so its device and entities too. **Its statistic is kept**: not cleared, renamed to a provisional `~<power> W (<signature id>)` so that it no longer carries the wrong name in the statistic pickers |
+   | Other sources (a relay, a sub-meter, other signatures) or a teacher | Only that source is removed. Name, key, device and statistic stay; the stored days are imported again (`_reimport`, as after a merge, § 8.4) so that the statistic no longer counts the signature for them. Older hours keep what was imported |
+
+3. *What is kept for the next validation* ("parked", in the integration's store, so in Home
+   Assistant's backups): `parked`: signature id → `{key, name, removed, statistic_id?,
+   examples, at, reopen?}`. `examples` are the labelled examples (§ 8.9) of a removed
+   appliance, or, for an appliance that stays, those made for that signature (`signature_id`);
+   the others stay with the appliance. A parked statistic is exempt from the two places that
+   clear the statistics of appliances that no longer exist (the update listener and the
+   synchronisation).
+4. *Validated again* (the same registry id):
+   - as a new appliance from the signature (`async_validate`): the appliance gets the parked
+     **key and statistic id** back when they are free (else new ones), and the parked
+     examples; its statistic is the kept one, renamed to the new name, and the stored days are
+     imported again, which fills the days analysed meanwhile. Same key: the take-over or
+     addition records of the Energy dashboard (§ 8.5) apply again and their Repairs issues are
+     deleted;
+   - as a part of an existing appliance (`async_merge_signature`): the parked examples join
+     that appliance's, and the kept history is added hour by hour to its statistic
+     (`statistics.async_merge`, as a merge of appliances) before the kept statistic is
+     cleared; the stored days are then imported again as for any merged signature;
+   - linked to a switch or a power sensor: the examples follow; the kept statistic is cleared
+     (the new appliance is measured, its energy is not the signature's).
+5. *Dropped*, statistic cleared: when the user ignores the signature in the review, when the
+   signature is no longer in the registry (it faded out: an unnamed signature is forgotten
+   under 1 % of weight, § 5), or when an appliance took it as a source by another way. A
+   parked signature is never linked again automatically by the labelled examples of an
+   appliance (§ 8.9, `link`): only the user names it again.
+6. *Energy dashboard* (§ 8.5): a removed appliance that had taken over a device, or that the
+   panel had added, raises the same fixable Repairs issue as a deletion
+   (`takeover_removed_<key>`, `added_removed_<key>`): its entry would no longer be fed.
+   Nothing is changed without the user's confirmation; an appliance that stays keeps its
+   entry.
+7. *Panel*: *Back to review* in the actions of an appliance card that has a signature source
+   (administrators; `frontend/src/back-to-review.ts`, unit tested). The confirmation in the
+   card says what will happen (removed with its history kept, or detached) and how it differs
+   from a deletion; with several signatures it asks which one. Then a notice with **Undo**
+   for the session (`validate` with the former name, or `merge_signature` into the appliance
+   that stayed: the paths of point 4, so the history, key and examples come back), *Open To
+   review* and *Close*.
+
+Why the statistic is kept under its own id rather than copied or exported: the id of a
+signature appliance already derives from the signature id, so the next appliance named from
+the same signature is the same series for the Energy dashboard and the statistic graphs, and
+nothing has to be moved twice. What is not undone: the entity ids of a removed appliance are
+new ones made from the new name.
 
 **Repairs: one notice only.** After each synchronisation (every 5 minutes) and after each
 decision, the integration reads `GET /api/review` and keeps a single non-fixable issue
@@ -3095,8 +3164,9 @@ nothing). The records live in the integration's store (`takeovers`: appliance ke
 `{statistic_id, replaced, children, name, at}`), in Home Assistant's backups. A new take-over
 overwrites a stale record of the same appliance.
 
-**Deleted appliance**: deleting (or merging away) an appliance clears its statistic. When it
-had taken over a device, a fixable Repairs issue `takeover_removed_<key>` (warning; recreated
+**Deleted appliance**: deleting (or merging away) an appliance clears its statistic; sending
+its only signature back to review (§ 8.3) removes it too, its statistic kept but no longer
+fed. When it had taken over a device, a fixable Repairs issue `takeover_removed_<key>` (warning; recreated
 at start-up, issues not being persistent) explains it; its fix flow (`repairs.py`) confirms,
 then runs the undo. Ignoring it leaves the dashboard as it is.
 
@@ -3133,8 +3203,9 @@ statistic can also be **appended** as a new individual device:
   appliance key → `{statistic_id, included_in_stat, name, at}`); *Remove* is offered only for
   these (`added` in the listing), never for an entry added by hand. A take-over of the same
   appliance clears its record, and the other way round.
-- *Deleted appliance*: a fixable Repairs issue `added_removed_<key>` (recreated at start-up);
-  its fix runs `remove` (the entry would point to a cleared statistic).
+- *Deleted appliance* (or removed by *Back to review*, § 8.3): a fixable Repairs issue
+  `added_removed_<key>` (recreated at start-up); its fix runs `remove` (the entry would point
+  to a cleared statistic, or to one that is no longer fed).
 - *Panel*: for an appliance with no suggestion, "Not in the Energy dashboard" with *Add to the
   Energy dashboard* (primary) and *Take over tracking* (when there are devices to pick). The
   confirmation in the card has the optional parent picker (none by default) and the
@@ -3466,7 +3537,7 @@ empty lists. Events leave the detector (and the service) 15 minutes after they e
 | Start fails (Home Assistant down, no grid meter) | `error` (`ha_error`, `no_grid`, `internal`), retried by the next request after 30 s |
 | `live_view: false` | `disabled`: nothing starts |
 
-**Guided requests** (`LiveService.guided`, `POST /api/live/guided`, #129, add-on 0.28.0+).
+**Guided requests** (`LiveService.guided`, `POST /api/live/guided`, #129, add-on 0.29.0+).
 The panel's guided mode (§ 8.10) tells what the user did; the engine side is § 4.11, 6.
 `arm` (about to switch `name` on), `on` (`event_id` is the appliance: `LiveDetector.guide`),
 `reject`, `off` (the user says it is off: `guided_off` at the service's clock), `stop` (the
@@ -3534,7 +3605,7 @@ time), "live"? ({"id", "session"} of the live event while it is open)}`. It is a
 truth, like the runs of a teaching plug (§ 8.6), and it is used with the same tools.
 
 **Storage.** In the appliance's subentry (`data.examples`), so in every Home Assistant backup,
-deleted with the appliance; at most 20 per appliance (`appliances.add_example`: the same use
+deleted with the appliance (kept with the signature when it is sent back to review, § 8.3); at most 20 per appliance (`appliances.add_example`: the same use
 labelled again, within a second, replaces it; over 20 the oldest `live` one goes first, the
 `guided` ones last); a merge keeps the examples of both appliances. Pushed with the appliance
 (`PUT /api/appliances`; the add-on validates them, `appliances._example`). They are not part of
@@ -3709,7 +3780,7 @@ after the click against the 15 s before) shows **Too weak** after 30 s, with the
 measuring plug (#14); otherwise **Nothing detected** after 2 minutes; both offer *Try again*.
 If the panel closes while the appliance runs, its switch-on is saved (open example).
 
-**The stop in the guided mode** (#129, integration 0.24.0+ with add-on 0.28.0+). The panel
+**The stop in the guided mode** (#129, integration 0.25.0+ with add-on 0.29.0+). The panel
 tells the add-on each thing the user does (`energy_mapper/live/guided`: `arm` on *I'm
 switching it on*, `on` on *Yes*, `reject`, `end` with the outcome; failures are ignored: with
 an older add-on the mode works on what the stream shows). From `on`, the add-on also closes
@@ -4053,6 +4124,11 @@ cannot be read).
 - Review decisions live in the registry: a registry rebuilt from scratch (unreadable file)
   proposes the ignored and waiting signatures again (appliances are not affected).
 - The review does not propose "probable sub-meter" yet.
+- Back to review (#128): a signature that was never seen (an expected one) fades out of the
+  registry at the next nightly update once un-named, and what was kept for it is dropped
+  with it. The review does not say yet that a proposed signature came back from an
+  appliance, nor the name it had. With an add-on before 0.29.0 an immature signature is not
+  listed until it is mature.
 - Take over tracking (#13) suggests devices from relays only (estimate source or Home
   Assistant device); a signature appliance's device is picked by hand. Merging away a
   taken-over appliance raises the same Repairs issue as a deletion; restoring then counts

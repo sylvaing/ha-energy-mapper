@@ -64,6 +64,7 @@ def async_register_commands(hass: HomeAssistant) -> None:
         ws_review,
         ws_validate,
         ws_merge_signature,
+        ws_back_to_review,
         ws_wait,
         ws_ignore,
         ws_restore,
@@ -410,6 +411,34 @@ async def ws_merge_signature(
         }
 
     await _review(hass, connection, msg, merge)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "energy_mapper/back_to_review",
+        # the key of the appliance (its subentry's unique id)
+        vol.Required("appliance"): vol.All(str, vol.Length(min=1, max=200)),
+        # which of its signatures; optional when it has only one
+        vol.Optional("signature_id"): SIGNATURE_ID,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_back_to_review(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """A signature was named by mistake (#128): it loses its name and goes
+    back to the review. An appliance that has nothing else is removed, its
+    energy history kept for the next validation of the signature; another
+    one only loses this source. ``{"signature_id", "key", "name",
+    "removed"}``: what the panel needs to undo it (``validate`` with the
+    name, or ``merge_signature`` into the key)."""
+    await _review(
+        hass,
+        connection,
+        msg,
+        lambda coordinator: coordinator.async_back_to_review(msg["appliance"], msg.get("signature_id")),
+    )
 
 
 def _decision(action: str):
@@ -771,7 +800,7 @@ async def ws_live_guided(
     user says it is off: the add-on looks for the stop; asked again after
     ``wait_s``, it gives its verdict), ``stop`` (the stop is ``t_off``),
     ``end``. Answers ``{"session", "guided"}``; the add-on logs each
-    decision. ``addon_too_old`` before add-on 0.28.0."""
+    decision. ``addon_too_old`` before add-on 0.29.0."""
     entry = _entry(hass)
     if entry is None or entry.state is not ConfigEntryState.LOADED:
         connection.send_error(msg["id"], ERR_NOT_LOADED, "Energy Mapper is not set up")

@@ -1861,6 +1861,15 @@ export const panelStyles = css`
     justify-content: flex-end;
     gap: 8px;
   }
+  .back-done {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .back-done .takeover-error {
+    margin: 0;
+  }
   .appliance-actions {
     display: flex;
     flex-wrap: wrap;

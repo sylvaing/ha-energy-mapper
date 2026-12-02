@@ -44,6 +44,7 @@ from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 from .api import EnergyMapperApiError, EnergyMapperClient, EnergyMapperConnectionError
 from .appliances import (
     KIND_LOAD,
+    KIND_SIGNATURE,
     KIND_SUBMETER,
     SUBENTRY_TYPE,
     Appliance,
@@ -74,7 +75,7 @@ from .const import (
     THRESHOLD_KEYS,
     VARIABLE_BLOCKS,
 )
-from .coordinator import EnergyMapperConfigEntry
+from .coordinator import EnergyMapperConfigEntry, ReviewError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -708,9 +709,47 @@ class ApplianceSubentryFlow(ConfigSubentryFlow):
     async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         if self._coordinator() is None:
             return self.async_abort(reason="not_loaded")
+        options = ["rename", "link_relay", "link_sensor", "merge"]
+        if any(s.type == KIND_SIGNATURE for s in self._current().sources):
+            options.append("back_to_review")  # named by mistake (#128)
         return self.async_show_menu(
-            step_id="reconfigure",
-            menu_options=["rename", "link_relay", "link_sensor", "merge"],
+            step_id="reconfigure", menu_options=options, description_placeholders=self._placeholders()
+        )
+
+    async def async_step_back_to_review(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        """A signature of the appliance was named by mistake (#128): it goes
+        back to the review, un-named and proposed again (not ignored, unlike
+        deleting the appliance). The appliance is removed when it has nothing
+        else, its energy history kept for the signature's next validation."""
+        current = self._current()
+        own = [s for s in current.sources if s.type == KIND_SIGNATURE]
+        if not own:
+            return self.async_abort(reason="no_signature")
+        if user_input is not None:
+            coordinator = self._coordinator()
+            if coordinator is None:
+                return self.async_abort(reason="not_loaded")
+            sid = user_input.get("signature") or own[0].id
+            try:
+                done = await coordinator.async_back_to_review(current.key, sid)
+            except ReviewError:
+                return self.async_abort(reason="no_signature")
+            return self.async_abort(
+                reason="back_to_review_removed" if done["removed"] else "back_to_review_detached",
+                description_placeholders={"name": current.name},
+            )
+        fields: dict = {}
+        if len(own) > 1:
+            options = [
+                {"value": s.id, "label": f"{s.id} (~{round(s.power_w)} W)" if s.power_w else s.id}
+                for s in own
+            ]
+            fields[vol.Required("signature")] = SelectSelector(
+                SelectSelectorConfig(options=options, mode=SelectSelectorMode.LIST)
+            )
+        return self.async_show_form(
+            step_id="back_to_review",
+            data_schema=vol.Schema(fields),
             description_placeholders=self._placeholders(),
         )
 

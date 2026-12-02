@@ -141,6 +141,11 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     3. the appliances are pushed to the add-on (``PUT /api/appliances``) when
        they changed: names, links, labels.
 
+    A signature named by mistake goes **back to review** (#128,
+    :meth:`async_back_to_review`): what its appliance had (key, statistic,
+    labelled examples) is *parked* with the signature id until it is
+    validated again.
+
     A change of the subentries (flows, deletion) is handled at once by
     :meth:`async_subentries_changed`. What the entities show is kept in
     ``.storage`` so it survives restarts.
@@ -196,6 +201,11 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # dashboard as a new device (#108): {"statistic_id",
         # "included_in_stat", "name", "at"}; *Remove* is offered only for these
         self.added: dict[str, dict[str, Any]] = {}
+        # signature id -> what its appliance had when the signature was sent
+        # back to review (#128): {"key", "name", "removed", "statistic_id"?,
+        # "examples", "at", "reopen"? (the add-on does not know yet)}; given
+        # back when the same signature is validated again
+        self.parked: dict[str, dict[str, Any]] = {}
         self._energy_lock = asyncio.Lock()
         # appliance key -> its labelled examples found again by the add-on
         # (GET /api/examples, #17); empty without examples or an older add-on
@@ -222,6 +232,9 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for k, v in (data.get("added") or {}).items()
             if isinstance(v, dict) and v.get("statistic_id")
         }
+        self.parked = {
+            k: v for k, v in (data.get("parked") or {}).items() if isinstance(v, dict) and v.get("key")
+        }
         self._known = self.appliances_by_subentry()
         self.appliances = {a.key: a for a in self._known.values()}
         # the Repairs issues of deleted appliances are not persistent
@@ -244,6 +257,7 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "reimport": sorted(self._reimport),
                 "takeovers": self.takeovers,
                 "added": self.added,
+                "parked": self.parked,
             }
         )
 
@@ -272,16 +286,24 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         sources: Iterable[Source],
         examples: Iterable[Mapping[str, Any]] = (),
         teacher: Teacher | None = None,
+        identity: tuple[str, str] | None = None,
     ) -> Appliance:
         """Create an appliance (a subentry), e.g. for a signature validated in
         the panel (#10) or labelled in the live view (#17, possibly without a
         source yet). Its entities and statistics follow at the next
-        synchronisation, scheduled here."""
+        synchronisation, scheduled here. ``identity``: the (key, statistic
+        id) of the appliance a signature back from the review had (#128),
+        used again when they are free."""
         entry = self.config_entry
         taken = {s.unique_id for s in entry.subentries.values() if s.unique_id}
         appliance = replace(
             new_appliance(name, sources, taken), examples=tuple(dict(e) for e in examples), teacher=teacher
         )
+        if identity is not None:
+            key, statistic_id = identity
+            used = {a.statistic_id for a in self.appliances_by_subentry().values()}
+            if key not in taken and statistic_id not in used:
+                appliance = replace(appliance, key=key, statistic_id=statistic_id)
         self.hass.config_entries.async_add_subentry(
             entry,
             ConfigSubentry(
@@ -308,7 +330,8 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         removed = [a for sid, a in previous.items() if sid not in current]
         # statistics of deleted appliances (not those of a merge: already moved)
         used = {a.statistic_id for a in current.values()}
-        async_clear(self.hass, {a.statistic_id for a in removed} - used)
+        # nor the history kept for a signature sent back to review (#128)
+        async_clear(self.hass, {a.statistic_id for a in removed} - used - self._parked_statistics())
         for a in removed:
             self.last_seen.pop(a.key, None)
         # a deleted appliance that had taken over a device of the Energy
@@ -504,7 +527,27 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise ReviewError("not_found", f"no signature {sid}")
         source = signature(sig) if entity_id is None else self.entity_source(entity_id, on_states)
         self.check_free(source, signature(sig))
-        appliance = self.async_add_appliance(name, [source], examples)
+        # back from the review (#128): its examples follow, and, named as a
+        # signature again, the appliance it was (key, energy history)
+        parked = self.parked.pop(sid, None)
+        identity = None
+        if parked is not None:
+            for example in parked.get("examples") or []:
+                examples = add_example(examples, example)
+            if entity_id is None and parked.get("removed") and parked.get("statistic_id"):
+                identity = (parked["key"], parked["statistic_id"])
+        if identity is not None:
+            # the days analysed meanwhile are missing from its history (said
+            # before the subentry exists: its synchronisation may run at once)
+            self._reimport.add(identity[0])
+            self._renamed.add(identity[0])
+        appliance = self.async_add_appliance(name, [source], examples, identity=identity)
+        if identity is not None and appliance.key == identity[0]:
+            # the appliance is back: nothing to repair in the Energy dashboard
+            ir.async_delete_issue(self.hass, DOMAIN, ISSUE_TAKEOVER_PREFIX + appliance.key)
+            ir.async_delete_issue(self.hass, DOMAIN, ISSUE_ADDED_PREFIX + appliance.key)
+        if parked is not None:
+            await self._async_save()
         _LOGGER.info("Signature %s validated as %s (%s)", sid, name, appliance.key)
         # the add-on must know the appliance before the decision names it
         await self._async_push(self.appliances_by_subentry().values())
@@ -545,6 +588,19 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             target = current[target_id]
             kept = tuple(s for s in target.sources if not (s.type == KIND_SIGNATURE and s.id in set(drop)))
             merged = replace(target, sources=(*kept, source))
+            # back from the review (#128): its examples follow, and the
+            # energy history kept for it is added to the appliance's
+            parked = self.parked.pop(sid, None)
+            if parked is not None:
+                examples = merged.examples
+                for example in parked.get("examples") or []:
+                    examples = add_example(examples, example)
+                merged = replace(merged, examples=examples)
+                history = parked.get("statistic_id") if parked.get("removed") else None
+                if history and history != target.statistic_id:
+                    if history in await async_statistic_ids(self.hass):
+                        await async_merge_statistics(self.hass, merged, [history])
+                    async_clear(self.hass, [history])
             if change is not None:
                 merged = change(merged)
             self._reimport.add(target.key)
@@ -562,8 +618,140 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_review_decision(self, sid: str, action: str) -> dict[str, Any]:
         """Wait, ignore or restore a signature (recorded by the add-on)."""
         answer = await self.client.review_decision(sid, action)
+        if action == "ignore" and sid in self.parked:
+            # not interested after all: what was kept for it goes (#128)
+            self._async_drop_parked(sid)
+            await self._async_save()
         await self.async_update_review()
         return answer
+
+    # -- back to review (#128) ---------------------------------------------------
+    def _parked_statistics(self) -> set[str]:
+        """The statistics kept for the signatures sent back to review."""
+        return {
+            str(r["statistic_id"]) for r in self.parked.values() if r.get("removed") and r.get("statistic_id")
+        }
+
+    @callback
+    def _async_drop_parked(self, sid: str) -> None:
+        """Forget what was kept for a signature (its statistic is cleared
+        unless an appliance uses it)."""
+        record = self.parked.pop(sid, None)
+        if record is None:
+            return
+        history = record.get("statistic_id") if record.get("removed") else None
+        used = {a.statistic_id for a in self.appliances_by_subentry().values()} | self._parked_statistics()
+        if history and history not in used:
+            async_clear(self.hass, [history])
+
+    async def async_back_to_review(self, key: str, sid: str | None = None) -> dict[str, Any]:
+        """The signature ``sid`` of the appliance ``key`` (its only one when
+        not given) was named by mistake: it loses its name and goes back to
+        the review as *proposed* (not ignored).
+
+        - An appliance that has nothing else (no other source, no teacher) is
+          removed with its device and entities, but **its hourly energy
+          statistic is kept**, under a provisional name, and *parked* with
+          the signature id together with the appliance's key and labelled
+          examples: validating the same signature again gives them back
+          (:meth:`async_validate`, :meth:`async_merge_signature`). Ignoring
+          the signature, or its fading out of the registry, clears them.
+        - An appliance with other sources only loses this one: it keeps its
+          name, key and statistic, whose stored days are imported again
+          without the signature's energy; the examples made for that
+          signature are parked with it.
+
+        The Energy dashboard is handled as for a deleted appliance (the
+        Repairs issues of #13 and #108) when the appliance is removed.
+        Returns ``{"signature_id", "key", "name", "removed"}``."""
+        entry = self.config_entry
+        async with self._sync_lock:
+            target_id, target = self._target(key)
+            own = [s for s in target.sources if s.type == KIND_SIGNATURE]
+            if sid is None and len(own) == 1:
+                sid = own[0].id
+            source = next((s for s in own if s.id == sid), None)
+            if source is None or sid is None:
+                raise ReviewError("not_found", f"{target.name}: no such signature source")
+            rest = tuple(s for s in target.sources if s is not source)
+            removed = not rest and target.teacher is None
+            parked = tuple(e for e in target.examples if removed or e.get("signature_id") == sid)
+            record: dict[str, Any] = {
+                "key": target.key,
+                "name": target.name,
+                "removed": removed,
+                "examples": [dict(e) for e in parked],
+                "at": dt.datetime.now(dt.UTC).isoformat(),
+                "reopen": True,
+            }
+            if removed:
+                record["statistic_id"] = target.statistic_id
+                if target.statistic_id in await async_statistic_ids(self.hass):
+                    # no longer the appliance it was named: a provisional name
+                    power = source.power_w or target.power_w
+                    name = f"~{round(power)} W ({sid})" if power else sid
+                    async_rename(self.hass, replace(target, name=name))
+            self.parked[sid] = record
+            await self._async_save()  # before the subentry changes: the statistic is kept
+            if removed:
+                self.hass.config_entries.async_remove_subentry(entry, target_id)
+            else:
+                kept = replace(
+                    target, sources=rest, examples=tuple(e for e in target.examples if e not in parked)
+                )
+                if target.estimated:
+                    self._reimport.add(target.key)
+                    await self._async_save()
+                self.hass.config_entries.async_update_subentry(
+                    entry, appliance_subentries(entry)[target_id], data=kept.subentry_data()
+                )
+        _LOGGER.info("Signature %s of %s sent back to review", sid, target.name)
+        try:
+            # the label goes with the declaration, then the decision
+            await self._async_push(self.appliances_by_subentry().values())
+            await self._async_reopen()
+            await self.async_update_review()
+        except EnergyMapperError as err:
+            # done at the next synchronisation
+            _LOGGER.warning(
+                "Signature %s: the add-on is not told yet that it is back to review: %s", sid, err
+            )
+        return {"signature_id": sid, "key": target.key, "name": target.name, "removed": removed}
+
+    async def _async_reopen(self) -> None:
+        """Tell the add-on the signatures sent back to review (``reopen``;
+        ``restore`` for an add-on before 0.29.0, which proposes it again only
+        once seen often enough)."""
+        pending = [sid for sid, r in self.parked.items() if r.get("reopen")]
+        for sid in pending:
+            try:
+                try:
+                    await self.client.review_decision(sid, "reopen")
+                except EnergyMapperApiError as err:
+                    if err.code != "invalid_review":
+                        raise
+                    await self.client.review_decision(sid, "restore")
+            except EnergyMapperApiError as err:
+                if err.code != "not_found":
+                    raise
+            if sid in self.parked:
+                self.parked[sid].pop("reopen", None)
+        if pending:
+            await self._async_save()
+
+    def _async_check_parked(self, registry: Mapping[str, Any]) -> None:
+        """Forget what is kept for signatures that will not be validated
+        again as they were: gone from the registry, ignored, or already a
+        source of an appliance."""
+        sigs = {s.get("id"): s for s in registry.get("signatures") or []}
+        covered = {s.id for a in self.appliances_by_subentry().values() for s in a.sources}
+        for sid in list(self.parked):
+            sig = sigs.get(sid)
+            gone = bool(sigs) and sig is None
+            ignored = sig is not None and (sig.get("review") or {}).get("state") == "ignored"
+            if gone or ignored or sid in covered:
+                _LOGGER.info("Signature %s: what was kept for its next validation is dropped", sid)
+                self._async_drop_parked(sid)
 
     # -- labelled examples (#17) -------------------------------------------------
     async def async_update_appliance(self, key: str, change: Callable[[Appliance], Appliance]) -> Appliance:
@@ -707,6 +895,9 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return replace(a, examples=tuple(examples))
 
         link = item.get("link")
+        if link and link.get("id") in self.parked:
+            # sent back to review by the user (#128): only they name it again
+            link = None
         if link and self.appliance_of_key(key) is not None:
             await self.async_merge_signature(link["id"], key, complete, item.get("replace") or ())
             _LOGGER.info("Signature %s linked to %s by its labelled examples", link["id"], key)
@@ -1289,6 +1480,7 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not self.declared and self.appliances_api is not False:
             await self._async_adopt()
         self._discover(registry, names)
+        self._async_check_parked(registry)
         self.powers.update(powers(registry))
         self._known = self.appliances_by_subentry()
         current = {a.key: a for a in self._known.values()}
@@ -1342,7 +1534,9 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.latest = {}
 
         # statistics and devices of appliances that no longer exist
-        async_clear(self.hass, stored_ids - {a.statistic_id for a in current.values()})
+        async_clear(
+            self.hass, stored_ids - {a.statistic_id for a in current.values()} - self._parked_statistics()
+        )
         self._async_remove_devices(set(current))
         self.last_seen = {k: v for k, v in self.last_seen.items() if k in current}
         self._async_update_devices(current)
@@ -1350,6 +1544,7 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             d: generated.get(d) for d in days if d in payloads or (d in self.imported and d not in changed)
         }
         await self._async_push(current.values())
+        await self._async_reopen()
         await self._async_save()
         await self.async_update_review()
 

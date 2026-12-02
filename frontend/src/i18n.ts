@@ -151,6 +151,22 @@ const en = {
   add_remove_confirm: "Remove {name} from the Energy dashboard? Only its entry is removed.",
   add_done: "{name} is now in the Energy dashboard.",
   add_removed: "{name} is no longer in the Energy dashboard.",
+  // back to review (#128): a signature named by mistake
+  back_action: "Back to review",
+  back_action_hint: "It is not this appliance after all: un-name its signature and review it again",
+  back_signature: "Signature that is not this appliance",
+  back_confirm_removed:
+    "Not {name} after all? Its signature loses this name and comes back in To review, with its suggestions, its uses and your examples. {name} is removed from the appliances, but its energy history is kept: naming the same signature again gets it back.",
+  back_confirm_detached:
+    "Not a part of {name} after all? This signature is detached and comes back in To review, with its suggestions and its uses. {name} keeps its other links; its energy of the stored days is counted again without it.",
+  back_confirm_pick: "Pick the signature that is not {name}.",
+  back_not_delete:
+    "Not a deletion: deleting an appliance (in its settings) means \"not interested\": its signature is ignored and its energy history is cleared.",
+  back_done_removed: "The signature of {name} is back in To review. Its energy history is kept for when you name it again.",
+  back_done_detached: "The signature is back in To review. {name} keeps its other links.",
+  back_undone: "Undone: {name} has its signature again. Its sensors and energy statistics follow within a few minutes.",
+  back_show: "Open To review",
+  back_dismiss: "Close",
   // learning from a measured device (#14)
   teach_action: "Learn from a plug",
   teach_action_hint: "A smart plug or a power sensor that measures only this appliance teaches its signature",
@@ -780,6 +796,21 @@ const fr: Table = {
   add_remove_confirm: "Retirer {name} du tableau de bord Énergie ? Seule son entrée est retirée.",
   add_done: "{name} est maintenant dans le tableau de bord Énergie.",
   add_removed: "{name} n'est plus dans le tableau de bord Énergie.",
+  back_action: "Remettre en examen",
+  back_action_hint: "Ce n'est finalement pas cet appareil : retirer le nom de sa signature et l'examiner à nouveau",
+  back_signature: "Signature qui n'est pas cet appareil",
+  back_confirm_removed:
+    "Finalement pas {name} ? Sa signature perd ce nom et revient dans À examiner, avec ses suggestions, ses utilisations et vos exemples. {name} est retiré des appareils, mais son historique d'énergie est conservé : il revient quand vous nommez à nouveau la même signature.",
+  back_confirm_detached:
+    "Finalement pas une partie de {name} ? Cette signature est détachée et revient dans À examiner, avec ses suggestions et ses utilisations. {name} garde ses autres liens ; son énergie des jours conservés est recomptée sans elle.",
+  back_confirm_pick: "Choisissez la signature qui n'est pas {name}.",
+  back_not_delete:
+    "Ce n'est pas une suppression : supprimer un appareil (dans ses réglages) signifie « pas intéressé » : sa signature est ignorée et son historique d'énergie est effacé.",
+  back_done_removed: "La signature de {name} est de nouveau à examiner. Son historique d'énergie est conservé pour le moment où vous la nommerez à nouveau.",
+  back_done_detached: "La signature est de nouveau à examiner. {name} garde ses autres liens.",
+  back_undone: "Rétabli : {name} a de nouveau sa signature. Ses capteurs et ses statistiques d'énergie suivent d'ici quelques minutes.",
+  back_show: "Ouvrir À examiner",
+  back_dismiss: "Fermer",
   teach_action: "Apprendre d'une prise",
   teach_action_hint: "Une prise connectée ou un capteur de puissance qui ne mesure que cet appareil lui apprend sa signature",
   teach_sensor: "Capteur de puissance qui mesure cet appareil",

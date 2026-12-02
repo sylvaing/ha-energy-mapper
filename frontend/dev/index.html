@@ -169,7 +169,7 @@
                 s.label = owner.name;
                 s.appliance = owner.key;
               }
-              if (labels[s.id]) s.label = labels[s.id];
+              if (s.id in labels) s.label = labels[s.id];
               if (decisions[s.id]?.state === "validated") s.appliance = decisions[s.id].appliance;
             }
             return reg;
@@ -300,6 +300,20 @@
             if (!a) throw { code: "not_found", message: `no appliance ${msg.appliance}` };
             decisions[msg.signature_id] = { state: "validated", at: NOW, appliance: a.key };
             return { appliance: { key: a.key, name: a.name, sources: [] } };
+          }
+          case "energy_mapper/back_to_review": {
+            // #128: the signature is un-named and proposed again
+            const i = APPLIANCE_LIST.findIndex((x) => x.key === msg.appliance);
+            const a = APPLIANCE_LIST[i];
+            const sid = msg.signature_id ?? a?.sources.find((x) => x.type === "signature")?.id;
+            if (!a || !a.sources.some((x) => x.type === "signature" && x.id === sid))
+              throw { code: "not_found", message: "no such signature source" };
+            const removed = a.sources.length === 1 && !a.teacher;
+            if (removed) APPLIANCE_LIST.splice(i, 1);
+            else a.sources = a.sources.filter((x) => !(x.type === "signature" && x.id === sid));
+            decisions[sid] = { state: "proposed", at: NOW };
+            labels[sid] = null;
+            return { signature_id: sid, key: a.key, name: a.name, removed };
           }
           case "energy_mapper/wait":
           case "energy_mapper/ignore":
@@ -446,6 +460,7 @@
         const reg = await signatures();
         const state = (s) => {
           const d = decisions[s.id];
+          if (d?.state === "proposed") return "proposed"; // sent back to review (#128)
           if (s.label || labels[s.id] || d?.state === "validated") return "validated";
           if (d?.state === "ignored") return "ignored";
           if (d?.state === "waiting" && s.count < d.until_count && NOW < d.until) return "waiting";

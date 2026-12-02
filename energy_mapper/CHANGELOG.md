@@ -1,25 +1,13 @@
 # Changelog
 
-## 0.28.0
+## 0.29.0
 
-- The report gives each smart plug and sensor on its own (#64): `submeters`
-  lists every measured or estimated device that drew something, with its
-  name (the one of the Energy dashboard), its energy of the day and the
-  changes of its per-minute power. The panel (integration 0.24.0) then shows
-  one row per device in *What used energy* and in the timeline, instead of
-  one row for all of them.
-- The totals and the curve are unchanged (`submetered` and `estimated` are
-  still there), so an older panel shows the new reports as before, and the
-  reports made before this version keep their single row.
-- The size stays bounded: at most 288 changes of power are kept per device
-  and day (a standby that flickers by a watt is one entry), about 7 KB more
-  per day (gzip) on an installation with 30 measured devices, 37 KB at the
-  very most. The day summaries, kept longer, only keep the energy of each
-  device.
-- A peak names the devices of its measured and estimated parts (the largest,
-  5 at most).
-- A sub-meter given by hand (option `submeters`) is named after its sensor's
-  friendly name instead of its entity id.
+- Review: a new decision `reopen` (`POST /api/review`) for a signature that
+  was named by mistake and goes **back to review** (#128, integration
+  0.25.0: *Back to review* on an appliance). Once its appliance no longer
+  declares it, the signature is `proposed` again, whatever its number of
+  uses, instead of `ignored` as after a deleted appliance; it stays so until
+  another decision. Nothing else changes: reports and registry are the same.
 - Live view, guided mode (#129): the stop of the appliance being taught is
   no longer left to the feed's pairing alone (a confirmed off-step of about
   the size of the switch-on), which never saw the stop of a small appliance
@@ -41,6 +29,27 @@
   rule, or what was seen when none was.
 - Nothing changes for the events nobody guides, nor for the nightly
   analysis.
+
+## 0.28.0
+
+- The report gives each smart plug and sensor on its own (#64): `submeters`
+  lists every measured or estimated device that drew something, with its
+  name (the one of the Energy dashboard), its energy of the day and the
+  changes of its per-minute power. The panel (integration 0.24.0) then shows
+  one row per device in *What used energy* and in the timeline, instead of
+  one row for all of them.
+- The totals and the curve are unchanged (`submetered` and `estimated` are
+  still there), so an older panel shows the new reports as before, and the
+  reports made before this version keep their single row.
+- The size stays bounded: at most 288 changes of power are kept per device
+  and day (a standby that flickers by a watt is one entry), about 7 KB more
+  per day (gzip) on an installation with 30 measured devices, 37 KB at the
+  very most. The day summaries, kept longer, only keep the energy of each
+  device.
+- A peak names the devices of its measured and estimated parts (the largest,
+  5 at most).
+- A sub-meter given by hand (option `submeters`) is named after its sensor's
+  friendly name instead of its entity id.
 
 ## 0.27.0
 

@@ -176,7 +176,7 @@ class EnergyMapperClient:
 
     async def live_guided(self, payload: dict[str, Any]) -> dict[str, Any]:
         """The guided mode of the live view tells what the user did (add-on
-        0.28.0+, #129): which event is the appliance, "it is off", a stop
+        0.29.0+, #129): which event is the appliance, "it is off", a stop
         given by hand. ``{"session", "guided"}``."""
         return await self._request("POST", "/api/live/guided", json=payload)
 

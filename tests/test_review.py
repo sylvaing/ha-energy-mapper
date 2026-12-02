@@ -91,6 +91,20 @@ class StateTests(unittest.TestCase):
         with self.assertRaises(ReviewError):
             decide(s, "maybe", 7.0, C)
 
+    def test_reopen_is_proposed_whatever_the_uses(self):
+        # back to review (#128): named by mistake, then un-named
+        s = sig(count=1, days_seen=1)
+        decide(s, "validate", 5.0, C, "signature:short-2000w")
+        self.assertEqual(state(s, 5.0, C, []), "ignored")  # its appliance is gone
+        decide(s, "reopen", 6.0, C)
+        self.assertEqual(s["review"], {"state": "proposed", "at": 6.0})
+        self.assertEqual(state(s, 1e12, C, []), "proposed")  # not ignored, not immature
+        self.assertEqual(listing({"signatures": [s]}, 7.0, C, [])["counts"]["proposed"], 1)
+        # still named by an appliance: validated until the label is cleared
+        self.assertEqual(state(s | {"label": "Toaster"}, 7.0, C, []), "validated")
+        decide(s, "ignore", 8.0, C)
+        self.assertEqual(state(s, 8.0, C, []), "ignored")
+
     def test_listing_order_and_counts(self):
         reg = {
             "signatures": [
@@ -230,6 +244,45 @@ class ApiTests(unittest.TestCase):
         self.call("PUT", "/api/appliances", {"appliances": [appliance]})
         self.assertEqual(self.states(), {})
         self.assertEqual(self.call("GET", "/api/review")[1]["counts"]["validated"], 1)
+
+    def test_back_to_review(self):
+        """#128: a named signature whose appliance stops declaring it and is
+        reopened shows in the review again, and stays there night after night."""
+        key = f"signature:{self.sid}"
+        named = {"key": key, "name": "Toaster", "sources": [{"type": "signature", "id": self.sid}]}
+        self.call("PUT", "/api/appliances", {"appliances": [named]})
+        self.call("POST", "/api/review", {"id": self.sid, "action": "validate", "appliance": key})
+        self.assertEqual(self.states(), {})
+        # the appliance is removed: without the decision it would be ignored
+        self.call("PUT", "/api/appliances", {"appliances": []})
+        self.assertEqual(self.states(), {self.sid: "ignored"})
+        status, answer = self.call("POST", "/api/review", {"id": self.sid, "action": "reopen"})
+        self.assertEqual((status, answer["signature"]["review_state"]), (200, "proposed"))
+        self.assertIsNone(answer["signature"]["label"])
+        self.analyzer.maintain()
+        self.assertEqual(self.states(), {self.sid: "proposed"})
+        # a multi-source appliance that only lost this signature: same result
+        other = {
+            "key": "load:switch.kettle",
+            "name": "Kettle",
+            "sources": [{"type": "switched_load", "entity_id": "switch.kettle"}],
+        }
+        self.call(
+            "PUT",
+            "/api/appliances",
+            {"appliances": [{**other, "sources": [*other["sources"], *named["sources"]]}]},
+        )
+        self.call("POST", "/api/review", {"id": self.sid, "action": "validate", "appliance": other["key"]})
+        self.assertEqual(self.states(), {})
+        self.call("PUT", "/api/appliances", {"appliances": [other]})
+        self.assertEqual(self.states(), {})  # still validated by its decision
+        self.call("POST", "/api/review", {"id": self.sid, "action": "reopen"})
+        self.assertEqual(self.states(), {self.sid: "proposed"})
+        # validated again: as before
+        self.call("PUT", "/api/appliances", {"appliances": [other, named]})
+        self.call("POST", "/api/review", {"id": self.sid, "action": "validate", "appliance": key})
+        self.assertEqual(self.states(), {})
+        self.assertEqual(by_id(self.store.load_registry(), self.sid)["label"], "Toaster")
 
     def test_criteria_from_the_settings(self):
         self.analyzer.set_settings({"review_min_uses": 20})

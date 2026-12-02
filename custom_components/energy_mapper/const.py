@@ -39,7 +39,7 @@ LIVE_MIN_ADDON: Final = "0.12.0"
 # the first add-on that learns from a connected appliance's state (#79)
 CONNECTED_MIN_ADDON: Final = "0.14.0"
 # the guided mode's search for the stop (POST /api/live/guided, #129)
-GUIDED_MIN_ADDON: Final = "0.28.0"
+GUIDED_MIN_ADDON: Final = "0.29.0"
 
 # settings of the add-on (PUT /api/settings); see energy_mapper/app/settings.py
 SENSOR_KEYS: Final = ("grid_entity", "grid_export_entity", "pv_entity", "battery_entity", "house_entity")
