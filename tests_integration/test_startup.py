@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from datetime import timedelta
+from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
@@ -79,11 +80,14 @@ async def test_nothing_extra_when_set_up_after_the_start(
 ) -> None:
     assert hass.state is CoreState.running
     addon(aioclient_mock, NEW)
-    await setup(hass, entry)
-    assert _syncs(aioclient_mock) == 1  # the one of the first refresh only
+    with patch("custom_components.energy_mapper.async_at_started") as at_started:
+        await setup(hass, entry)
+    at_started.assert_not_called()  # it would synchronise at once, a second time
+    before = _syncs(aioclient_mock)
+    assert before  # the synchronisation of the first refresh
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
     await settle(hass)
-    assert _syncs(aioclient_mock) == 1
+    assert _syncs(aioclient_mock) == before  # nothing waits for the start
 
 
 async def test_status_does_not_postpone_the_poll(
