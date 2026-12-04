@@ -65,9 +65,11 @@ use to teach an appliance keeps that sensor.
 An appliance whose estimate you replaced, in the Energy dashboard, by its
 Energy Mapper statistic (`energy_mapper:load_…_energy`) stays measured: the
 add-on maps the statistic back to its relay, with the polarity it learned.
-The integration does that replacement for you (*Take over tracking* on the
-appliance's card, after a confirmation); the replaced sensor is then no longer
-read, so it is no longer subtracted from the house curve.
+The integration does that replacement for you (*Replace <device> in the Energy
+dashboard* on the appliance's card, after a confirmation; only for a device that
+is an estimate, never a real measurement such as a smart plug, integration
+0.30.0+); the replaced sensor is then no longer read, so it is no longer
+subtracted from the house curve.
 
 All other options are manual overrides, for installations without an Energy
 dashboard or when the automatic choice is wrong. With the **Energy Mapper
@@ -309,14 +311,14 @@ the analysis with a look at what is left unexplained, minute by minute:
   threshold above its level of the 10 minutes before, within 5 minutes (one
   step or a ramp), and lasts while it stays at least half the threshold
   above that level. A dip of up to 2 minutes does not end it, nor (add-on
-  0.37.0+) a stop of up to 5 minutes followed by at least 5 minutes above
+  0.38.0+) a stop of up to 5 minutes followed by at least 5 minutes above
   it again: a heat pump that defrosts, or goes from heating to hot water.
   It is kept when it lasts 15 minutes to 12 hours with a mean of at least
   the threshold above the level.
 - **One use**, measured by its energy above the level before it, minute by
   minute; its power is its high level (`power_w`, the 90th percentile) and
   `duty` its mean over it. Blocks of similar power (50 % apart; 30 % before
-  add-on 0.37.0, which gave a heat pump a signature per weather) make a
+  add-on 0.38.0, which gave a heat pump a signature per weather) make a
   signature of kind `variable` (`var-1300w`, "up to 1.3 kW, varying"),
   proposed for review like the others.
 - **Nothing else changes**: the uses found from the steps are taken out
@@ -628,6 +630,15 @@ it, with its own phase (`kind: heat`, its start, length and power). A short
 burst of another power, or after a cycle that showed no second element, is
 left alone (a kettle). A candidate that low activity stretches past 4 hours
 after its last heating is cut there instead of being dropped.
+Since add-on 0.37.0 the heatings are chained by power: one joins the latest
+chain of its own power (within 15 %, at most 2 h 30 after its last heating),
+so another appliance heating at another power between a cycle's heatings, or
+over one of them, no longer cuts the cycle (it is a chain of its own, and
+its heatings stay out of the cycle). Two entries of `cycles` may then
+overlap in time, and so may two recognised cycles (`multiphase` in
+`activations`): what the load draws besides their heatings is counted once,
+in the one nearest to its template first. An unrelated heating of the
+cycle's own power between its heatings is still chained with them.
 
 The registry also remembers the **switched loads** (power and polarity
 learned on the days with transitions, with the same decay; a day without

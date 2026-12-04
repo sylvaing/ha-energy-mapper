@@ -1,13 +1,18 @@
-// "Take over tracking" (#13): an appliance's statistic in place of a device of
-// the Energy dashboard, from the Appliances tab (administrators only). The
-// integration does the replacement (energy_mapper/take_over); this module
+// "Replace <device> in the Energy dashboard" (#13, #140): an appliance's
+// statistic in place of an estimated device of the Energy dashboard, and "Add
+// to the Energy dashboard" (#108), from the Appliances tab (administrators
+// only). The integration does the change (energy_mapper/take_over,
+// add_to_dashboard) and refuses to replace a real measurement; this module
 // tells what a card offers. Pure logic, unit tested, no DOM.
 
-/** An individual device of the Energy dashboard that may be taken over. */
+/** An individual device of the Energy dashboard (not one of ours). */
 export interface TrackingDevice {
   stat_consumption: string;
   name: string;
   included_in_stat: string | null;
+  /** an estimate (powercalc-style, #140): the only devices an appliance may
+   * replace, never a real measurement (absent: an older integration, false) */
+  estimate?: boolean;
 }
 
 export interface TrackingSuggestion {
@@ -30,6 +35,9 @@ export interface TrackingAppliance {
   addable?: boolean;
   /** it is in the dashboard because the panel added it (Remove) */
   added?: boolean;
+  /** why it may neither be added nor replace a device: "measured" (a real
+   * sensor of its own measures it, #140); null or absent: nothing */
+  blocked?: string | null;
 }
 
 export interface TrackingListing {
@@ -41,16 +49,19 @@ export interface TrackingListing {
  * - taken_over: it replaced ``device`` (Undo);
  * - added: the panel added its statistic as a new device (#108, Remove);
  * - tracked: its statistic is in the dashboard, added by hand (nothing to do);
- * - suggested: ``device`` is probably it (Take over tracking);
- * - available: no suggestion: it can be added as a new device (``addable``,
- *   the primary action) and/or a device can be picked (``pickable``);
- * - none: nothing to offer (no statistic, nothing to do, or not known). */
+ * - suggested: ``device``, an estimate, is probably it (Replace <device>);
+ * - available: nothing in the dashboard is probably it: it can be added as
+ *   a new device (Add);
+ * - none: nothing to offer (no statistic, measured by a sensor of its own,
+ *   not imported yet, or not known).
+ * A real measurement of the dashboard is never offered for replacement
+ * (#140), and Undo / Remove stay offered whatever happened since. */
 export type EnergyState =
   | { kind: "taken_over"; device: string }
   | { kind: "added" }
   | { kind: "tracked" }
   | { kind: "suggested"; device: TrackingDevice }
-  | { kind: "available"; addable: boolean; pickable: boolean }
+  | { kind: "available" }
   | { kind: "none" };
 
 export function energyState(listing: TrackingListing | null, key: string): EnergyState {
@@ -59,33 +70,26 @@ export function energyState(listing: TrackingListing | null, key: string): Energ
   if (a.in_dashboard && a.taken_over) return { kind: "taken_over", device: a.taken_over.name };
   if (a.in_dashboard && a.added) return { kind: "added" };
   if (a.in_dashboard) return { kind: "tracked" };
-  const byStat = new Map(listing.devices.map((d) => [d.stat_consumption, d]));
-  const first = a.suggested.map((s) => byStat.get(s.stat_consumption)).find((d) => d !== undefined);
-  if (first) return { kind: "suggested", device: first };
-  const addable = a.addable === true;
-  const pickable = listing.devices.length > 0;
-  return addable || pickable ? { kind: "available", addable, pickable } : { kind: "none" };
-}
-
-/** The devices an appliance may take over, in the order of the picker:
- * its suggestions first (in their order), then the others by name. */
-export function pickList(listing: TrackingListing | null, key: string): { device: TrackingDevice; suggested: boolean }[] {
-  if (!listing) return [];
-  const a = listing.appliances.find((x) => x.key === key);
-  const wanted = (a?.suggested ?? []).map((s) => s.stat_consumption);
-  const suggested = wanted
-    .map((stat) => listing.devices.find((d) => d.stat_consumption === stat))
-    .filter((d): d is TrackingDevice => d !== undefined);
-  const others = listing.devices
-    .filter((d) => !wanted.includes(d.stat_consumption))
-    .sort((x, y) => x.name.localeCompare(y.name) || x.stat_consumption.localeCompare(y.stat_consumption));
-  return [...suggested.map((device) => ({ device, suggested: true })), ...others.map((device) => ({ device, suggested: false }))];
-}
-
-/** The device preselected in the picker: the first suggestion, else none. */
-export function preselected(listing: TrackingListing | null, key: string): string {
+  if (a.blocked) return { kind: "none" };
   const first = pickList(listing, key)[0];
-  return first?.suggested ? first.device.stat_consumption : "";
+  if (first) return { kind: "suggested", device: first };
+  return a.addable === true ? { kind: "available" } : { kind: "none" };
+}
+
+/** The devices an appliance may replace, in the order of its suggestions:
+ * the estimates of the dashboard that are probably it, never a real
+ * measurement, nothing for a blocked appliance. */
+export function pickList(listing: TrackingListing | null, key: string): TrackingDevice[] {
+  const a = listing?.appliances.find((x) => x.key === key);
+  if (!listing || !a || a.blocked) return [];
+  return a.suggested
+    .map((s) => listing.devices.find((d) => d.stat_consumption === s.stat_consumption))
+    .filter((d): d is TrackingDevice => d !== undefined && d.estimate === true);
+}
+
+/** The device preselected for Replace: the first suggestion, else none. */
+export function preselected(listing: TrackingListing | null, key: string): string {
+  return pickList(listing, key)[0]?.stat_consumption ?? "";
 }
 
 /** The devices of the dashboard the added appliance may be nested in (a

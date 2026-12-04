@@ -148,6 +148,22 @@ async def test_errors(
         client, type="energy_mapper/teach", appliance="load:switch.water_heater", entity_id=PLUG
     )
     assert answer["error"]["code"] == "already_linked"
+    # its relay measures it already: a plug teaches it nothing (#140)
+    hass.states.async_set(
+        "sensor.spare_plug_power", "0", {"unit_of_measurement": "W", "device_class": "power"}
+    )
+    answer = await _call(
+        client,
+        type="energy_mapper/teach",
+        appliance="load:switch.water_heater",
+        entity_id="sensor.spare_plug_power",
+    )
+    assert answer["error"]["code"] == "measured"
+    # the oven is measured by its own plug: only that plug may teach it
+    answer = await _call(
+        client, type="energy_mapper/teach", appliance=OVEN, entity_id="sensor.spare_plug_power"
+    )
+    assert answer["error"]["code"] == "measured"
 
     # the add-on refuses to link: its error is relayed, nothing changes
     assert (await _call(client, type="energy_mapper/teach", appliance=OVEN, entity_id=PLUG))["success"]

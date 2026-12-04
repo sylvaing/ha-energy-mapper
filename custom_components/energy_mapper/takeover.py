@@ -11,6 +11,9 @@ place, in the same position.
 Pure functions on the plain prefs (``energy/get_prefs``), testable without
 Home Assistant:
 
+- :func:`is_estimate` tells whether a device of the dashboard is an estimate
+  (#140): only those may be replaced, never a real measurement (a smart
+  plug, a CT clamp), which the analysis also subtracts as a sub-meter;
 - :func:`suggestion` tells whether a device of the dashboard is probably the
   appliance (estimated from one of its relays, or on the same Home Assistant
   device as one of them);
@@ -21,7 +24,7 @@ Home Assistant:
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import Any
 
 from .const import DOMAIN
@@ -31,6 +34,15 @@ PREFIX = f"{DOMAIN}:"
 # why a device of the dashboard is suggested for an appliance
 REASON_ESTIMATE = "estimate"  # its energy sensor is estimated from a relay of the appliance
 REASON_DEVICE = "device"  # it belongs to the Home Assistant device of a relay of the appliance
+
+# integrations whose sensors estimate a device's energy (#140)
+ESTIMATING_PLATFORMS = frozenset({"powercalc"})
+# integrations whose energy sensor only accumulates another sensor (its
+# ``source`` attribute): an estimate when what it accumulates is one
+WRAPPING_PLATFORMS = frozenset({"integration", "utility_meter"})
+# why an appliance may neither be added nor replace a device (#140; the
+# duplicates of #141 will add their own reason)
+BLOCKED_MEASURED = "measured"  # a real sensor of its own measures it: nothing to estimate
 
 
 class TakeoverError(Exception):
@@ -55,10 +67,45 @@ def in_dashboard(devices: Iterable[Mapping[str, Any]], stat_id: str) -> bool:
     return any(stat_of(d) == stat_id for d in devices)
 
 
-def pickable(devices: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
-    """The devices of the dashboard an appliance may take over: all but
-    Energy Mapper's own statistics."""
+def others(devices: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The devices of the dashboard that are not Energy Mapper's own
+    statistics (the parents an added appliance may be nested in)."""
     return [d for d in devices if stat_of(d) and not is_own(stat_of(d))]
+
+
+def is_estimate(
+    entity_id: str | None,
+    source_of: Mapping[str, str | None],
+    platform_of: Mapping[str, str | None],
+    wrapped_of: Mapping[str, str | None] | None = None,
+) -> bool:
+    """Whether this energy sensor estimates a device rather than measuring
+    it (#140): it has a ``source_entity`` (powercalc and the estimation
+    integrations that follow its convention), it comes from an estimating
+    integration, or it accumulates (Riemann sum, utility meter) a sensor
+    that is one. Anything else counts as a real measurement: a smart plug,
+    a CT clamp, a template (it may well add up real meters).
+
+    ``source_of``: entity id -> its ``source_entity`` attribute;
+    ``platform_of``: entity id -> its integration (entity registry);
+    ``wrapped_of``: entity id -> the sensor it accumulates (its ``source``
+    attribute), for the wrapping integrations."""
+    seen: set[str] = set()
+    while entity_id and entity_id not in seen:
+        seen.add(entity_id)
+        if source_of.get(entity_id) or platform_of.get(entity_id) in ESTIMATING_PLATFORMS:
+            return True
+        if platform_of.get(entity_id) not in WRAPPING_PLATFORMS:
+            return False
+        entity_id = (wrapped_of or {}).get(entity_id)
+    return False
+
+
+def pickable(devices: Iterable[Mapping[str, Any]], estimates: Collection[str]) -> list[Mapping[str, Any]]:
+    """The devices of the dashboard an appliance may take over: the
+    estimates (``estimates``, see :func:`is_estimate`), never one of Energy
+    Mapper's own statistics nor a real measurement."""
+    return [d for d in others(devices) if stat_of(d) in estimates]
 
 
 def suggestion(
@@ -86,7 +133,10 @@ def suggestion(
 
 
 def take_over(
-    devices: list[Mapping[str, Any]], old_stat: str, new_stat: str
+    devices: list[Mapping[str, Any]],
+    old_stat: str,
+    new_stat: str,
+    estimates: Collection[str] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """``device_consumption`` with ``old_stat`` replaced by ``new_stat``, and
     the record of what was replaced (``{"statistic_id", "replaced",
@@ -97,9 +147,10 @@ def take_over(
     follows renames) and no ``stat_rate`` (the old one was the estimate's
     power). The devices nested in the old entry are nested in the new one.
     Refused (:class:`TakeoverError`) when the old entry is not there
-    (``not_found``), is one of ours (``invalid_format``), or when the new
-    statistic is already in the dashboard (``already_tracked``): never two
-    sources for one device."""
+    (``not_found``), is one of ours (``invalid_format``), is a real
+    measurement (``measured``: not in ``estimates``, when given, #140), or
+    when the new statistic is already in the dashboard (``already_tracked``):
+    never two sources for one device."""
     if is_own(old_stat):
         raise TakeoverError("invalid_format", f"{old_stat} is an Energy Mapper statistic")
     if in_dashboard(devices, new_stat):
@@ -107,6 +158,10 @@ def take_over(
     index = next((i for i, d in enumerate(devices) if stat_of(d) == old_stat), None)
     if index is None:
         raise TakeoverError("not_found", f"{old_stat} is not an individual device of the Energy dashboard")
+    if estimates is not None and old_stat not in estimates:
+        raise TakeoverError(
+            BLOCKED_MEASURED, f"{old_stat} is a real measurement, not an estimate: it is never replaced"
+        )
     old = dict(devices[index])
     new: dict[str, Any] = {"stat_consumption": new_stat}
     if old.get("included_in_stat"):

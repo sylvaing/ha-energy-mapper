@@ -8,9 +8,9 @@ import { energyState, parentList, pickList, preselected, type TrackingListing } 
 function listing(): TrackingListing {
   return {
     devices: [
-      { stat_consumption: "sensor.fridge_energy", name: "Fridge", included_in_stat: null },
-      { stat_consumption: "sensor.boiler_estimate_energy", name: "Boiler", included_in_stat: null },
-      { stat_consumption: "sensor.attic_energy", name: "Attic", included_in_stat: null },
+      { stat_consumption: "sensor.fridge_energy", name: "Fridge", included_in_stat: null, estimate: false },
+      { stat_consumption: "sensor.boiler_estimate_energy", name: "Boiler", included_in_stat: null, estimate: true },
+      { stat_consumption: "sensor.attic_energy", name: "Attic", included_in_stat: null, estimate: false },
     ],
     appliances: [
       {
@@ -48,38 +48,61 @@ function listing(): TrackingListing {
 test("the state of each card", () => {
   const l = listing();
   assert.deepEqual(energyState(l, "load:switch.water_heater"), { kind: "suggested", device: l.devices[1] });
-  assert.deepEqual(energyState(l, "signature:short-2000w"), { kind: "available", addable: false, pickable: true });
+  // nothing suggested, not addable (statistic not imported yet): nothing to offer;
+  // the other devices of the dashboard are never offered for replacement (#140)
+  assert.deepEqual(energyState(l, "signature:short-2000w"), { kind: "none" });
   assert.deepEqual(energyState(l, "load:switch.radiator"), { kind: "taken_over", device: "Radiator estimate" });
   // added to the dashboard by hand: nothing to offer, nothing to undo
   assert.deepEqual(energyState(l, "load:switch.pump"), { kind: "tracked" });
   // a sensor-only appliance (not listed), no listing (not an admin, older integration)
   assert.deepEqual(energyState(l, "submeter:sensor.plug_power"), { kind: "none" });
   assert.deepEqual(energyState(null, "load:switch.water_heater"), { kind: "none" });
-  // nothing to take over
-  assert.deepEqual(energyState({ ...l, devices: [] }, "signature:short-2000w"), { kind: "none" });
-  // a suggestion whose device is gone falls back to picking one
+  // a suggestion whose device is gone: nothing to replace
   const stale = { ...l, devices: l.devices.filter((d) => d.name !== "Boiler") };
-  assert.deepEqual(energyState(stale, "load:switch.water_heater"), { kind: "available", addable: false, pickable: true });
+  assert.deepEqual(energyState(stale, "load:switch.water_heater"), { kind: "none" });
+});
+
+test("a real measurement is never offered for replacement (#140)", () => {
+  const l = listing();
+  // the integration suggested the fridge's plug (an older integration, or by
+  // mistake): it is a real measurement, not offered
+  l.appliances[0].suggested = [
+    { stat_consumption: "sensor.fridge_energy", reason: "device" },
+    { stat_consumption: "sensor.boiler_estimate_energy", reason: "estimate" },
+  ];
+  assert.deepEqual(energyState(l, "load:switch.water_heater"), { kind: "suggested", device: l.devices[1] });
+  assert.deepEqual(
+    pickList(l, "load:switch.water_heater").map((d) => d.name),
+    ["Boiler"],
+  );
+  // an integration without the estimate flag: nothing is offered
+  const old = { ...l, devices: l.devices.map(({ estimate: _e, ...d }) => d) };
+  assert.deepEqual(energyState(old, "load:switch.water_heater"), { kind: "none" });
+});
+
+test("an appliance measured by its own sensor offers neither Add nor Replace (#140)", () => {
+  const l = listing();
+  Object.assign(l.appliances[0], { blocked: "measured", addable: true });
+  assert.deepEqual(energyState(l, "load:switch.water_heater"), { kind: "none" });
+  assert.deepEqual(pickList(l, "load:switch.water_heater"), []);
+  assert.equal(preselected(l, "load:switch.water_heater"), "");
+  // what it did before stays undoable
+  Object.assign(l.appliances[2], { blocked: "measured" });
+  assert.deepEqual(energyState(l, "load:switch.radiator"), { kind: "taken_over", device: "Radiator estimate" });
 });
 
 test("an appliance nothing tracks can be added (#108), and removed once added", () => {
   const l = listing();
   const kettle = l.appliances[1];
   kettle.addable = true;
-  // Add is the primary action; taking over a device is still possible
-  assert.deepEqual(energyState(l, "signature:short-2000w"), { kind: "available", addable: true, pickable: true });
-  // an empty dashboard: Add alone
-  assert.deepEqual(energyState({ ...l, devices: [] }, "signature:short-2000w"), {
-    kind: "available",
-    addable: true,
-    pickable: false,
-  });
+  assert.deepEqual(energyState(l, "signature:short-2000w"), { kind: "available" });
+  assert.deepEqual(energyState({ ...l, devices: [] }, "signature:short-2000w"), { kind: "available" });
   // added by the panel: Remove; added by hand: nothing to do
   Object.assign(kettle, { in_dashboard: true, addable: false, added: true });
   assert.deepEqual(energyState(l, "signature:short-2000w"), { kind: "added" });
   kettle.added = false;
   assert.deepEqual(energyState(l, "signature:short-2000w"), { kind: "tracked" });
-  // the parents it may be nested in, by name
+  // the parents it may be nested in, by name (real sub-meters included)
   assert.deepEqual(
     parentList(l).map((d) => d.name),
     ["Attic", "Boiler", "Fridge"],
@@ -96,18 +119,13 @@ test("the Add confirmation warns about double counting, in English and French", 
   assert.notEqual(en("add_remove_confirm", { name: "Fridge" }), fr("add_remove_confirm", { name: "Fridge" }));
 });
 
-test("the picker lists the suggestions first, then the others by name", () => {
+test("Replace offers the suggested estimates only, the first preselected", () => {
   const l = listing();
   assert.deepEqual(
-    pickList(l, "load:switch.water_heater").map((x) => [x.device.name, x.suggested]),
-    [
-      ["Boiler", true],
-      ["Attic", false],
-      ["Fridge", false],
-    ],
+    pickList(l, "load:switch.water_heater").map((d) => d.name),
+    ["Boiler"],
   );
   assert.equal(preselected(l, "load:switch.water_heater"), "sensor.boiler_estimate_energy");
-  // without a suggestion nothing is preselected: the user picks
   assert.equal(preselected(l, "signature:short-2000w"), "");
   assert.deepEqual(pickList(null, "x"), []);
 });
@@ -119,4 +137,7 @@ test("the confirmation names both sides, in English and French", () => {
   assert.match(en("takeover_confirm", params), /Replace Boiler with Water heater/);
   assert.match(fr("takeover_confirm", params), /Remplacer Boiler par Water heater/);
   assert.notEqual(en("takeover_action"), fr("takeover_action"));
+  // the label says the result, with the device's name (#140)
+  assert.equal(en("takeover_action", { device: "Boiler" }), "Replace Boiler in the Energy dashboard");
+  assert.equal(fr("takeover_action", { device: "Boiler" }), "Remplacer Boiler dans le tableau de bord Énergie");
 });

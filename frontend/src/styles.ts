@@ -1879,6 +1879,34 @@ export const panelStyles = css`
     border-top: 1px solid var(--divider-color);
     padding: 2px 6px;
   }
+  .appliance-help-toggle {
+    width: 36px;
+    height: 36px;
+    color: var(--secondary-text-color);
+  }
+  .appliance-help-toggle svg {
+    width: 20px;
+    height: 20px;
+  }
+  .appliance-help-toggle[aria-expanded="true"] {
+    color: var(--primary-color);
+  }
+  .appliance-help {
+    margin: 0;
+    padding: 6px 16px 10px 16px;
+    list-style: none;
+    display: grid;
+    gap: 6px;
+    font-size: var(--ha-font-size-s, 13px);
+    color: var(--secondary-text-color);
+  }
+  .appliance-help-label {
+    color: var(--primary-text-color);
+    font-weight: var(--ha-font-weight-medium, 500);
+  }
+  .appliance-help-label::after {
+    content: " —";
+  }
   .appliance-settings {
     display: inline-flex;
     align-items: center;

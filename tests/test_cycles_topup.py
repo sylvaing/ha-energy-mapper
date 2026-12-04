@@ -119,13 +119,20 @@ class TestSecondElement(unittest.TestCase):
         self.assertFalse(any(a is before or a is late for a in c.members))
         self.assertEqual(len(heat_phases(c)), 1)
 
-    def test_not_past_the_next_cycle(self):
-        # another appliance heats before the burst: the burst is not the first cycle's
+    def test_another_appliance_heating_before_the_top_up(self):
+        # another appliance heats between the first heating and the top-up
+        # (#132): the top-up is still the cycle's, the other heating is not
         other = act(120, 20, 3000)
         acts = [*programme(peaks=False), other]
-        top_up = acts[2]
         found = cycles_of(acts)
-        self.assertFalse(any(a is top_up for c in found for a in c.members))
+        (c,) = [c for c in found if any(a is acts[0] for a in c.members)]
+        self.assertEqual([a.power_w for a in c.members], [1500, 2200, 2200])
+        # the other heating in the pump's activity is a candidate of its own
+        self.assertEqual([[a.power_w for a in x.members] for x in found if x is not c], [[3000]])
+        self.assertEqual([round(p.power_w / 500) * 500 for p in heat_phases(c)], [1500, 2000])
+        self.assertAlmostEqual(
+            heat_phases(c)[1].offset_s - heat_phases(c)[0].offset_s, 136 * MIN, delta=2 * MIN
+        )
 
     def test_a_short_run_of_the_element_is_no_heating(self):
         # the element runs under a minute, a quarter of an hour later: the

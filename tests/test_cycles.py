@@ -275,7 +275,9 @@ class TestRegistryAndAttribution(unittest.TestCase):
             # those found from their heatings alone leave the other loads between them
             skeletons = {c["start"] for c in report["cycles"] if c.get("skeleton")}
             for c in cycles:
-                # no activation of more than 1 kW left inside a recognised cycle
+                # no heating of its power left inside a recognised cycle (another
+                # appliance heating at another power during it keeps its uses, #132)
+                own = [p["power_w"] for p in c["phases"] if p["kind"] == HEAT]
                 inside = [
                     a
                     for a in report["activations"]
@@ -284,6 +286,7 @@ class TestRegistryAndAttribution(unittest.TestCase):
                     and c["start"] <= a["start"] < a["end"] <= c["end"]
                     and a["power_w"] >= 1000
                     and a["end"] - a["start"] >= 300
+                    and any(abs(a["power_w"] - w) <= 0.15 * max(a["power_w"], w) for w in own)
                 ]
                 if c["start"] not in skeletons:
                     self.assertEqual(inside, [], c)

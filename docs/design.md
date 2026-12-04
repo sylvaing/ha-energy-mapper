@@ -1008,16 +1008,19 @@ light version (standard library, deterministic, a few ms per day) groups them:
    switched loads and the activations longer than 2.5 h (a water heater) is *active* from
    `low_w` (50 W): a local threshold far below the step threshold. Active minutes with pauses
    shorter than `max_gap_s` (10 min) form segments. The heating-like activations (steady, at
-   least 1 kW, 5 min to 2 h, not a kettle) are chained (add-on 0.27.0+): one joins the chain of
-   the one before when its power is within `bridge_tol` (15 %) of it and it starts at most
-   `bridge_s` (2 h 30) after its end, **whatever runs between them**: a dishwasher's pump of a
-   few tens of watts is often under the noise of the curve or mixed with the evening's loads,
-   and its two heatings would otherwise be two candidates, or none. A candidate is looked for
+   least 1 kW, 5 min to 2 h, not a kettle) are chained (add-on 0.27.0+): one joins a chain
+   when its power is within `bridge_tol` (15 %) of the chain's last heating and it starts at
+   most `bridge_s` (2 h 30) after its end, **whatever runs between them**: a dishwasher's pump
+   of a few tens of watts is often under the noise of the curve or mixed with the evening's
+   loads, and its two heatings would otherwise be two candidates, or none. The chains are made
+   by power and may interleave (add-on 0.37.0+, point 9; before, a heating was only compared
+   with the one just before it in time). A candidate is looked for
    around each chain: from 20 min before its first heating to 100 min after its last (a TV or
    a fridge next to it must not stretch it for hours), within the segments of activity of its
-   first and last heating, and before the next chain's window. Its *members* are the
+   first and last heating, after the chains that ended before its first heating and before
+   the window of those that start after its last one. Its *members* are the
    activations inside it that can be one of its phases (not a cycling session such as a hob,
-   not a short burst of heating power such as a kettle). Its own power, minute by minute, is
+   not a short burst of heating power such as a kettle, not a heating of another chain). Its own power, minute by minute, is
    the load minus the base, the switched loads, every non-member activation and the **load
    around it** (the lower of the medians of `local_base_s`, 20 min, before and after it, at
    least 0; add-on 0.27.0+: the evening's lights are no longer in it), and it is trimmed to
@@ -1152,10 +1155,12 @@ light version (standard library, deterministic, a few ms per day) groups them:
      not one (the heating going on after a short stop shows no other element, and the kettles
      of that power stay out).
    - **Its bursts are the cycle's** (`_second_elements`). The bursts within `bridge_tol` of
-     a shown one that start after the chain's first heating, at most `bridge_s` after its
-     last one, and end before the next chain's first heating, join the chain, with the shown
-     ones. They are members of the candidate (their energy is its own), and the window runs
-     to 100 minutes after the last of them.
+     a shown one that start after the chain's first heating and at most `bridge_s` after its
+     last one join the chain, with the shown ones (until add-on 0.37.0 they also had to end
+     before the next chain's first heating: with chains that interleave, point 9, another
+     appliance heating before the top-up no longer stops them). They are members of the
+     candidate (their energy is its own), and the window runs to 100 minutes after the last
+     of them.
    - **A top-up heating** is one of them that lasts at least `topup_min_s` (2 min 30, half
      the shortest phase): it counts as a heating (two heatings apart need no low activity
      between them, as in point 1), and its heating run is a **phase whatever its length**
@@ -1186,6 +1191,75 @@ light version (standard library, deterministic, a few ms per day) groups them:
    first heating's own power, or of an element no changeover showed. *Low activity between
    the two*: any load running beside the cycle gives it (a heat pump did, on those nights),
    so it tells nothing of a kettle.
+
+9. **Chains that interleave** (#132, add-on 0.37.0+). The chain of point 1 was built in start
+   order, each heating against the one just before it, and a chain's window started after
+   the end of the chain before it. That holds when nothing else heats around the cycle. A
+   house on an off-peak tariff starts several loads at the same hour every night, and then:
+   a heating of another power **between** the two heatings of a dishwasher (a towel rail,
+   an oven) was "the one before" of the second heating, the chain was cut, and each heating
+   alone with a pump under `low_w` is no candidate; a heating of another power that started
+   **before** the first heating and ends between the two (a car charging for up to 2 h, as a
+   chain of its own) pushed the dishwasher's window after its end, the first heating out of
+   it. The step engine found both heatings in every such case; only the chaining lost them,
+   and the programme was never proposed (once a template is validated, `find_skeletons`
+   looks among all the activations and was not concerned).
+   - **Chained by power** (`_chains`). A heating joins the chain whose last heating is of
+     its power (`bridge_tol`) and ended at most `bridge_s` before it starts (the latest such
+     chain), or starts one. A heating of another power in between is a chain of its own.
+   - **Windows.** A chain bounds another only when they follow each other: a window starts
+     after the last heating of the chains that **ended before its first heating**, and ends
+     before the window of the chains that **start after its last heating** (20 minutes
+     before their first heating): days where the heatings come one after the other give
+     exactly the candidates of before. A chain that heats between its heatings, or over one
+     of them, does not bound it, and the two windows overlap. Two chains of one power (two
+     runs of an appliance, more than `bridge_s` apart) never overlap.
+   - **Members.** A heating is of one chain: in the window of another one it is not a member
+     but one of the *others*, whose power is taken out of the candidate's own, as any use
+     that is not a phase of it. The activations that are no heating (under 1 kW) may be
+     members of two overlapping candidates.
+   - **Two candidates on the same minutes** share what the load draws besides their
+     heatings. Both are reported (the registry learns from each; a single heating in the
+     low activity of another appliance's cycle looks like a cycle of its own, as it did
+     when it cut that cycle in three). In `attribute`, the candidate nearest to its
+     template is recognised first, and the next one does not count again the power the
+     first took outside its heatings (`_left`); one that shares a member with a recognised
+     cycle is left as it is. `find_skeletons` still looks only where no cycle was recognised.
+   - **Not changed: a heating of the cycle's own power between its heatings** (an unrelated
+     2.1 kW use between two 2.2 kW heatings) joins the chain: the candidate has three
+     heatings and its skeleton is not compared with the programme's two. Nothing on the
+     day's curve tells it from a third heating; the delay that recurs on the other days
+     would, which is the registry's knowledge (trying the candidate's sub-skeletons against
+     the clusters), not the day's. Once the programme is validated it is found from its two
+     heatings alone, as before. And chaining by power lets an unrelated heating of the same
+     power join a chain **across** another appliance's heating, which used to stop it (it
+     already joined when nothing heated in between).
+
+   Measured (synthetic house of the issue: base 250 W, noise 15 W, a 30 W pump for 5 h 10,
+   2.2 kW heatings of 15 min at +51 min and +2 h 33; candidates of `analyze()`): with a
+   1.5 kW load for 30 min between the heatings, none before, one with the two heatings 102
+   min apart now; with 7 kW from the start for 2 h, none and one; with both, one false
+   candidate before (the 7 kW load alone) and the right one now; 7 kW for more than
+   `long_s`, or nothing else, one before and after. Ten evenings of the eco programme below
+   with a 1.5 kW load between its heatings and 7 kW over the first one: no candidate with
+   the two heatings and three single-heating templates before; ten candidates, the
+   programme's template and ten cycles recognised now. The evaluations below: the eco programme (20 days, seeds 3 to
+   6) keeps recall and the programme's precision at 100 %, with more of its cycles found
+   as candidates (an oven between the heatings on some days) instead of from their
+   heatings alone; on seed 3 a second template appears, the oven in the evening's loads
+   (three recognitions that are no programme, the "oven + fridge" pattern of the other
+   evaluation; more candidates of it are alike now that the cycle's activity is around it).
+   The three appliances (60 days, seeds 7, 11, 13): 76, 58 and 68 cycles right (75, 59 and
+   66 before), precision 0.86, 0.82, 0.94 (0.86, 0.82, 0.97). On the reference installation
+   (15 days, both configurations of `tools/benchmark.py`, with `--cycle-truth`) the results
+   are the same byte for byte; the candidates differ on three days of cooking at noon
+   (interleaved heatings of an oven and a hob), none of them a run of the dishwasher. On
+   the contributor's installation of #131 (9 days) the candidates are the same but for the
+   night of 29/11, which is no better: a car charges over the cycle; with the sub-meters
+   declared the first heating is not a use at all (no candidate, before and after), and
+   without them the steps give a false 2.1 kW use of 106 minutes (it runs from the start of
+   a short burst to the end of the top-up heating), now chained with an earlier heating of
+   that power. Nothing to chain there until the steps are right.
 
 **Evaluation** on synthetic cycles (`tests/test_cycles.py`, `--eval`: a dishwasher, a washing
 machine and a tumble dryer on about half of the days each, random phase durations and powers,
@@ -2541,7 +2615,7 @@ threshold, the cold appliances and the small uses:
    resolution a 30 to 70 s ramp is one or two minutes, a 4-minute ramp four.
 3. **Run**: it lasts while what is left, as a median of three minutes, stays at least half
    the threshold above the level before (`hold_share`); a dip of up to 2 minutes
-   (`max_dip_s`) does not end it, nor (add-on 0.37.0+, #133) a **stop** of up to 5 minutes
+   (`max_dip_s`) does not end it, nor (add-on 0.38.0+, #133) a **stop** of up to 5 minutes
    (`max_stop_s`) when what is left is then above the level again for 5 minutes at least
    (`resume_s`): a heat pump stops three or four minutes to defrost or to go from heating to
    hot water, and each stop used to end the block and start another one, with its own level
@@ -2561,7 +2635,7 @@ threshold, the cold appliances and the small uses:
    on the high level within **50 %** (`VariableConfig.power_tol`; `RegistryConfig.variable_tol`
    in the registry, stored as `variable_tol`, which the `Matcher` uses for this group): a
    heat pump's blocks modulate, and at 12 % each night would make several signatures. It was
-   30 % until add-on 0.37.0 (#133): the high level follows the weather and the hot water
+   30 % until add-on 0.38.0 (#133): the high level follows the weather and the hot water
    (0.45 to 2.1 kW over nine days on the installation of the issue), and one heat pump made
    five signatures in the registry, two at 50 %. The clusters are still centred (the nearest
    centre within the tolerance), so a range wider than 1 to 2 makes two signatures. The
@@ -2612,7 +2686,7 @@ steady load of a quarter of an hour or more is a block too, so on an installatio
 variable appliance the `var-` signatures are cooking sessions and the like, which the review
 lets the user ignore; a block crossing midnight is two.
 
-**Against a heat pump's own sub-meter** (#133, add-on 0.37.0). A contributor's house meter
+**Against a heat pump's own sub-meter** (#133, add-on 0.38.0). A contributor's house meter
 replayed day by day as the service does (the registry carried from day to day; the heat pump's
 sub-meters are not declared, they are only the truth): 6 days, 41 runs of the outdoor unit
 (above 150 W, stops under 5 minutes merged, 10 minutes or more), 57.4 kWh with the hot-water
@@ -3368,7 +3442,7 @@ at a time.
   above the detail and the segmented control stacks.
 
 Not in this version: "probable sub-meter" (a power sensor whose steps coincide with the
-whole-house steps). "Take over tracking" (#13) is on the appliance cards (§ 8.5).
+whole-house steps). "Replace <device> in the Energy dashboard" (#13) is on the appliance cards (§ 8.5).
 
 ### 8.4 Entity suggestions (#41, #43)
 
@@ -3600,7 +3674,7 @@ pushes the appliances and records `validate` with the appliance's key (`POST /ap
 the signature is `validated` and labelled with the appliance's name. A signature already used
 by an appliance is refused (`already_linked`).
 
-### 8.5 Take over tracking in the Energy dashboard (#13)
+### 8.5 Replace a device of the Energy dashboard (#13, #140)
 
 Many users already track a device in the Energy dashboard with an estimate (a powercalc sensor
 driven by its relay, a fixed-power template). Once Energy Mapper measures the appliance, its
@@ -3609,20 +3683,31 @@ twice, so the replacement is a single update of `device_consumption`.
 
 **Pure rules** (`custom_components/energy_mapper/takeover.py`, unit tested on plain prefs):
 
-- *Candidates*: every individual device that is not an Energy Mapper statistic. *Suggested*
-  for an appliance (`suggestion`): its energy sensor's `source_entity` is one of the
-  appliance's relays (`estimate`), or the sensor, or its `source_entity`, belongs to the Home
-  Assistant device of one of its relays (`device`, a smart plug's own energy sensor). A
-  signature-only appliance gets no suggestion; the user picks. Only appliances with a
-  statistic of their own (a relay or a signature source) are listed; one measured by a power
-  sensor only is not.
+- *Candidates* (`pickable`, #140): the individual devices that are **estimates**
+  (`is_estimate`), never a real measurement nor an Energy Mapper statistic. An estimate is an
+  energy sensor with a `source_entity` attribute (powercalc and the estimation integrations
+  that follow its convention), one of an estimating integration (`powercalc`), or a Riemann
+  sum / utility meter (`integration`, `utility_meter`) whose `source` is one. Anything else
+  is a real measurement (a smart plug, a CT clamp, a template, which may well add up real
+  meters): replacing it would lose the measurement in the dashboard, and since the analysis
+  reads the dashboard to know what to subtract (§ 5), the device would no longer be
+  subtracted and would come back as a signature that the replacement partly measures itself.
+  *Suggested* for an appliance (`suggestion`, among the candidates only): its energy sensor's
+  `source_entity` is one of the appliance's relays (`estimate`), or the sensor, or its
+  `source_entity`, belongs to the Home Assistant device of one of its relays (`device`: an
+  estimate attached to the relay's device; a smart plug's own energy sensor is a real
+  measurement, never suggested). Only appliances with a statistic of their own (a relay, an
+  operation state or a signature source) are listed; one measured by a power sensor only is
+  not. One that also has a sub-meter source (merged with a plug) is listed with `blocked:
+  "measured"`: nothing to estimate, so no suggestion and not `addable`.
 - *Take over* (`take_over`): the entry is replaced **in place** by
   `{"stat_consumption": <statistic>}`, keeping its `included_in_stat`; no `name` (the
   statistic's metadata name is the appliance's and follows renames), no `stat_rate` (it was
   the estimate's power). Devices nested in the old entry (`included_in_stat`) are nested in
   the statistic. Refused when the statistic is already in the dashboard (`already_tracked`),
-  the device is gone (`not_found`, the prefs changed since the panel loaded) or is one of
-  ours. The record `{statistic_id, replaced, children}` is returned.
+  the device is gone (`not_found`, the prefs changed since the panel loaded), is one of
+  ours, or is a real measurement (`measured`, #140: `take_over` is given the estimates). The
+  record `{statistic_id, replaced, children}` is returned.
 - *Undo* (`restore`): the old entry takes the statistic's place (with the statistic's current
   `included_in_stat`); if the old entry is already back (re-added by hand) the statistic just
   leaves; if the statistic is gone too, the old entry is appended. Devices nested in the
@@ -3632,7 +3717,10 @@ twice, so the replacement is a single update of `device_consumption`.
 energy manager (`energy.data.async_get_manager`, `async_update({"device_consumption": …})`),
 so the other entries and the sources are untouched, under a lock. A take-over also needs the
 statistic to be imported already (`no_statistic` otherwise: the dashboard would show
-nothing). The records live in the integration's store (`takeovers`: appliance key →
+nothing). Take-over and *Add* are refused for an appliance a sensor of its own measures
+(`measured`, `dashboard_blocker`; the duplicates of a real measurement, #141, will add their
+own reason there), and a take-over of a device that is not an estimate is refused
+(`measured`): the websocket enforces what the panel hides. The records live in the integration's store (`takeovers`: appliance key →
 `{statistic_id, replaced, children, name, at}`), in Home Assistant's backups. A new take-over
 overwrites a stale record of the same appliance.
 
@@ -3645,10 +3733,13 @@ then runs the undo. Ignoring it leaves the dashboard as it is.
 **Panel** (Appliances tab, administrators; `frontend/src/takeover.ts`, unit tested): under
 each card with a statistic, a line *Energy dashboard*: "replaces *Boiler*" with *Undo*; "In
 the Energy dashboard" (added by hand: nothing to do); "*Boiler* is probably this appliance"
-or "Not in the Energy dashboard" with *Take over tracking*. The action opens a confirmation
-inside the card: a picker of the devices (suggestions first, preselected, then the others by
-name), a text naming both sides and saying that past days change too, *Replace* / *Cancel*.
-*Undo* has its own confirmation (*Put back*). Nothing changes before the confirmation.
+with *Replace Boiler in the Energy dashboard* (only when an estimate is suggested, #140); "Not
+in the Energy dashboard" with *Add to the Energy dashboard*. The action opens a confirmation
+inside the card: the suggested estimate (a picker when there are several, the first
+preselected; never the other devices), a text naming both sides and saying that past days
+change too, *Replace* / *Cancel*. *Undo* has its own confirmation (*Put back*). Nothing
+changes before the confirmation. *Undo* and *Remove* stay offered whatever happened since
+(a plug merged in later included).
 
 **Add to the Energy dashboard** (#108). An appliance found from its signature alone (a
 fridge's cold cycles, a pump) is often tracked by nothing in the dashboard: there is nothing
@@ -3664,9 +3755,9 @@ statistic can also be **appended** as a new individual device:
   level without one), like `restore`. An entry already removed by hand leaves the list as it
   is.
 - *Double counting*: `addable` in `energy_mapper/tracking` is true only when the statistic is
-  imported, not in the dashboard, and **no device is suggested** for the appliance (an
-  estimate driven by its relay, a sensor of its relay's own device: the same appliance
-  measured already, so *Take over tracking* stays the action). Anything else the integration
+  imported, not in the dashboard, not `blocked` (#140) and **no device is suggested** for the
+  appliance (an estimate driven by its relay or attached to its relay's device: the same
+  appliance estimated already, so *Replace* stays the action). Anything else the integration
   cannot know (a plug on another device, a sub-meter of the appliance's own line), so the
   confirmation says it: add only if no plug or sub-meter of the dashboard already measures
   this appliance on its own.
@@ -3679,10 +3770,32 @@ statistic can also be **appended** as a new individual device:
   `added_removed_<key>` (recreated at start-up); its fix runs `remove` (the entry would point
   to a cleared statistic, or to one that is no longer fed).
 - *Panel*: for an appliance with no suggestion, "Not in the Energy dashboard" with *Add to the
-  Energy dashboard* (primary) and *Take over tracking* (when there are devices to pick). The
+  Energy dashboard* (primary; no generic device picker since #140). The
   confirmation in the card has the optional parent picker (none by default) and the
   double-counting warning; once added, "In the Energy dashboard" with *Remove* (its own
   confirmation).
+
+**The actions of a card** (#140, `frontend/src/card-actions.ts`, unit tested). Labels say
+what the user gets, and an action that makes no sense for the appliance is not offered:
+
+| Action | Offered when | Help line (also the button's tooltip) |
+|---|---|---|
+| *Add to the Energy dashboard* | `addable` (above) | a new device; never when a plug of the dashboard measures it |
+| *Replace <device> in the Energy dashboard* | an estimate is suggested | in place of that estimate; Undo puts it back; a real measurement is never replaced |
+| *Undo* / *Remove* | it took over a device / the panel added it | puts the device back / removes only that entry |
+| *Learn to recognise it from its running state* | an operation-state source (#79), nothing teaching it | each run is measured on the curve and learned |
+| *Teach it with a temporary plug* | no relay (its relay measures it already), nothing teaching it; with a sub-meter of its own, only that sensor may teach it (the #14 flow: the plug teaches, then goes) | a few days on a smart plug, then recognised in the curve |
+| *Back to review* | a signature source (#128) | the signature loses the name, its history is kept |
+| *Settings* | always | rename, change its sources, or delete: "not interested", signature ignored, history cleared |
+
+A help icon next to *Settings* opens the list of the card's actions with their help line, so
+the difference between *Delete* and *Back to review* is written down. The integration refuses
+a plug teacher for an appliance with a relay, or a plug other than its own sub-meter
+(`measured`). The card's description says how it is tracked: "Recognised in the curve ·
+estimated", "Switch · measured", "Running state · measured over each run" (a switched load
+whose entity is a `sensor`: an operation state), "Measured by its sensor", "Being taught by a
+plug" / "by its running state" (the teaching plug is not listed as a source), "Merged: … ·
+estimated / measured".
 
 **Add-on side**: nothing new. An added statistic is ours, never an input of the analysis. The
 prefs are read live before each analysis (§ 5), so the
@@ -3834,8 +3947,8 @@ with `name` instead of `appliance` creates the appliance (with `track`, its oper
 a switched-load source with the on-states).
 
 **Panel** (`frontend/src/connected.ts`, unit tested). *Learn from a connected appliance* at the
-top of the *Appliances* card (administrators, add-on with teaching), and *Learn from its state*
-on the card of an appliance tracked by a `sensor` switched load: a form inside the card with
+top of the *Appliances* card (administrators, add-on with teaching), and *Learn to recognise it
+from its running state* on the card of an appliance tracked by a `sensor` switched load: a form inside the card with
 the device (the appliance's own first), the name (a new appliance), the operation state and
 its running states as check boxes (from the `enum` options), the phase state, energy counter
 and programme (all optional, preselected from the proposal), *Also track it by its state*
@@ -4610,8 +4723,11 @@ step stays. Multi-phase appliances (§ 4.9): two appliances back to
   with it. The review does not say yet that a proposed signature came back from an
   appliance, nor the name it had. With an add-on before 0.29.0 an immature signature is not
   listed until it is mature.
-- Take over tracking (#13) suggests devices from relays only (estimate source or Home
-  Assistant device); a signature appliance's device is picked by hand. Merging away a
+- Replace (#13) suggests estimates from relays only (estimate source or Home Assistant
+  device); a signature appliance gets no suggestion and is added instead. A device is an
+  estimate only when Home Assistant says so (`source_entity`, powercalc, or a Riemann sum /
+  utility meter of one, #140): a template sensor computing a fixed power is a real measurement
+  for the integration, so it is never replaced (remove it by hand in the Energy settings). Merging away a
   taken-over appliance raises the same Repairs issue as a deletion; restoring then counts
   the former device next to the target appliance if the target's statistic is in the
   dashboard too (the target now includes the merged part): the user decides. The Energy
