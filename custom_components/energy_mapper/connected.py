@@ -13,9 +13,11 @@ Nothing is specific to a vendor: a device qualifies by having an ``enum``
 sensor; the operation state is the ``enum`` whose options include a running
 word (``run``, ``running``...), a door-like ``enum`` (``open`` / ``closed`` /
 ``locked``) is never one; an alert or event ``enum`` (``off`` / ``present`` /
-``confirmed``...) is never proposed as the phase or the programme, and the
-active programme wins over the selected one; generic words of the entity ids
-only break ties.
+``confirmed``...) is never proposed as the phase or the programme, nor is a
+control ``select`` or an ``enum`` whose options are those of an operation
+state (``stop`` / ``run`` / ``pause``, or the operation state's own options,
+#169); the active programme wins over the selected one; generic words of the
+entity ids only break ties.
 
 Pure: plain dicts in (entity registry entries, states, device names), plain
 dicts out; ``recorded`` tells whether the recorder keeps an entity (None:
@@ -38,6 +40,25 @@ DOOR_WORDS = frozenset({"open", "opened", "closed", "close", "locked", "unlocked
 # option values of an alert or event state (Home Connect "salt nearly empty",
 # "programme finished"...): never a phase nor a programme
 ALERT_WORDS = frozenset({"off", "on", "present", "confirmed", "none", "true", "false"})
+# option values of an operation state: a select or an enum whose options are
+# all among them (a run / pause / stop control) is never a programme (#169)
+OPERATION_WORDS = frozenset(
+    {
+        "stop",
+        "stopped",
+        "run",
+        "running",
+        "pause",
+        "paused",
+        "on",
+        "off",
+        "idle",
+        "standby",
+        "start",
+        "end",
+        "finished",
+    }
+)
 # generic words of the entity ids, for ties only
 _OPERATION_HINTS = ("operation", "status", "state", "run")
 _PHASE_HINTS = ("phase", "job", "step", "stage", "progress", "cycle")
@@ -77,6 +98,17 @@ def is_alert(options: Iterable[str]) -> bool:
     tells nothing about the phase or the programme of a cycle."""
     values = {o.lower() for o in options}
     return bool(values) and values <= ALERT_WORDS
+
+
+def is_operation(options: Iterable[str], state_options: Iterable[str] = ()) -> bool:
+    """Options that say whether the appliance runs, not which programme
+    (#169): all of them among the usual operation words, or among the
+    options of the appliance's own operation state ``state_options``. No
+    options: nothing tells, so False."""
+    values = {o.lower() for o in options}
+    if not values:
+        return False
+    return values <= OPERATION_WORDS or values <= {o.lower() for o in state_options}
 
 
 def devices(
@@ -171,7 +203,13 @@ def _device(
     )
     if phase is not None and _hint(phase, _PROGRAM_HINTS) > _hint(phase, _PHASE_HINTS):
         phase = None  # a programme state, not a phase
-    programs = selects + [e for e in rest if e != phase]
+    # a run / pause / stop control is no programme (#169)
+    state_options = _options(_attrs(states, operation))
+    programs = [
+        e
+        for e in selects + [e for e in rest if e != phase]
+        if not is_operation(_options(_attrs(states, e)), state_options)
+    ]
     program = max(
         programs,
         key=lambda e: (

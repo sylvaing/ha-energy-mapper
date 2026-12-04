@@ -4010,7 +4010,11 @@ its power is its measured level, and a signature of it would only compete with i
 `coordinator._async_auto_learn` (each synchronisation, after the discovery) sets the teacher
 `connected.state_teacher` proposes: the source's entity and on-states (else the running
 options of the state), and the phase, counter (a `sensor`) and programme of its device that no
-other appliance uses. No `since`: every stored day counts. It waits for an add-on that
+other appliance uses (never a run / pause / stop control, #169). A state teacher stored with
+such a control as its programme (integration 0.31.0 to 0.33.0) forgets it at the next
+synchronisation (`coordinator._async_drop_control_programs`): the learning goes on with its
+`since`, on-states, phase and counter; a programme entity that is gone or has no options is
+kept. No `since`: every stored day counts. It waits for an add-on that
 measures whole runs (`AUTO_LEARN_MIN_ADDON`) and for the state to exist (a state created
 later in the boot is found by the synchronisation at Home Assistant's start, #167), and does nothing for
 a state the recorder does not keep (`learning_off: "not_recorded"` in `energy_mapper/appliances`,
@@ -4066,7 +4070,12 @@ state another `enum` (most options; not one named like a programme); the program
 `select` (or an `enum` named like one), the active or current one before the one selected for
 the next start; an alert or event `enum` (all its options among `off`, `on`, `present`,
 `confirmed`, `none`, `true`, `false`) is never proposed as the phase nor the programme, only
-listed; the counter a `total_increasing` energy sensor.
+listed; nor is a run / pause / stop control (`is_operation`, integration 0.34.0+, #169): a
+`select` or `enum` whose options are all among the operation words (`stop`, `stopped`, `run`,
+`running`, `pause`, `paused`, `on`, `off`, `idle`, `standby`, `start`, `end`, `finished`,
+case-insensitive) or among the operation state's own options, which leaves the programme empty
+(a dryer whose control `select` repeats its state's `stop` / `run` / `pause`); the counter a
+`total_increasing` energy sensor.
 `recorded` comes from the recorder's entity filter (`get_instance(hass).entity_filter`; None
 without a recorder). `energy_mapper/teach` with `mode: "state"` checks the entities exist,
 the on-states and the counter's domain, refuses an add-on older than 0.14.0 (`not_supported`,

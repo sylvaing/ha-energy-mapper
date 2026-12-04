@@ -500,7 +500,8 @@ no useful power sensor (some stay at 0 W while the appliance runs). *Learn from 
 appliance* (top of the *Appliances* tab, administrators; *Learn to recognise it from its running
 state* on the card of an appliance already tracked by such a state) lists the devices that have an operation state,
 proposes its entities (operation state and the states in which it runs, phase state, energy
-counter, programme), says which ones the recorder does not keep, and starts learning once you
+counter, programme; a control that only offers `run` / `pause` / `stop` is no programme),
+says which ones the recorder does not keep, and starts learning once you
 confirm (a new appliance can also be tracked by its state at once). Each run is then
 measured on the whole-house curve (what the house draws above its usual level around the run,
 so a slow start or a cycle of very different phases is measured as it is), its phases named
@@ -1340,7 +1341,8 @@ pendant que l'appareil fonctionne). *Apprendre d'un appareil connecté* (en haut
 carte d'un appareil déjà suivi
 par un tel état) liste les appareils qui ont un état de fonctionnement, propose ses entités
 (état de fonctionnement et états pendant lesquels il fonctionne, état de la phase, compteur
-d'énergie, programme), signale celles que l'enregistreur ne conserve pas, et lance
+d'énergie, programme ; une commande qui n'offre que `run` / `pause` / `stop` n'est pas un
+programme), signale celles que l'enregistreur ne conserve pas, et lance
 l'apprentissage une fois confirmé (un nouvel appareil peut aussi être suivi par son état tout
 de suite). Chaque cycle est alors mesuré sur la courbe de la maison (ce que la maison consomme
 au-dessus de son niveau habituel autour du cycle : un démarrage progressif ou un cycle aux

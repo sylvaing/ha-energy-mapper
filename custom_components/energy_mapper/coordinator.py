@@ -40,7 +40,7 @@ from .appliances import (
     signature,
     signature_group,
 )
-from .connected import hass_devices, recorder_filter, state_teacher
+from .connected import hass_devices, is_operation, recorder_filter, state_teacher
 from .const import (
     AUTO_LEARN_MIN_ADDON,
     CONNECTED_MIN_ADDON,
@@ -1607,6 +1607,32 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             covered.update((s.type, s.id) for s in a.sources)
 
     @callback
+    def _async_drop_control_programs(self) -> None:
+        """A state teacher stored with a run / pause / stop control as its
+        programme (#169, before 0.34.0) forgets it: the learning goes on,
+        with everything else it had. An entity that is gone or tells no
+        options is kept."""
+        entry = self.config_entry
+        for sid, a in self.appliances_by_subentry().items():
+            teacher = a.teacher
+            if teacher is None or not teacher.is_state or not teacher.program_entity:
+                continue
+            program = self.hass.states.get(teacher.program_entity)
+            if program is None:
+                continue
+            own = self.hass.states.get(teacher.entity_id)
+            own_options = own.attributes.get("options") if own is not None else None
+            state_options = [*(own_options if isinstance(own_options, list) else []), *teacher.on_states]
+            options = program.attributes.get("options")
+            if not isinstance(options, list) or not is_operation(map(str, options), map(str, state_options)):
+                continue
+            fixed = replace(a, teacher=replace(teacher, program_entity=None))
+            self.hass.config_entries.async_update_subentry(
+                entry, appliance_subentries(entry)[sid], data=fixed.subentry_data()
+            )
+            _LOGGER.info("%s: %s is no programme, no longer read", a.name, teacher.program_entity)
+
+    @callback
     def _async_auto_learn(self) -> None:
         """Every appliance followed by an operation state learns from it
         without being asked (#142): it gets a state teacher, with the phase
@@ -1726,6 +1752,7 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not self.declared and self.appliances_api is not False:
             await self._async_adopt()
         self._discover(registry, names)
+        self._async_drop_control_programs()
         self._async_auto_learn()
         self._async_check_parked(registry)
         self.powers.update(powers(registry))

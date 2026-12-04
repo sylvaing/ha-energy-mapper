@@ -10,12 +10,14 @@ from __future__ import annotations
 from unittest.mock import patch
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
 from custom_components.energy_mapper.appliances import Appliance, Source, Teacher, new_appliance
-from custom_components.energy_mapper.connected import devices, state_teacher
+from custom_components.energy_mapper.connected import devices, is_operation, state_teacher
 
 from .conftest import HEALTH
 from .test_appliances import pushed, subentries
@@ -258,3 +260,160 @@ async def test_a_state_the_recorder_does_not_keep(
     await settle(hass)
     assert subentries(entry)[KEY].data["teacher"] == TEACHER
     assert (await _appliance(client))["learning_off"] is None
+
+
+# ---------------------------------------------------------------------------
+# the programme: a run / pause / stop control is none (#169)
+# ---------------------------------------------------------------------------
+DRYER_STATE = "sensor.dryer_machine_state"
+DRYER_CONTROL = "select.dryer"
+DRYER_JOB = "sensor.dryer_job_state"
+DISHWASHER_STATE = "sensor.dishwasher_operation_state"
+DISHWASHER_PROGRAM = "select.dishwasher_active_program"
+
+
+def _dryer_states() -> dict[str, dict]:
+    """A dryer whose operation state and control select share the same
+    run / pause / stop options, and a job state as its phase."""
+    return {
+        DRYER_STATE: {
+            "state": "stop",
+            "attributes": {"device_class": "enum", "options": ["pause", "run", "stop"]},
+        },
+        DRYER_CONTROL: {"state": "stop", "attributes": {"options": ["stop", "run", "pause"]}},
+        DRYER_JOB: {
+            "state": "none",
+            "attributes": {
+                "device_class": "enum",
+                "options": ["cooling", "drying", "finished", "none", "refreshing", "weight_sensing"],
+            },
+        },
+    }
+
+
+def _dishwasher_states() -> dict[str, dict]:
+    alert = {"device_class": "enum", "options": ["confirmed", "off", "present"]}
+    return {
+        DISHWASHER_STATE: {
+            "state": "ready",
+            "attributes": {
+                "device_class": "enum",
+                "options": ["inactive", "ready", "delayedstart", "run", "pause", "finished"],
+            },
+        },
+        "sensor.dishwasher_program_finished": {"state": "off", "attributes": alert},
+        DISHWASHER_PROGRAM: {"state": "unknown", "attributes": {"options": ["eco_50", "auto_2", "quick_45"]}},
+        "select.dishwasher_selected_program": {
+            "state": "eco_50",
+            "attributes": {"options": ["eco_50", "auto_2"]},
+        },
+    }
+
+
+async def _device(hass: HomeAssistant, name: str, states: dict[str, dict]) -> None:
+    other = MockConfigEntry(domain="test")
+    other.add_to_hass(hass)
+    dev = dr.async_get(hass).async_get_or_create(
+        config_entry_id=other.entry_id, identifiers={("test", name)}, name=name
+    )
+    ent_reg = er.async_get(hass)
+    for entity_id, st in states.items():
+        domain, object_id = entity_id.split(".", 1)
+        ent_reg.async_get_or_create(
+            domain, "test", object_id, suggested_object_id=object_id, device_id=dev.id
+        )
+        hass.states.async_set(entity_id, st["state"], st["attributes"])
+    await settle(hass)
+
+
+def test_is_operation() -> None:
+    assert is_operation(["stop", "run", "pause"])
+    assert is_operation(["On", "OFF"])
+    # the options of the appliance's own operation state
+    assert is_operation(["ready", "run"], ["inactive", "ready", "run"])
+    assert not is_operation(["eco_50", "auto_2"], ["inactive", "ready", "run"])
+    assert not is_operation(["cotton", "stop"])
+    assert not is_operation([])
+
+
+def test_a_control_select_is_no_programme() -> None:
+    states = _dryer_states()
+    registry = [{"entity_id": e, "device_id": "d"} for e in states]
+    (dev,) = devices(registry, states, {"d": "Dryer"})
+    assert dev["proposal"]["entity_id"] == DRYER_STATE
+    assert dev["proposal"]["phase_entity"] == DRYER_JOB
+    assert dev["proposal"]["program_entity"] is None
+    # still listed, for a manual choice
+    assert DRYER_CONTROL in [e["entity_id"] for e in dev["entities"]]
+    # an enum of run states is no programme either
+    states[DRYER_CONTROL] = {
+        "state": "idle",
+        "attributes": {"device_class": "enum", "options": ["idle", "end"]},
+    }
+    registry = [{"entity_id": e, "device_id": "d"} for e in states]
+    (dev,) = devices(registry, states, {"d": "Dryer"})
+    assert dev["proposal"]["program_entity"] is None
+
+
+async def test_auto_learn_without_a_control_as_programme(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entry: MockConfigEntry,
+) -> None:
+    await _prepare(hass, aioclient_mock, entry, version=NEW)
+    await _device(hass, "Dryer", _dryer_states())
+    await _device(hass, "Dishwasher", _dishwasher_states())
+    coordinator = entry.runtime_data.coordinator
+    coordinator.async_add_appliance("Dryer", [Source("switched_load", DRYER_STATE, ("run",))])
+    coordinator.async_add_appliance("Dishwasher", [Source("switched_load", DISHWASHER_STATE, ("run",))])
+    await settle(hass)
+    assert subentries(entry)[f"load:{DRYER_STATE}"].data["teacher"] == {
+        "entity_id": DRYER_STATE,
+        "mode": "state",
+        "on_states": ["run"],
+        "phase_entity": DRYER_JOB,
+    }
+    # a select of real programme names still is the programme
+    assert subentries(entry)[f"load:{DISHWASHER_STATE}"].data["teacher"] == {
+        "entity_id": DISHWASHER_STATE,
+        "mode": "state",
+        "on_states": ["run"],
+        "program_entity": DISHWASHER_PROGRAM,
+    }
+
+
+async def test_a_stored_control_programme_is_dropped(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entry: MockConfigEntry,
+) -> None:
+    await _prepare(hass, aioclient_mock, entry, version=NEW)
+    await _device(hass, "Dryer", _dryer_states())
+    await _device(hass, "Dishwasher", _dishwasher_states())
+    coordinator = entry.runtime_data.coordinator
+    # taught before #169: the control select as the programme
+    wrong = Teacher(DRYER_STATE, 123.0, "state", ("run",), DRYER_JOB, None, DRYER_CONTROL)
+    right = Teacher(DISHWASHER_STATE, 456.0, "state", ("run",), None, None, DISHWASHER_PROGRAM)
+    coordinator.async_add_appliance("Dryer", [Source("switched_load", DRYER_STATE, ("run",))], (), wrong)
+    coordinator.async_add_appliance(
+        "Dishwasher", [Source("switched_load", DISHWASHER_STATE, ("run",))], (), right
+    )
+    coordinator.async_schedule_sync()
+    await settle(hass)
+    # the learning goes on, with everything else
+    fixed = {
+        "entity_id": DRYER_STATE,
+        "since": 123.0,
+        "mode": "state",
+        "on_states": ["run"],
+        "phase_entity": DRYER_JOB,
+    }
+    assert subentries(entry)[f"load:{DRYER_STATE}"].data["teacher"] == fixed
+    assert subentries(entry)[f"load:{DISHWASHER_STATE}"].data["teacher"] == right.as_dict()
+    dryer = next(a for a in pushed(aioclient_mock)[-1] if a["key"] == f"load:{DRYER_STATE}")
+    assert dryer["teacher"] == fixed
+    # an entity that is gone is kept until it tells its options
+    hass.states.async_remove(DISHWASHER_PROGRAM)
+    coordinator.async_schedule_sync()
+    await settle(hass)
+    assert subentries(entry)[f"load:{DISHWASHER_STATE}"].data["teacher"] == right.as_dict()
