@@ -67,6 +67,7 @@ from .const import (
     INVERT_KEYS,
     OPT_REVIEW_REPAIR,
     OPT_SETTINGS,
+    PULSE_TRAINS,
     REACTIVE_ENTITY,
     REACTIVE_POWER,
     REVIEW_KEYS,
@@ -299,6 +300,7 @@ OPTIONS_SCHEMA = vol.Schema(
                         EntitySelectorConfig(domain="sensor", device_class=["power_factor", "reactive_power"])
                     ),
                     vol.Optional(VARIABLE_BLOCKS, default=False): BooleanSelector(),
+                    vol.Optional(PULSE_TRAINS, default=False): BooleanSelector(),
                     vol.Optional("peak_threshold_w"): _number(100, 100000, 100, "W"),
                 }
             ),
@@ -342,6 +344,7 @@ SECTIONS = {
         REACTIVE_POWER,
         REACTIVE_ENTITY,
         VARIABLE_BLOCKS,
+        PULSE_TRAINS,
     ),
     "analysis": ANALYSIS_KEYS,
     "review": REVIEW_KEYS,
@@ -470,6 +473,8 @@ def settings_from_form(user_input: dict[str, Any], addon: dict[str, Any]) -> dic
         flat.pop(REACTIVE_POWER, None)
     if VARIABLE_BLOCKS not in defaults:
         flat.pop(VARIABLE_BLOCKS, None)  # ... and one from before the variable blocks (#109)
+    if PULSE_TRAINS not in defaults:
+        flat.pop(PULSE_TRAINS, None)  # ... or from before the pulse trains (#134)
     out.update(_submeter_settings(flat, addon))
     out.update(_load_settings(flat, addon))
     for key in (*BOOL_KEYS, *THRESHOLD_KEYS, *ANALYSIS_KEYS, *REVIEW_KEYS):

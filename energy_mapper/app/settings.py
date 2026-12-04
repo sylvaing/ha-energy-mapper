@@ -39,6 +39,7 @@ SENSOR_KEYS = (
 # cold_appliances (#89): the regular low-power cycles, off by default (needs adaptive_threshold)
 # reactive_power (#112): read the reactive power of the grid meter, off by default (needs adaptive_threshold)
 # variable_blocks (#109): the blocks of variable power (a heat pump), off by default
+# pulse_trains (#134): the irregular pulses of a heating element (an oven), off by default
 BOOL_KEYS = (
     "grid_invert",
     "battery_invert",
@@ -46,6 +47,7 @@ BOOL_KEYS = (
     "cold_appliances",
     "reactive_power",
     "variable_blocks",
+    "pulse_trains",
 )
 # key: (minimum, maximum, integer)
 NUMBER_KEYS = {
@@ -97,6 +99,7 @@ DEFAULTS: dict = {
     "cold_appliances": False,
     "reactive_power": False,
     "variable_blocks": False,
+    "pulse_trains": False,
     "peak_threshold_w": None,
     "review_min_uses": 5,
     "review_min_days": 3,

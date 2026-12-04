@@ -76,6 +76,7 @@
               "reactive_power": "Puissance réactive du compteur",
               "reactive_entity": "Capteur de puissance réactive ou de facteur de puissance",
               "variable_blocks": "Blocs de puissance variable (pompe à chaleur)",
+              "pulse_trains": "Trains d'impulsions (four)",
               "peak_threshold_w": "Seuil fixe des pics"
             },
             "data_description": {
@@ -86,6 +87,7 @@
               "reactive_power": "Expérimental, demande le seuil adapté au bruit : quand le compteur général donne aussi son facteur de puissance (ou sa puissance réactive), chaque petite variation de puissance reçoit une seconde mesure qui distingue un moteur, une résistance et une alimentation électronique. Deux petits appareils de même puissance (un téléviseur et un réfrigérateur) ne sont alors plus confondus dans les petits usages, les appareils de froid et leurs signatures. Un facteur de puissance dont le signe ne distingue pas l'inductif du capacitif n'est pas utilisé.",
               "reactive_entity": "Le facteur de puissance ou la puissance réactive (var) du compteur général. Trouvé sur l'appareil du capteur de puissance du réseau quand il en a un ; à choisir ici sinon, ou quand cet appareil en a plusieurs. Lu seulement avec l'option ci-dessus.",
               "variable_blocks": "Expérimental : ce que l'analyse laisse inexpliqué et qui monte d'au moins le plus petit appareil en quelques minutes (une marche ou une rampe), puis reste élevé un quart d'heure ou plus, devient un usage, quoi que fasse sa puissance entre-temps : une pompe à chaleur inverter, une climatisation, une recharge de voiture qui module. Chacun est mesuré par son énergie au-dessus du niveau d'avant, et les blocs de puissance voisine forment une signature proposée à l'examen. Le reste de l'analyse ne change pas.",
+              "pulse_trains": "Expérimental : une résistance allumée et éteinte irrégulièrement pendant des dizaines de minutes (un four qui tient sa température) est lue sur les mesures mêmes du compteur et devient un seul usage cyclique à la puissance de l'impulsion, avec l'énergie de ses impulsions, au lieu d'une dizaine d'usages courts de toutes puissances. Les impulsions sont ensuite retirées de la courbe avant de chercher les autres appareils. Une série que l'analyse reconnaît déjà (la session d'une plaque, les salves régulières d'un thermostat, un cycle reconnu) reste telle quelle, et rien ne change en dehors des impulsions.",
               "peak_threshold_w": "Les pics au-dessus de cette puissance sont signalés (par exemple la puissance souscrite). Vide : 80 % du maximum récent."
             }
           },

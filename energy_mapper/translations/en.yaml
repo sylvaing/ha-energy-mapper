@@ -105,6 +105,17 @@ configuration:
       that modulates. Each is measured by its energy above the level before
       it; the blocks of similar power make a signature proposed for review.
       Nothing else of the analysis changes. Off by default.
+  pulse_trains:
+    name: Pulse trains (oven)
+    description: >-
+      Experimental. A heating element switched on and off irregularly for
+      tens of minutes (an oven holding its temperature) is read on the
+      meter's readings themselves and becomes one cycling use of the pulse's
+      power, with the energy of its pulses, instead of a dozen short uses of
+      any power. The pulses are then taken off the curve before the other
+      appliances are looked for. A series the analysis already recognises (a
+      hob's session, a thermostat's regular bursts, a recognised cycle) is
+      left as it is. Off by default.
   reactive_power:
     name: Reactive power of the grid meter
     description: >-

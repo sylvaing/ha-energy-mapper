@@ -212,6 +212,7 @@ appliances that come from the Energy dashboard, and your changes (excluded, adde
 | | Threshold adapted to the noise of the curve | off | Experimental. Power changes smaller than the thresholds above are also kept where they stand out of the measured noise of the curve (at least 40 W and 4 times the noise of the last 30 minutes): a fridge at night, for example. These small uses are listed apart in the daily report; they are not proposed for review nor tracked yet, and everything else is analysed as without the option. |
 | | Cold appliances (fridge, freezer) | off | Experimental, needs the threshold adapted to the noise. The small uses that come back regularly (a compressor that runs a few minutes, pauses, starts again) are learned in the quiet hours and followed through the day: each such appliance is a signature of its own ("runs in cycles all day, about 80 W, every 43 min"), proposed for review and named like the others. Where it cannot be followed (busy hours), its energy is estimated from the rhythm learned at night, and shown as an estimate. |
 | | Blocks of variable power (heat pump) | off | Experimental. What the analysis leaves unexplained that rises by at least the smallest appliance within a few minutes (one step or a ramp) and stays up for a quarter of an hour or more is one use, whatever its power does meanwhile: an inverter heat pump, an air conditioner, an EV charge that modulates. Each block is measured by its energy above the level before it; blocks of similar power make one signature ("up to 1.3 kW, varying, ~1 h 30, at night"), proposed for review. Nothing else of the analysis changes. |
+| | Pulse trains (oven) | off | Experimental (add-on 0.32.0, integration 0.29.0). An oven keeping its temperature switches its full power on for some tens of seconds, at irregular intervals: without the option, each pulse is a use of its own and a bake becomes a dozen signatures. With it, at least 6 short pulses of the same power, no more than 2 minutes apart, are one use ("runs in cycles, about 3.3 kW"), with the heating-up before them, and all bakes are one signature to name. The pulses are taken out of the curve before the rest is analysed, so what runs during a bake is found under it. A heater's regular bursts and the appliances the analysis already finds are not changed. |
 | | Fixed peak threshold | empty | Empty: a peak is *notable* above 80 % of the highest power of the recent days. Set a value (for example your subscribed power) to use it instead. |
 | Analysis and storage | Time of the nightly analysis | 04:30 | Applies after the next analysis. |
 | | Past days analysed on start | 30 | Limited by what the recorder still holds. |
@@ -605,6 +606,11 @@ on/off states come with real-time detection
   (a television at about 100 W) is found as one use when the level of the curve shows it from
   start to end, and becomes a signature once it came back on several days; in a busy
   evening, when another small load stops while it is on, it is cut short or missed.
+- **Ovens**: an oven holds its temperature with short full-power pulses at irregular
+  intervals, which the analysis reads as a dozen small signatures. With the experimental
+  *pulse trains* option (add-on 0.32.0, off by default) a bake is one use of one signature;
+  a pause of more than 2 minutes cuts it in two, a bake of fewer than 6 pulses is not found,
+  the fan and the lamp are not counted, and the live view does not show it.
 - **Variable loads**: with the experimental *blocks of variable power* option (add-on 0.25.0,
   off by default), a block that only shows as unexplained energy (a heat pump's ramp, its
   modulation, its end in stages) becomes one use; two variable appliances running at once are
@@ -936,6 +942,7 @@ viennent du tableau Énergie, et vos changements (exclus, ajoutés ou modifiés)
 | | Seuil adapté au bruit de la courbe | désactivé | Expérimental. Les variations de puissance plus petites que les seuils ci-dessus sont aussi retenues quand elles se détachent du bruit mesuré de la courbe (au moins 40 W et 4 fois le bruit des 30 dernières minutes) : un réfrigérateur la nuit, par exemple. Ces petits usages sont listés à part dans le rapport quotidien ; ils ne sont ni proposés à la revue ni suivis pour l'instant, et tout le reste est analysé comme sans l'option. |
 | | Appareils de froid (réfrigérateur, congélateur) | désactivé | Expérimental, demande le seuil adapté au bruit. Les petits usages qui reviennent régulièrement (un compresseur qui tourne quelques minutes, s'arrête, repart) sont appris pendant les heures calmes et suivis toute la journée : chaque appareil de ce genre devient une signature à part (« tourne en cycles toute la journée, environ 80 W, toutes les 43 min »), proposée à la revue et nommée comme les autres. Là où il ne peut pas être suivi (heures chargées), son énergie est estimée d'après le rythme appris la nuit, et présentée comme une estimation. |
 | | Blocs de puissance variable (pompe à chaleur) | désactivé | Expérimental. Ce que l'analyse laisse inexpliqué et qui monte d'au moins le plus petit appareil en quelques minutes (une marche ou une rampe), puis reste élevé un quart d'heure ou plus, devient un usage, quoi que fasse sa puissance entre-temps : une pompe à chaleur *inverter*, une climatisation, une recharge de voiture qui module. Chaque bloc est mesuré par son énergie au-dessus du niveau d'avant ; les blocs de puissance voisine forment une signature (« jusqu'à 1,3 kW, variable, ~1 h 30, la nuit »), proposée à la revue. Le reste de l'analyse ne change pas. |
+| | Trains d'impulsions (four) | désactivé | Expérimental (add-on 0.32.0, intégration 0.29.0). Un four qui tient sa température enclenche sa pleine puissance quelques dizaines de secondes, à intervalles irréguliers : sans l'option, chaque impulsion est un usage et une cuisson devient une douzaine de signatures. Avec elle, au moins 6 impulsions courtes de même puissance, espacées de 2 minutes au plus, forment un seul usage (« fonctionne par cycles, environ 3,3 kW »), avec la montée en température qui les précède, et toutes les cuissons font une signature à nommer. Les impulsions sont retirées de la courbe avant le reste de l'analyse : ce qui tourne pendant une cuisson est trouvé dessous. Les salves régulières d'un radiateur et les appareils que l'analyse trouve déjà ne changent pas. |
 | | Seuil fixe des pics | vide | Vide : un pic est *notable* au-dessus de 80 % de la puissance la plus haute des derniers jours. Une valeur (par exemple la puissance souscrite) la remplace. |
 | Analyse et stockage | Heure de l'analyse de nuit | 04:30 | S'applique après la prochaine analyse. |
 | | Jours passés analysés au démarrage | 30 | Limité par ce que le *recorder* contient encore. |
@@ -1371,6 +1378,12 @@ La puissance et l'état de marche en direct viendront avec la détection en temp
   suivre leurs cycles et estime leur énergie d'après le rythme des heures calmes. Deux
   appareils de froid aux mêmes marches de puissance ne sont pas distingués, et la vue en
   direct ne les montre pas.
+- **Fours** : un four tient sa température par de courtes impulsions à pleine puissance, à
+  intervalles irréguliers, que l'analyse lit comme une douzaine de petites signatures. Avec
+  l'option expérimentale *trains d'impulsions* (add-on 0.32.0, désactivée par défaut), une
+  cuisson est un usage d'une seule signature ; une pause de plus de 2 minutes la coupe en
+  deux, une cuisson de moins de 6 impulsions n'est pas trouvée, la ventilation et la lampe ne
+  sont pas comptées, et la vue en direct ne la montre pas.
 - **Charges variables** : avec l'option expérimentale *blocs de puissance variable* (add-on
   0.25.0, désactivée par défaut), un bloc qui n'apparaît que comme énergie inexpliquée (la
   rampe d'une pompe à chaleur, sa modulation, sa fin par paliers) devient un usage ; deux

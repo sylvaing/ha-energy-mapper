@@ -76,6 +76,7 @@
               "reactive_power": "Reactive power of the grid meter",
               "reactive_entity": "Reactive power or power factor sensor",
               "variable_blocks": "Blocks of variable power (heat pump)",
+              "pulse_trains": "Pulse trains (oven)",
               "peak_threshold_w": "Fixed peak threshold"
             },
             "data_description": {
@@ -86,6 +87,7 @@
               "reactive_power": "Experimental, needs the threshold adapted to the noise: when the grid meter also reports its power factor (or its reactive power), each small power change gets a second measure that tells a motor, a heating element and an electronic power supply apart. Two small appliances of the same power (a television and a fridge) are then no longer mixed up in the small uses, the cold appliances and their signatures. A power factor whose sign does not tell inductive from capacitive is not used.",
               "reactive_entity": "The power factor or the reactive power (var) of the grid meter. Found on the device of the grid power sensor when it has one; choose it here otherwise, or when that device has several. Read only with the option above.",
               "variable_blocks": "Experimental: what the analysis leaves unexplained that rises by at least the smallest appliance within a few minutes (one step or a ramp) and stays up for a quarter of an hour or more is one use, whatever its power does meanwhile: an inverter heat pump, an air conditioner, an EV charge that modulates. Each such use is measured by its energy above the level before it, and the blocks of similar power make a signature proposed for review. Nothing else of the analysis changes.",
+              "pulse_trains": "Experimental: a heating element switched on and off irregularly for tens of minutes (an oven holding its temperature) is read on the meter's readings themselves and becomes one cycling use of the pulse's power, with the energy of its pulses, instead of a dozen short uses of any power. The pulses are then taken off the curve before the other appliances are looked for. A series the analysis already recognises (a hob's session, a thermostat's regular bursts, a recognised cycle) is left as it is, and nothing changes away from the pulses.",
               "peak_threshold_w": "Peaks above this power are notable (for example the subscribed power). Empty: 80 % of the recent maximum."
             }
           },

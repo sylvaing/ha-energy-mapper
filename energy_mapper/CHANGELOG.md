@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.32.0
+
+- Pulse trains (#134), new option `pulse_trains`, off by default,
+  experimental: an oven keeping its temperature switches its full power on
+  for some tens of seconds, at irregular intervals, for the length of the
+  bake. Each pulse was a use of its own, read at a different power by the
+  meter (a pulse of one or two readings is often caught halfway), so one
+  bake became a dozen signatures, none of them the oven, and a "multi-phase
+  cycle to name". With the option, the nightly analysis first looks for
+  such trains in the curve itself: excursions of less than 5 minutes above
+  the level under them, at least 6 of them no more than 2 minutes apart,
+  all of one power (the one their flat tops show, 600 W at least; a pulse
+  caught halfway counts as that power). A train is one use of kind
+  `cycling` (`pulses: true` in the report), with the energy of its pulses
+  and the heating-up before the first one; trains of the same power are one
+  signature, to name once. The trains are then taken out of the curve and
+  the rest is analysed as before, so the appliances that run during a bake
+  are found under it.
+- A train the analysis already understands is left to it: a heater's
+  regular bursts, a hob session whose pulses pair, the heatings of a
+  recognised cycle.
+- Without the option nothing changes (same reports, byte for byte, on the
+  reference data). `tools/benchmark.py --pulses` measures the option.
+- Integration 0.29.0: the option is in *Settings → Detection thresholds*.
+
 ## 0.31.0
 
 - Live view, guided mode (#129): the stop of the appliance being taught is

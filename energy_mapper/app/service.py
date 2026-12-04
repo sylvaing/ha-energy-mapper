@@ -126,6 +126,8 @@ def derive_options(options: dict) -> dict:
         out["reactive_power"] = True
     if options.get("variable_blocks"):  # the blocks of variable power (#109), off by default
         out["variable_blocks"] = True
+    if options.get("pulse_trains"):  # the pulse trains (#134), off by default
+        out["pulse_trains"] = True
     reactive = (options.get("reactive_entity") or "").strip()
     if reactive:  # its sensor, when the grid meter's device does not give it
         out["reactive_entity"] = reactive

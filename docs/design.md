@@ -2365,6 +2365,79 @@ steady load of a quarter of an hour or more is a block too, so on an installatio
 variable appliance the `var-` signatures are cooking sessions and the like, which the review
 lets the user ignore; a block crossing midnight is two.
 
+### 4.18 Pulse trains (`pulses.py`, #134)
+
+An oven holding its temperature switches its full power on for 10 to 60 s, at irregular
+intervals (30 s to a few minutes), for the length of the bake. The step engine sees each
+pulse, but as a pair of its own: a pulse of one or two readings is read anywhere between
+half and all of its power (the meter reports a mean), its on-step and off-step often differ,
+and the pairing (§ 4.5, closest size, up to 6 h) then closes an on-step with the off-step of
+another pulse, or of another appliance hours later. Measured on a contributor's bakes
+(issue #134, oven on a plug that was never declared): a clean bake of 1.4 kWh gave 17 uses
+in 13 signatures, none of the oven's power, a "candidate cycle" of 2 kWh, and phantom long
+uses of 350 to 700 W made of two unrelated pulse steps. The bursts (§ 4.6) do not help: they
+group uses already paired, of one size and regular.
+
+The irregular train cannot be recognised from the steps, so with `pulse_trains` (off by
+default) the analysis starts with a pass on **the curve** (`find_trains`), before the
+steps:
+
+1. **The floor** (`floor`): the morphological opening of the readings over `max_on_s`
+   (300 s; a rolling minimum, then a rolling maximum of it). Everything shorter than the
+   window is removed, longer loads keep their exact edges: a load that starts during a bake
+   moves the floor, not the pulses.
+2. **Excursions**: the runs of readings at least the step threshold above the floor. A
+   **plateau** of an excursion is three consecutive readings within `flat_tol` (10 %): the
+   only place where the meter shows the true power of a pulse.
+3. **Trains, by power, from the top.** The highest plateau left gives a power (the median of
+   the plateaus within `size_tol`, 20 %, of it). Its pulses are the free excursions whose
+   plateaus are all at that power, and those with no plateau whose highest reading is
+   between `min_share` (40 %: a pulse caught halfway) and 120 % of it; they are chained
+   while the gap is at most `gap_s` (120 s). A chain is a train when it has `min_pulses` (6),
+   a power of `min_w` (600 W) at least, a plateau of its own, and when the 90th percentile
+   of its peaks reaches 80 % of the power (else the power was that of a neighbour). What is
+   left is tried again at the next power down; last, the excursions with no plateau at all
+   (pulses shorter than three readings), with the 90th percentile of their peaks as power.
+   No power is a constant of the code: it is read in each train.
+4. **The heating-up** (`_heating_up`): when the floor comes down by about the train's power
+   within `gap_s` before its first pulse, after less than `max_heat_s` (30 min) at that
+   level, that stretch is the first on-period of the train.
+5. **One activation** (`Train.activation`): `cycling`, `pulses`, its on-periods as `blocks`,
+   no steps; its energy is the area of its pulses above the floor, each reading capped at
+   the power. It clusters with the cycling uses of its power (`cyc-…`), so the registry, the
+   review and the panel need nothing new.
+6. **What the step engine already understands stays its own** (`unresolved`): the engine
+   runs first as without the option; a train is dropped when half of its pulses
+   (`resolved_share`) are uses of its power there (a pair inside the excursion, or an
+   on-period of a cycling use: a radiator's bursts, a hob session whose pulses pair), or
+   when it lies in a recognised multi-phase cycle (§ 4.9).
+7. **Second pass**: the accepted trains are subtracted from the readings (`cleaned`) and the
+   step engine runs again on that curve. The pairs of the first pass that have no step
+   within a train (± the detection window) are made first (`same_pairs`), so the day is the
+   same away from the trains; without it, the steps a train no longer takes pair across the
+   day and move uses hours away. Trains are looked for in the readings the engine reads
+   (the solar doubt of § 4.2 held), and an excursion around a step the sub-meters or the
+   known loads explain is not a pulse.
+
+Measured on the contributor's days (house meter, 300 W, the EV charger as only sub-meter):
+the clean bake is 2 uses of one signature (1.21 kWh of the 1.40 kWh of its plug, of which
+about 0.2 kWh is its fan and lamp, on all along), instead of 17 uses in 13 signatures;
+0.56 of 0.60 kWh and 0.44 of 0.64 kWh on two shorter bakes; no bake is a candidate cycle
+any more. On the reference installation (15 days, adaptive threshold and cold appliances)
+the reports are identical without the option; with it, 216 steps a day are left to pair
+instead of 263, the pool pump is found 11 times of 15 instead of 10 and the precision of
+the declared plugs does not fall, but the television left in the curve is found whole
+2 times of 9 instead of 3: the option stays off by default.
+
+Limits: nightly only; a pause longer than `gap_s` cuts a train (one bake, two uses of the
+same signature); fewer than `min_pulses` pulses are left to the steps; a pulse read while
+another short load is on is capped at the power, and a short load without a plateau that
+falls between the pulses, under 120 % of the power, is counted as one; two appliances
+pulsing at one power at once are one train; what the appliance draws continuously (fan,
+lamp) is not seen; a second, lower element of the same oven is another power, left to the
+steps or a train of its own; the cost is one more run of the step engine on the days that
+have a train (a third to a half more time).
+
 ## 5. Using the Energy dashboard
 
 `energy_config.derive()` turns `energy/get_prefs`, `get_states` and
@@ -4093,7 +4166,8 @@ list, § 8.2), `step_threshold_w` 50–10000, `night_step_threshold_w` 50 to the
 default: the cold appliances, § 4.13; acts only with `adaptive_threshold`), `reactive_power`
 (bool, off by default: the reactive power of the grid meter, § 4.15; acts only with
 `adaptive_threshold`), `variable_blocks` (bool, off by default: the blocks of variable
-power, § 4.17), `reactive_entity` (`sensor.*`: its reactive power or power factor
+power, § 4.17), `pulse_trains` (bool, off by default: the pulse trains, § 4.18),
+`reactive_entity` (`sensor.*`: its reactive power or power factor
 sensor, when the one of the grid meter's device is not the right one),
 `peak_threshold_w` 100–100000, `analysis_time` `HH:MM`, `backfill_days` 0–365,
 `half_life_days` and `peak_window_days` 1–365, `report_retention_days` 7–3650,
@@ -4163,7 +4237,8 @@ cannot be read).
 - Peaks are explained at the instant of their maximum; a load starting on that very sample is
   not counted yet.
 - Loads below `step_threshold_w` (below `night_step_threshold_w` while PV produces nothing),
-  continuously variable loads (without `variable_blocks`, § 4.17, which has its own limits)
+  continuously variable loads (without `variable_blocks`, § 4.17, which has its own limits),
+  irregular trains of short pulses (an oven; without `pulse_trains`, § 4.18, which has its own)
   and uses shorter than two meter
   readings are not recognised. With the noise-adaptive threshold (§ 4.2) the smaller uses are
   found where the curve is quiet (about half of a freezer's cycles on the reference

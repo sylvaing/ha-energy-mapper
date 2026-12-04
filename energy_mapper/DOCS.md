@@ -93,6 +93,7 @@ below (see `PUT /api/settings`).
 | `cold_appliances` | `false` | Experimental, needs `adaptive_threshold`: the small uses that come back regularly (fridge, freezer) are learned, followed and proposed for review: see [Cold appliances](#cold-appliances). |
 | `reactive_power` | `false` | Experimental, needs `adaptive_threshold`: the power factor (or the reactive power) of the grid meter tells apart small appliances of the same power: see [Reactive power](#reactive-power). |
 | `variable_blocks` | `false` | Experimental: a block that ramps up, modulates and comes back down (an inverter heat pump, an EV charge that follows the sun) is one use: see [Blocks of variable power](#blocks-of-variable-power). |
+| `pulse_trains` | `false` | Experimental: an appliance that holds its temperature with short full-power pulses at irregular intervals (an oven) is one use: see [Pulse trains](#pulse-trains). |
 | `reactive_entity` | grid meter's device | The reactive power (var) or power factor sensor of the grid meter, when it is not found on the device of the grid power sensor. |
 | `peak_threshold_w` | 80 % of the recent maximum | Fixed threshold of the notable peaks (for example the subscribed power). |
 | `live_view` | `true` | The [live view](#live-view) of the panel's *Live* tab. It runs only while the tab is open; `false` turns it off entirely (kill switch). Add-on option only. |
@@ -336,6 +337,57 @@ more is a block too (on a house without a variable appliance, the blocks
 are cooking sessions and the like: ignore their signatures in the review);
 nightly only, not in the live view.
 
+### Pulse trains
+
+An oven that keeps its temperature switches its element on at full power for
+some tens of seconds, then off for a minute or so, at intervals that depend
+on the door, the dish and the setting. Each pulse is a pair of steps, but a
+pulse of one or two meter readings is read at a different power each time
+(the meter averages, so a pulse is often caught halfway), and the steps of
+other appliances fall between them: a bake of an hour becomes a dozen
+signatures of one or two uses, none of them the oven, and its heatings look
+like a multi-phase cycle. `pulse_trains` (add-on 0.32.0+, `false` by
+default, experimental) starts the nightly analysis with a look at the curve
+itself:
+
+- **A pulse** is an excursion of the house power above the level under it,
+  shorter than 5 minutes. That level is what stays of the curve once
+  everything shorter than 5 minutes is removed, so a load that starts or
+  stops during the bake moves the level, not the pulses.
+- **A train** is at least 6 pulses, no more than 2 minutes apart, all of one
+  power: the one their flat tops show (three readings within 10 %), 600 W at
+  least. A pulse too short to show a flat top belongs to the train when its
+  highest reading is between 40 % and 120 % of that power. Trains are looked
+  for from the highest power down, so a small appliance pulsing under an
+  oven is its own train.
+- **One use** of kind `cycling`, with `pulses: true`: its power is that of
+  the flat tops, its energy the area of its pulses (a pulse read above the
+  power is counted at the power), `duty` the share of the time it was on.
+  When the level comes down by about that power just before the first pulse
+  (the heating-up, up to 30 minutes), that stretch is part of the use.
+  Trains of similar power are one signature (`cyc-3300w`), proposed for
+  review like the others.
+- **Left alone** when the analysis already understands it: half of its
+  pulses or more are uses of that power (a heater's regular bursts, a hob
+  session whose pulses pair), or it lies in a recognised multi-phase cycle.
+- **The rest** is analysed as before on the curve without the trains: an
+  appliance that runs during a bake is found under it, and nothing changes
+  away from the trains. The trains are looked for in the readings the
+  analysis trusts (not those set aside while the solar value moves).
+
+Limits: nightly only (nothing in the live view); a pause of more than 2
+minutes between pulses ends the train, so a long bake can be two or three
+uses of the same signature; fewer than 6 pulses (a dish kept warm for a few
+minutes) are left to the steps; what the appliance draws all along (fan,
+lamp, about 150 W) is not in the pulses and stays in the base or
+unexplained; a short load (a kettle, a microwave under 5 minutes) that
+shows no flat top and falls between the pulses is counted with them, and a
+pulse stacked on such a load is read too high and counted at the train's
+power; two appliances pulsing at the same power at once are one train; an
+hob at a low setting pulses too and becomes a train of its
+element's power, which is right, but a hob with several zones gives one
+signature per power.
+
 ### Solar readings that come late
 
 The house load is the grid power plus the solar production, read from two
@@ -419,7 +471,10 @@ Each report is a JSON document with:
   variable power (add-on 0.25.0+, only with `variable_blocks`) is one
   activation with `variable: true`, `level_w` (what was left before it) and
   `max_w` (its highest minute); its `power_w` is its high level and `duty`
-  its mean over it, and its signature is of kind `variable`;
+  its mean over it, and its signature is of kind `variable`. A pulse train
+  (add-on 0.32.0+, only with `pulse_trains`) is a `cycling` activation
+  with `pulses: true`: `power_w` the power of its pulses, `blocks` when it
+  was on (the heating-up first), no steps of its own;
 - `cycles`: the candidate cycles of multi-phase appliances (dishwasher,
   washing machine, dryer): `start`, `end`, `power_w` (the heating power),
   `energy_kwh`, `phases` (`kind` `heat` or `motor`, `offset_s`,
@@ -699,6 +754,7 @@ Accepted keys (all optional; `null`, `""` and `[]` mean "absent"):
 | `cold_appliances` | `true` / `false` (add-on 0.18.0+; acts only with `adaptive_threshold`) |
 | `reactive_power` | `true` / `false` (add-on 0.20.0+; acts only with `adaptive_threshold`) |
 | `variable_blocks` | `true` / `false` (add-on 0.25.0+) |
+| `pulse_trains` | `true` / `false` (add-on 0.32.0+) |
 | `reactive_entity` | `sensor.*`: the reactive power or power factor sensor of the grid meter (add-on 0.20.0+); `automatic.reactive_entity` is the one found on the grid meter's device |
 | `peak_threshold_w` | 100 to 100000 |
 | `analysis_time` | `HH:MM` (or `HH:MM:SS`, stored as `HH:MM`); applies after the next analysis |
@@ -1427,6 +1483,8 @@ HA_URL=http://homeassistant.local:8123 HA_TOKEN=<token> \
 - Appliances below `step_threshold_w` (or, while the solar panels produce
   nothing, below `night_step_threshold_w`) and loads whose power varies
   continuously (EV chargers, inverter heat pumps) are not recognised well yet.
+  An oven's irregular pulses are many small signatures unless `pulse_trains`
+  is on (add-on 0.32.0+, with [its own limits](#pulse-trains)).
   With `adaptive_threshold` the smaller uses are found where the curve is
   quiet and listed apart (`small_uses`); only the regular ones (a fridge, a
   freezer) are named and tracked, with `cold_appliances`, and the small

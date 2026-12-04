@@ -110,6 +110,18 @@ configuration:
       son énergie au-dessus du niveau d'avant ; les blocs de puissance voisine
       forment une signature proposée à l'examen. Le reste de l'analyse ne
       change pas. Désactivé par défaut.
+  pulse_trains:
+    name: Trains d'impulsions (four)
+    description: >-
+      Expérimental. Une résistance allumée et éteinte irrégulièrement pendant
+      des dizaines de minutes (un four qui tient sa température) est lue sur
+      les mesures mêmes du compteur et devient un seul usage cyclique à la
+      puissance de l'impulsion, avec l'énergie de ses impulsions, au lieu
+      d'une dizaine d'usages courts de toutes puissances. Les impulsions sont
+      ensuite retirées de la courbe avant de chercher les autres appareils.
+      Une série que l'analyse reconnaît déjà (la session d'une plaque, les
+      salves régulières d'un thermostat, un cycle reconnu) reste telle
+      quelle. Désactivé par défaut.
   reactive_power:
     name: Puissance réactive du compteur
     description: >-

@@ -57,6 +57,9 @@ class Activation:
     # a long small use of a taught appliance (#80, :mod:`.taught`): the
     # registry id of the signature whose template it fits
     taught: str | None = None
+    # a pulse train (#134, :mod:`.pulses`): read on the readings themselves,
+    # its on-periods are the on-time of its pulses (it has no steps)
+    pulses: bool = False
     _on: tuple[list[float], list[float]] | None = field(default=None, init=False, repr=False, compare=False)
 
     @property
@@ -96,7 +99,7 @@ class Activation:
         a, b = max(start, self.start), min(end, self.end)
         if b <= a:
             return 0.0
-        if not self.cycling or not self.steps:
+        if not self.cycling or not (self.steps or self._on):
             return self.mean_power_w * (b - a) / 3600.0
         starts, ends = self.on_periods()
         on_s = 0.0

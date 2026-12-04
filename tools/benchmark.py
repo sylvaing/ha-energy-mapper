@@ -1222,6 +1222,7 @@ def run(
             **({"cold": True} if cold else {}),
             **({"reactive": True} if _reads_reactive(config) else {}),
             **({"variable": True} if config.variable_blocks else {}),
+            **({"pulses": True} if config.pulse_trains else {}),
         },
         "meters": {**_merge_quality(list(quality.values())), "per_day": quality},
         "energy": _energy(reports),
@@ -1339,7 +1340,8 @@ def table(result: Mapping) -> str:
         + (", adaptive to the noise (smaller uses kept apart)" if th.get("adaptive") else "")
         + (", cold appliances followed" if th.get("cold") else "")
         + (", reactive power read" if th.get("reactive") else "")
-        + (", variable blocks" if th.get("variable") else ""),
+        + (", variable blocks" if th.get("variable") else "")
+        + (", pulse trains" if th.get("pulses") else ""),
         f"grid meter: {_every(m['grid'])} | solar meter: {_every(m['solar'])}",
         f"noise of the curve: {_num(m['noise_w']['no_solar'], ' W')} without solar,"
         f" {_num(m['noise_w']['solar'], ' W')} with solar",
@@ -1694,6 +1696,7 @@ def build_config(args: argparse.Namespace) -> AnalysisConfig:
         adaptive_threshold=getattr(args, "adaptive", False),
         cold_appliances=getattr(args, "cold", False),
         variable_blocks=getattr(args, "variable", False),
+        pulse_trains=getattr(args, "pulses", False),
         power_factor_entity=getattr(args, "power_factor", None),
         reactive_entities=list(getattr(args, "reactive", None) or []),
     )
@@ -1741,6 +1744,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--variable",
         action="store_true",
         help="blocks of variable power: a heat pump's modulating blocks as one use (#109)",
+    )
+    ap.add_argument(
+        "--pulses",
+        action="store_true",
+        help="pulse trains: the irregular pulses of a heating element as one cycling use (#134)",
     )
     ap.add_argument(
         "--truth",
