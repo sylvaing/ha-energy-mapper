@@ -231,6 +231,9 @@ export interface RegistrySignature {
    * sorted by start (add-on 0.9.0+; absent before) */
   occurrences?: Occurrence[];
   appliance?: string | null;
+  /** the measured sub-meter that measures its appliance (#141, add-on
+   * 0.38.0+): found while that sensor was missing, gone since it measures */
+  measured_by?: { entity_id: string; name: string; state: string; since: string | null } | null;
 }
 
 /** One use of a signature: [start (unix s), duration (s), power (W)]. */

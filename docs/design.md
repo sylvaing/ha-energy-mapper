@@ -2942,7 +2942,7 @@ powers that do not compress, is 37 KB a day (3.3 MB over 90 days). A summary kee
 | `signatures` | Daily signatures: `{id, kind, band, power_w, count, duration_s, energy_kwh, hours, on_s, period_s, duty, examples, registry_id}`, and `phases` for kind `multiphase`; a cold appliance (add-on 0.18.0+) is one of kind `cold` with `estimated_kwh`; the long small uses of a known signature (add-on 0.19.0+) make one of kind `small`; the blocks of variable power (add-on 0.25.0+) make some of kind and band `variable`, with `duty` |
 | `quality` | `{samples, steps, submeters, pv_unknown_s, max_gap_s, compute_s}`; `steps` leaves out those the sub-meters' reports made, and `submeters` (add-on 0.16.0+, § 4.12) lists, per sub-meter that measures and has something to say, `{entity_id, name, explained_steps, changes, located, lag_s, lag_min_s, lag_max_s}`; with a PV meter (add-on 0.16.0+, § 4.2) `solar_held` (samples set aside by the solar doubt) and `solar_interval_s` (how long the solar meter takes to tell a change, `null` when not measured); `meters` (add-on 0.17.0+, § 4.2 and 8.11): `{grid: {median_s, p90_s}, solar: {median_s, p90_s} \| null, window_s, noise_w: {no_solar, solar}, visible_w}`, the meters' reporting intervals, the detector's window, the noise of the residual load apart from and during the solar hours, and the smallest step the curve can show; with the noise-adaptive threshold, `low_steps` (the steps kept under the fixed thresholds) |
 | `ground_truth` | Only while an appliance learns from a sensor (add-on 0.11.0+, § 8.6): `[{key, entity_id, runs: [{start, end, energy_kwh, power_w, max_w, kind, duty, on_s?, period_s?, phases?}], covered: [[start, end]], covered_s, energy_kwh}]`; from a connected appliance (0.14.0+) also `mode: "state"`, `program_recorded?`, and per run `source: "state"`, `baseline_w`, `program?`, `counter_kwh?`, `named_phases?` For a small appliance (add-on 0.22.0+, § 4.16), each run also has `house` (`{start, end, plug_w, on_w?, off_w?, on_var?, off_var?, rise_w?, fall_w?}`: what the house curve showed of it), and the entry has `detections` (`[{start, end, power_w, on_w, off_w, how, on, off, reactive_var?}]`) once a template learned from the days before was rehearsed on that day. |
-| `config` | Sensors used: `grid_entity`, `extra_grid_entities`, `grid_export_entity`, `pv_entity`, `extra_pv_entities`, `battery_entity`, `tracked` (`{name, energy_entity, power_entity, role, source_entity}`), `findings` |
+| `config` | Sensors used: `grid_entity`, `extra_grid_entities`, `grid_export_entity`, `pv_entity`, `extra_pv_entities`, `battery_entity`, `tracked` (`{name, energy_entity, power_entity, role, source_entity}`), `findings`, `submeters` (add-on 0.38.0+, § 8.12: `[{entity_id, name, estimated, coverage}]`, the sub-meters subtracted that day and the share of the day each one had a reading) |
 | `findings` | `{kind, entity_id, detail, params}` (derive findings and tracking gaps); `params` (add-on 0.11.0+) per kind in § 5 *Findings*, `detail` the English fallback |
 
 ## 7. Add-on HTTP API
@@ -2963,7 +2963,7 @@ JSON in and out; request bodies are limited to 64 KB (413 above).
 | `PUT /api/settings` | Replaces the settings: `200 {"settings": <as stored>}`; `400 {"error": "invalid_settings" \| "invalid_json", "message"}` |
 | `GET /api/appliances` | `200 {"appliances": [...]}`: the user's appliances (§ 8.2) |
 | `PUT /api/appliances` | Replaces them: `200 {"appliances": <as stored>}`; `400 {"error": "invalid_appliances" \| "invalid_json", "message"}` |
-| `GET /api/review` | `200 {"criteria": {min_uses, min_days, wait_days, wait_factor}, "now", "counts": {proposed, waiting, ignored, validated}, "signatures": [...], "suggest": {computed_at, days, candidates, attribute_candidates, min_score, unrecorded_domains, unrecorded_entities}}`: the registry signatures `proposed` (most weighted energy first), `waiting` and `ignored`, each with its `review_state` (§ 8.3) and, when some entity matches, its `suggestions` (§ 8.4) |
+| `GET /api/review` | `200 {"criteria": {min_uses, min_days, wait_days, wait_factor}, "now", "counts": {proposed, waiting, ignored, validated, measured (0.38.0+, § 8.12)}, "signatures": [...], "suggest": {computed_at, days, candidates, attribute_candidates, min_score, unrecorded_domains, unrecorded_entities}}`: the registry signatures `proposed` (most weighted energy first), `waiting` and `ignored`, each with its `review_state` (§ 8.3) and, when some entity matches, its `suggestions` (§ 8.4) |
 | `POST /api/review` | `{"id", "action": "validate" \| "wait" \| "ignore" \| "restore" \| "reopen" (0.29.0+, back to review, § 8.3), "appliance"?}`: `200 {"signature"}` with its `review_state`; `404 not_found`; `400 invalid_review` (`validate` needs `appliance`) |
 | `POST /api/signatures` | `{"kind", "band", "power_w", "label"}`: the signature of an appliance not seen yet: `200 {"signature", "created"}` (an existing unnamed signature at that power is returned, `created: false`); `409 {"error": "conflict", "message", "id"}` when that signature belongs to another appliance; `400 invalid_signature` |
 | `GET /api/teaching` | `200 {"teachers": [...]}`: per appliance with a teacher, `{key, name, entity_id, since, days, first_day, last_day, uses, energy_kwh, learned, signature: {id, kind, band, power_w, label, in_registry, linked}, conflict: {id, appliance} \| null, evaluation, per_day}` (§ 8.6) A small appliance (add-on 0.22.0+, § 8.6) adds `small`: `{state: learning / ready / unreliable / unseen, template, observed, seen, evaluated_days, evaluation, bar: {min_uses, recall, precision}}`, and its `evaluation` (also `covered`, `inside_kwh`, `outside_kwh`, `inside_ratio`, `outside_ratio`) is that of the rehearsals. |
@@ -2998,12 +2998,14 @@ administrator. Except `status`, `day_stats`, `appliances`, `tracking`, `take_ove
 | `energy_mapper/analyze` | `day` | `POST /api/analyze?day=<day>` (timeout 600 s; admin only) |
 | `energy_mapper/day_stats` | `days`: list of at most 62 days | `{"days": {"YYYY-MM-DD": {"house_kwh", "max_house_w", "notable_peaks", "last_notable"}}}`; days without a report are left out. The integration reads the reports (4 at a time) and caches the totals (up to 400 days; an analysis invalidates its day). |
 | `energy_mapper/signatures` | – | `GET /api/signatures` |
-| `energy_mapper/appliances` | – | `{"entry_id", "appliances": [{"key", "name", "subentry_id", "statistic_id", "power_w", "sources", "teacher", "examples", "examples_status"}]}`: the appliance subentries, sorted by name, for every user (the panel's *Appliances* tab, #54). Answered by the integration alone; `statistic_id` is null for an appliance without a statistic of its own (power sensor only). `examples`: its labelled examples; `examples_status`: the last `GET /api/examples` item of the appliance, or null (§ 8.9, integration 0.10.0+). Integration 0.7.0+. |
+| `energy_mapper/appliances` | – | `{"entry_id", "appliances": [{"key", "name", "subentry_id", "statistic_id", "power_w", "sources", "teacher", "examples", "examples_status", "measured_by"}]}`: the appliance subentries, sorted by name, for every user (the panel's *Appliances* tab, #54). Answered by the integration alone; `statistic_id` is null for an appliance without a statistic of its own (power sensor only). `examples`: its labelled examples; `examples_status`: the last `GET /api/examples` item of the appliance, or null (§ 8.9, integration 0.10.0+). Integration 0.7.0+. |
 | `energy_mapper/settings` | – | `GET /api/settings` (settings are changed in the options flow) |
 | `energy_mapper/review` | – | `GET /api/review`, `"repair"` (the notice is on) and `"appliances"` (`[{key, name}]` of the subentries, sorted by name: what a signature can be merged into); admin only |
 | `energy_mapper/validate` | `signature_id`, `name`, `entity_id`?, `on_states`? (at most 20) | Creates the appliance (§ 8.3, § 8.4): `{"appliance": {"key", "name", "sources"}}`; admin only |
 | `energy_mapper/merge_signature` | `signature_id`, `appliance` (its key) | Adds the signature as a source of that appliance (§ 8.4): `{"appliance": {"key", "name", "sources"}}`; admin only |
 | `energy_mapper/wait`, `energy_mapper/ignore`, `energy_mapper/restore` | `signature_id` | `POST /api/review`: `{"signature"}`; admin only |
+| `energy_mapper/merge_measured` | `appliance` (its key) | An appliance a real sensor measures while a signature tracks it (§ 8.12, `measured_by` in `energy_mapper/appliances`): one appliance of the two. `{"key", "name", "entity_id", "merged_into"}`; `not_found` when it is not such a duplicate; admin only. Integration 0.31.0+ |
+| `energy_mapper/delete_duplicate` | `appliance` (its key) | The same appliance: its signature is ignored and leaves it, the appliance is removed when it has nothing else. `{"key", "name", "signature_id", "removed"}`; admin only. Integration 0.31.0+ |
 | `energy_mapper/back_to_review` | `appliance` (its key), `signature_id`? (needed when it has several signatures) | Un-names that signature and proposes it again (§ 8.3, *Back to review*): `{"signature_id", "key", "name", "removed"}`; `not_found` (no such appliance or signature source); admin only |
 | `energy_mapper/tracking` | – | `{"devices": [{"stat_consumption", "name", "included_in_stat"}], "appliances": [{"key", "statistic_id", "in_dashboard", "taken_over": {"stat_consumption", "name"} \| null, "suggested": [{"stat_consumption", "reason"}], "addable", "added"}]}` (§ 8.5; `addable`/`added` integration 0.21.0+); answered by the integration alone; admin only. Integration 0.8.0+ |
 | `energy_mapper/take_over` | `appliance` (key), `stat_consumption` | Replaces that individual device of the Energy dashboard by the appliance's statistic (§ 8.5): `{"key", "statistic_id", "replaced"}`; admin only |
@@ -3722,7 +3724,8 @@ statistic can also be **appended** as a new individual device:
   double-counting warning; once added, "In the Energy dashboard" with *Remove* (its own
   confirmation).
 
-**The actions of a card** (#140, `frontend/src/card-actions.ts`, unit tested). Labels say
+**The actions of a card** (#140, `frontend/src/card-actions.ts`, unit tested; those of an
+appliance a real sensor duplicates, #141, are in § 8.12). Labels say
 what the user gets, and an action that makes no sense for the appliance is not offered:
 
 | Action | Offered when | Help line (also the button's tooltip) |
@@ -4488,6 +4491,134 @@ Tests (`tests/test_benchmark.py`, synthetic): a water heater is found again on e
 plug with nothing on it is `no_use`; the meters' figures; the command line; an eco dishwasher
 left in the curve whose state is the truth (its programme learned, 4 or more of its 5 runs
 found, every detection right, the run of a day without state unverified).
+
+### 8.12 Appliances a real measurement duplicates (#141)
+
+**The problem.** An appliance measured by a plug or a sub-meter has nothing to estimate or
+recognise: its power is subtracted before the analysis. When the plug is missing for a while
+(unavailable for a week; bought after the appliance was recognised; a past day analysed
+again, § 5, #104), the appliance is in the curve, the engine finds it (a cold appliance,
+§ 4.13, within two nights), and the user may name it. When the plug measures again the
+signature is no longer found, but its appliance stays, with its device, sensors and
+statistic, and its card offered *Add to the Energy dashboard*, which would count the
+appliance twice.
+
+**Detection** (add-on, `energy_mapper/app/duplicates.py`, pure; called by
+`service._maintain` after the registry update, under the registry lock). Inputs: the day
+summaries, the registry, a loader of the full reports, the marks of the night before and the
+sub-meters each signature's own appliance declares.
+
+1. *The sub-meters* (`meters`): the measured ones (never an estimate), with how much of each
+   day they measured: `FULL`, `PARTIAL` or nothing. A report says it since add-on 0.38.0
+   (`config.submeters[].coverage`, computed in `service._run_day` with
+   `energy_config.covered_s` on the day's histories; full from 90 %, nothing under 10 %).
+   Older reports: full when the sub-meter is in the day's `submeters` (it drew something) or
+   has the role `submeter` in `config.tracked`.
+2. *The days each signature was found on* (`found`): the daily signatures of each summary
+   with their registry id (`registry.annotate_report`, one `Matcher` for all the days) and
+   their energy.
+3. *Alternation* (`_match`): from the first day the signature was found, the days without
+   the sub-meter, of which those with the signature (at least `min_found_days`, 3); the days
+   the sub-meter measured whole (at least `min_measured_days`, 3), of which those with the
+   signature (at most `max_found_share`, 10 %). A measured day with the signature next to a
+   day not measured whole, or the last analysed day, is left out: the sub-meter may have
+   measured a part of it only (the reports before the coverage cannot tell). With *p* the
+   share of the days without the sub-meter on which the signature was found, (1 − *p*)ⁿ over
+   the *n* measured days must be at most `chance` (5 %): not finding in three days an
+   appliance used twice a week proves nothing.
+4. *Size*: the median energy of a day of the sub-meter (measured days, from the summaries)
+   over that of the signature (days without the sub-meter) within `energy_ratio` (2); the
+   sub-meter's power while it runs (`profile`: the level at which it uses half of its energy
+   among its per-minute levels above a tenth of the highest, from `submeters[].power` of at
+   most 7 recent full reports, their median) within `power_tol` (30 %) of the signature's
+   `power_w`. Without that detail, the energies within `blind_energy_ratio` (1.5). The full
+   reports are read only for the pairs that alternate.
+5. Of several sub-meters, the nearest in power. A pair found the night before is kept while
+   the signature stays away from the days the sub-meter measures and the sub-meter is still
+   in the stored days (the days the signature was found on are pruned after ~200 days, the
+   named signature never is). Ignored signatures are skipped, and a signature whose own
+   appliance has the sub-meter as a source is not a duplicate (`own_meters`).
+
+The result is stored in the registry signature, `measured_by`: `{entity_id, name, state,
+since, found_days, measured_days, power_w, energy_ratio}`; `state` is `measured` when the
+sub-meter measured (even in part) the last analysed day, else `unavailable`, `since` the
+first day of that state. `registry.update` does not carry it: it is computed again each
+night from the stored one. `Analyzer.set_appliances` removes it at once when the pushed
+appliances merge the two (`forget_own`). A failure of the detection is logged and keeps the
+marks of the night before.
+
+**Why these rules.** The alternation alone would flag any appliance that stopped being used
+when an unrelated plug arrived; the size alone, any appliance of the power of something on a
+plug. The third signal of the ticket (the sub-meter's runs coincide with the signature's
+uses on the days both exist) has no data: when the sub-meter measures, the signature is not
+found, by construction, except on the partial days, which are too few to score. Nothing is
+decided from names.
+
+**Review** (`review.state`): a signature with `measured_by.state == "measured"` that is
+neither named, validated nor ignored is `measured`: not listed by `GET /api/review`, counted
+in `counts.measured`. With `unavailable` the ordinary rules apply and the listing carries
+`measured_by`: the panel says "<sensor> measured this appliance and has not reported since
+<day>" on its review card.
+
+**Integration** (`custom_components/energy_mapper/duplicates.py`, pure, and
+`coordinator.py`). At each synchronisation `duplicates()` maps the appliances to the marks
+of the registry: appliance key → `{signature_id, entity_id, name, state, since, target}` for
+an appliance with such a signature that does not have the sensor itself; `target` is the key
+of the appliance that has the sensor as a sub-meter source, if any. Kept in `.storage`
+(`duplicates`) for the restarts, served as `measured_by` by `energy_mapper/appliances`.
+
+- `dashboard_blocker` returns `duplicate` for these appliances (after `measured`, § 8.5):
+  `energy_mapper/tracking` says `blocked: "duplicate"`, no suggestion, not addable, and
+  `take_over` / `add_to_dashboard` refuse with that code. Whatever is already in the
+  dashboard can still be undone or removed.
+- **Merge** (`energy_mapper/merge_measured`, `async_merge_measured`). With a `target`: the
+  existing `async_merge` (§ 8.2) of this appliance into the one that has the sensor (its
+  signature becomes a source there, its hourly history is added to that appliance's
+  statistic, it is removed). Without: the sensor becomes a sub-meter source of this
+  appliance, which keeps its name, key, statistic and history. Either way the result is
+  `measured` (§ 8.5): the sensor counts it, the signature only the days the sensor is
+  missing (it is not found while the sensor measures, so nothing is counted twice in the
+  statistic), and it is no longer offered to the Energy dashboard, where the sensor's own
+  energy entity belongs.
+- **Delete** (`energy_mapper/delete_duplicate`, `async_delete_duplicate`). The add-on is
+  told first (`POST /api/review` `ignore`; nothing changes if it refuses), then the
+  signature leaves the appliance, which is removed when it has nothing else (statistic
+  cleared, Repairs issues of §§ 8.5 as for any deleted appliance) or has its stored days
+  imported again without it. The days the sensor is missing are then not estimated: the
+  confirmation says so.
+
+No Repairs issue is raised (optional in the ticket, not by default).
+
+**Panel** (`frontend/src/measured.ts`, `card-actions.ts`, unit tested). The card of such an
+appliance has a line for every user, "Now measured by <sensor> (since <day>): nothing left
+to estimate" or "Measured by <sensor>, which has not reported since <day>: recognised in
+the curve meanwhile", and for administrators *Merge with <sensor>* and *Delete this
+duplicate*, each with a confirmation that says what happens to the name, the history and
+the days without the sensor (`mergeEffect`: attach or join; `deleteEffect`: removed or
+detached). `cardActions` puts them first and offers neither *Add*, *Replace* nor *Learn
+from a plug*; *Back to review* and *Settings* stay.
+
+**Measured** on the reference installation (15 days of raw history replayed as the service
+does, the freezer's plug missing on the first 4 days, measuring 4 whole days, then missing
+again; `cold_appliances` on): the freezer is found in the curve on the days without its
+plug (`cold-70w`, 73 W), and marked as measured by the plug on the third whole day the plug
+measures (plug 64 W while running, daily energy ratio 0.88), `unavailable` from the first
+day without it; with the reports written without the coverage, the same days. None of the
+6 other measured sub-meters is paired with any of the registry's signatures, in particular
+not the other cold appliance, which has no plug. The reference benchmark (§ 8.11) is
+unchanged: the analysis does not read the mark.
+
+Tests: `tests/test_duplicates.py` (alternation in both orders, too few days, a signature
+still found, a rare appliance, another power, another energy, no power detail, estimated
+devices, the plug unavailable again, partial days with and without the coverage, a plug
+that draws nothing, ignored signatures, a merged appliance, the nearest of two sub-meters,
+the mark kept after the days are forgotten and dropped when contradicted, the profile; the
+review states; the nightly run, the API, a decision, a merge pushed by the integration, a
+failure; the coverage written by `_run_day`; a synthetic fridge through the engine: found
+without its plug for four days, marked on the third day the plug measures),
+`tests_integration/test_duplicates.py` (the listing, the Energy dashboard refusals, admin
+only, restart, merge by attaching and by joining with the history, delete removing and
+detaching, the add-on refusing), `frontend/test/measured.test.ts`.
 
 ## 9. Settings and precedence
 

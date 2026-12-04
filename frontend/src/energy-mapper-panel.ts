@@ -33,6 +33,7 @@ import {
 import { actionHelp, actionLabel, cardActions, teachSensors, type CardAction } from "./card-actions.ts";
 import { energyState, parentList, pickList, preselected, type TrackingListing } from "./takeover.ts";
 import { backEffect, type BackResult, backSignatures, undoMessage } from "./back-to-review.ts";
+import { deleteEffect, type DeleteDuplicateResult, measuredText, mergeEffect, type MergeMeasuredResult } from "./measured.ts";
 import { exampleLines } from "./examples.ts";
 import { sensorChoices, teachingLines, teachState, type TeachingListing } from "./teaching.ts";
 import {
@@ -255,6 +256,7 @@ export class EnergyMapperPanel extends LitElement {
     _teaching: { state: true },
     _teach: { state: true },
     _back: { state: true },
+    _measured: { state: true },
     _help: { state: true },
     _backDone: { state: true },
     _connected: { state: true },
@@ -347,6 +349,9 @@ export class EnergyMapperPanel extends LitElement {
   /** the confirmation open on an appliance card: send one of its signatures
    * back to review (#128) */
   declare _back: { key: string; sid: string; busy: boolean; error: string | null } | null;
+  /** the confirmation open on the card of an appliance a real sensor
+   * measures (#141): merge with the sensor, or delete the duplicate */
+  declare _measured: { key: string; mode: "merge" | "delete"; busy: boolean; error: string | null } | null;
   /** the appliance card whose action help is open (#140) */
   declare _help: string | null;
   /** the last "Back to review" of this session, while it can be undone */
@@ -402,6 +407,7 @@ export class EnergyMapperPanel extends LitElement {
     this._teaching = null;
     this._teach = null;
     this._back = null;
+    this._measured = null;
     this._help = null;
     this._backDone = null;
     this._connected = null;
@@ -465,6 +471,7 @@ export class EnergyMapperPanel extends LitElement {
     if (e.code === "not_loaded") return this.t("not_loaded");
     if (e.code === "addon_unavailable") return `${this.t("unavailable")}: ${e.message ?? ""}`;
     if (e.code === "measured") return this.t("error_measured");
+    if (e.code === "duplicate") return this.t("error_duplicate");
     return e.message || String(err);
   }
 
@@ -690,6 +697,27 @@ export class EnergyMapperPanel extends LitElement {
       this._notice = this.t("back_undone", { name: done.name });
     } catch (err) {
       if (this._backDone) this._backDone = { ...this._backDone, busy: false, error: this.errorText(err) };
+    }
+    await this.reloadAfterBack();
+  }
+
+  /** Merge an appliance with the sensor that measures it, or delete the
+   * duplicate, after the confirmation on the card (#141). */
+  private async applyMeasured(name: string, sensor: string): Promise<void> {
+    const form = this._measured;
+    if (!form || form.busy) return;
+    this._measured = { ...form, busy: true, error: null };
+    try {
+      if (form.mode === "merge") {
+        await this.ws<MergeMeasuredResult>({ type: "energy_mapper/merge_measured", appliance: form.key });
+        this._notice = this.t("measured_merged", { name, sensor });
+      } else {
+        await this.ws<DeleteDuplicateResult>({ type: "energy_mapper/delete_duplicate", appliance: form.key });
+        this._notice = this.t("measured_deleted", { name, sensor });
+      }
+      this._measured = null;
+    } catch (err) {
+      if (this._measured) this._measured = { ...this._measured, busy: false, error: this.errorText(err) };
     }
     await this.reloadAfterBack();
   }
@@ -1376,7 +1404,7 @@ export class EnergyMapperPanel extends LitElement {
             ${body}
           </button>`
         : html`<div class="appliance-main">${body}</div>`}
-      ${this.isAdmin ? this.renderTakeover(c, t) : nothing} ${this.renderTeaching(c, t, info)}
+      ${this.renderMeasured(c, t, info)} ${this.isAdmin ? this.renderTakeover(c, t) : nothing} ${this.renderTeaching(c, t, info)}
       ${this.renderExampleLines(c, t, info)} ${this.isAdmin ? this.renderBack(c, t) : nothing}
       ${this.isAdmin
         ? html`<div class="appliance-actions">
@@ -1546,6 +1574,52 @@ export class EnergyMapperPanel extends LitElement {
     return html`<div class="appliance-takeover">
       <div class="takeover-line">${line}</div>
       ${confirm}
+    </div>`;
+  }
+
+  /** An appliance a real sensor measures while a signature tracks it (#141):
+   * the line that says so (every user) and, for administrators, Merge and
+   * Delete with their confirmation step. */
+  private renderMeasured(c: ApplianceCard, t: Translate, info: LocaleInfo): TemplateResult | typeof nothing {
+    const appliances = this._appliances?.appliances ?? [];
+    const appliance = appliances.find((a) => a.key === c.key);
+    const by = appliance?.measured_by;
+    if (!appliance || !by) return nothing;
+    const form = this._measured?.key === c.key ? this._measured : null;
+    const open = (mode: "merge" | "delete") => (this._measured = { key: c.key, mode, busy: false, error: null });
+    const params = { name: c.name, sensor: by.name };
+    let question = "";
+    if (form?.mode === "merge") {
+      const effect = mergeEffect(by, appliances);
+      question = effect.kind === "join" ? t("measured_merge_join", { ...params, target: effect.target }) : t("measured_merge_attach", params);
+    } else if (form) {
+      question = t(deleteEffect(appliance, by) === "removed" ? "measured_delete_removed" : "measured_delete_detached", params);
+    }
+    const merge = { id: "merge_measured", sensor: by.name } as const;
+    const remove = { id: "delete_duplicate", sensor: by.name } as const;
+    return html`<div class="appliance-takeover appliance-measured">
+      <div class="takeover-line">
+        <span>${measuredText(by, t, (d) => formatDay(d, info, "short"))}</span>
+        ${this.isAdmin && !form
+          ? html`${this.textButton(actionLabel(merge, t), () => open("merge"), false, "accent", actionHelp(merge, t))}
+            ${this.textButton(actionLabel(remove, t), () => open("delete"), false, "plain", actionHelp(remove, t))}`
+          : nothing}
+      </div>
+      ${form && this.isAdmin
+        ? html`<div class="takeover-confirm" role="group" aria-label=${actionLabel(form.mode === "merge" ? merge : remove, t)}>
+            <p>${question}</p>
+            ${form.error ? html`<p class="takeover-error" role="alert">${form.error}</p>` : nothing}
+            <div class="takeover-buttons">
+              ${this.textButton(t("takeover_cancel"), () => (this._measured = null), form.busy)}
+              ${this.textButton(
+                actionLabel(form.mode === "merge" ? merge : remove, t),
+                () => void this.applyMeasured(c.name, by.name),
+                form.busy,
+                "accent",
+              )}
+            </div>
+          </div>`
+        : nothing}
     </div>`;
   }
 
@@ -3035,7 +3109,14 @@ export class EnergyMapperPanel extends LitElement {
     }
     if (s.first_seen) facts.push([t("rq_first_seen"), formatDay(s.first_seen, info, "short")]);
     const phases = s.kind === "multiphase" && s.phases?.length ? phasesSummary(s.phases, t, info) : "";
-    return html`<dl class="rq-facts">
+    // its sensor stopped measuring it (#141): why it is proposed again
+    const by = s.measured_by?.state === "unavailable" ? s.measured_by : null;
+    return html`${by
+        ? html`<p class="rq-measured secondary">
+            ${t("measured_review_unavailable", { sensor: by.name, day: by.since ? formatDay(by.since, info, "short") : "" })}
+          </p>`
+        : nothing}
+      <dl class="rq-facts">
       ${facts.map(([label, value, title]) => html`<div title=${title ?? nothing}><dt>${label}</dt><dd>${value}</dd></div>`)}
       ${phases ? html`<div class="rq-phases"><dt>${t("rq_phases")}</dt><dd>${phases}</dd></div>` : nothing}
     </dl>`;

@@ -5,6 +5,7 @@
 import { addDays, dayOf, startOfDay } from "./format.ts";
 import type { UsageRow } from "./data.ts";
 import type { ExamplesStatus } from "./examples.ts";
+import type { MeasuredBy } from "./measured.ts";
 import type { StringKey, Translate } from "./i18n.ts";
 import type { Registry, Report } from "./types.ts";
 
@@ -39,6 +40,9 @@ export interface ApplianceInfo {
   } | null;
   /** what the analysed days found of its labelled examples (#17), null without any */
   examples_status?: ExamplesStatus | null;
+  /** the real sensor that measures it while a signature tracks it (#141,
+   * integration 0.31.0+): a duplicate to merge or delete; null: none */
+  measured_by?: MeasuredBy | null;
 }
 
 export interface ApplianceListing {

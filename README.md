@@ -589,6 +589,25 @@ sensor of its own measures (merged with a plug): there is nothing to estimate. *
 takes that entry out again, and deleting the appliance raises a Repairs issue that offers
 to.
 
+**An appliance a plug now measures**
+([#141](https://github.com/sylvaing/ha-energy-mapper/issues/141), add-on 0.38.0+ and
+integration 0.31.0+). When a smart plug is missing for a while (unavailable for a week, or
+bought after the appliance was recognised), its appliance is in the whole-house curve and
+Energy Mapper finds it; you may have named it. Once the plug measures again there is
+nothing left to estimate, and the appliance is a duplicate of the plug. The add-on sees it
+by itself after a few days (the signature was found on the days without the plug, is gone
+since the plug measures, and has the plug's power and daily energy) and the card says *Now
+measured by Freezer plug (since 5 March)*, with two actions instead of *Add* and *Replace*:
+
+- **Merge with Freezer plug**: one appliance of the two. The plug measures it; the
+  signature only fills the days the plug is missing. The name and the energy history are
+  kept;
+- **Delete this duplicate**: the plug is enough. The signature is ignored and the appliance
+  removed with its history; the days the plug is missing are then not estimated.
+
+Such a signature is not proposed in *To review* either while the plug measures; if the plug
+stops reporting it is proposed again, with a note saying since when.
+
 Each card says how the appliance is tracked ("Recognised in the curve · estimated", "Switch ·
 measured", "Running state · measured over each run", "Measured by its sensor", "Being taught
 by a plug"), and the **?** next to *Settings* lists the card's actions with one line each on
@@ -1393,6 +1412,26 @@ appareil seul (il serait compté deux fois ; quand l'un d'eux est probablement l
 propose plutôt *Remplacer*). Aucun des deux n'est proposé pour un appareil qu'un capteur à
 lui mesure (fusionné avec une prise) : il n'y a rien à estimer. *Retirer* enlève cette
 entrée, et supprimer l'appareil ouvre un problème dans Réparations qui le propose.
+
+**Un appareil qu'une prise mesure désormais**
+([#141](https://github.com/sylvaing/ha-energy-mapper/issues/141), add-on 0.38.0+ et
+intégration 0.31.0+). Quand une prise connectée manque un temps (indisponible une semaine,
+ou achetée après la reconnaissance de l'appareil), son appareil est dans la courbe de la
+maison et Energy Mapper le trouve ; vous l'avez peut-être nommé. Quand la prise mesure à
+nouveau, il n'y a plus rien à estimer, et l'appareil fait doublon avec la prise. L'add-on
+le voit tout seul au bout de quelques jours (la signature était trouvée les jours sans la
+prise, ne l'est plus depuis que la prise mesure, et a la puissance et l'énergie quotidienne
+de la prise) et la carte dit *Désormais mesuré par Prise congélateur (depuis le 5 mars)*,
+avec deux actions à la place d'*Ajouter* et de *Remplacer* :
+
+- **Fusionner avec Prise congélateur** : un seul appareil. La prise le mesure ; la
+  signature ne comble que les jours où la prise manque. Le nom et l'historique d'énergie
+  sont conservés ;
+- **Supprimer ce doublon** : la prise suffit. La signature est ignorée et l'appareil retiré
+  avec son historique ; les jours où la prise manque ne sont alors pas estimés.
+
+Une telle signature n'est pas non plus proposée dans *À examiner* tant que la prise mesure ;
+si la prise ne répond plus, elle est proposée à nouveau, avec une note qui dit depuis quand.
 
 Chaque carte dit comment l'appareil est suivi (« Reconnu dans la courbe · estimé »,
 « Interrupteur · mesuré », « État de marche · mesuré à chaque fonctionnement », « Mesuré par

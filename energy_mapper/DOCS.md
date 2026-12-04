@@ -541,7 +541,9 @@ Each report is a JSON document with:
   "state"`, `baseline_w`, `program`, `counter_kwh` and `named_phases`
   (`state`, `offset_s`, `duration_s`, `power_w`);
 - `config`: the sensors used, derived from the Energy dashboard; `tracked`
-  gives each device's role that day. A device of the Energy dashboard whose
+  gives each device's role that day, and `submeters` (add-on 0.38.0+) the
+  sub-meters subtracted that day with the share of the day each one had a
+  reading (`entity_id`, `name`, `estimated`, `coverage`). A device of the Energy dashboard whose
   sensor is unavailable when a past day is analysed (again) is a sub-meter of
   that day if it has readings on it, subtracted over the hours they cover
   (#104); its `unavailable` finding then carries `history: true` and the
@@ -584,6 +586,7 @@ Each signature keeps:
 | `created_at` | When the id was given (unix time). |
 | `expected` | `true` for a signature declared by the user before it is seen ("Kettle, 2000 W"): no use yet; the first cluster of its group within 12 % of its power takes its id and name. |
 | `review` | The user's decision in the review of the panel, when there is one (see [Review](#review)). |
+| `measured_by` | Only when a measured sub-meter measures this signature's appliance (add-on 0.38.0+, see [Measured by a sub-meter](#measured-by-a-sub-meter)): `entity_id`, `name`, `state` (`measured` or `unavailable`), `since` (first day of that state), `found_days`, `measured_days`, `power_w` (the sub-meter's power while it runs, `null` when not known) and `energy_ratio`. |
 
 The id stays the same from one night to the next as long as the cluster is
 still there: the clusters of the night are matched to the signatures of the
@@ -1163,6 +1166,7 @@ days). Each signature of the registry is in one review state:
 | `ignored` | Never proposed again, until restored. Also a signature validated for an appliance that was deleted since |
 | `validated` | Named (a signature source of an appliance), or validated by linking it to a switch or a power sensor of an appliance that still exists |
 | `immature` | Not seen enough yet |
+| `measured` | A measured sub-meter measures its appliance (add-on 0.38.0+, below): nothing to name, so it is not listed, whatever was decided before except *ignored*. Counted in `counts.measured` |
 
 The decision is stored in the registry signature as `review`
 (`{"state": "waiting", "at", "count", "until_count", "until"}`,
@@ -1177,7 +1181,7 @@ again later keeps the decision. `GET /api/review` answers the signatures
 {
   "criteria": {"min_uses": 5, "min_days": 3, "wait_days": 14, "wait_factor": 2.0},
   "now": 1810000000.0,
-  "counts": {"proposed": 2, "waiting": 1, "ignored": 0, "validated": 4},
+  "counts": {"proposed": 2, "waiting": 1, "ignored": 0, "validated": 4, "measured": 0},
   "signatures": [{"id": "medium-2100w", "review_state": "proposed", "...": "registry fields",
                   "suggestions": [{"entity_id": "fan.attic", "score": 0.92, "on_share": 1.0,
                                    "off_share": 0.83, "explained": 0.9, "matches": 11, "steps": 12,
@@ -1211,6 +1215,61 @@ wait, ignore, or restore, which goes back to the rule of the number of
 uses). Unlike a deleted appliance, it is not `ignored`. What happens to the
 appliance and to its energy history is the integration's business (see the
 README, *Appliances in Home Assistant*).
+
+### Measured by a sub-meter
+
+An appliance measured by a smart plug or a sub-meter has nothing to
+estimate: its power is subtracted before the analysis, so no signature is
+found for it. But the plug may be missing for a while (unavailable for a
+week, or bought after the appliance was recognised): on those days the
+appliance is in the whole-house curve, gets a signature, and you may name
+it. Once the plug measures again, that signature is a duplicate of the plug.
+
+After each night's registry update (add-on 0.38.0+), the add-on compares
+every signature that is not ignored with every measured (not estimated)
+sub-meter over the stored days. They are the same load when:
+
+- **they alternate**: the signature was found on at least 3 days the
+  sub-meter did not measure, the sub-meter measured at least 3 days, and the
+  signature is found on at most one in ten of those. The absence must mean
+  something: for an appliance found on a share *p* of the days without the
+  sub-meter, the chance of not finding it on the *n* measured days,
+  (1 − *p*)ⁿ, must be under 5 % (an appliance used twice a week needs about
+  ten measured days, a fridge three);
+- **they are the same size**: a day of the sub-meter and a day of the
+  signature use the same energy within a factor 2 (medians), and the
+  sub-meter's power while it runs (the level at which it uses half of its
+  energy, standby apart, from the per-minute detail of the last full
+  reports) is the signature's within 30 %. When no full report has that
+  detail any more, the energies must be within a factor 1.5.
+
+The days a sub-meter measured only in part are left out: each report lists
+its sub-meters with the share of the day they had a reading
+(`config.submeters[].coverage`; a day counts as measured from 90 %, as not
+measured under 10 %). For the reports made before, a day with both next to
+a day without the sub-meter is taken as such a day.
+
+The signature then has `measured_by`: the sub-meter (`entity_id`, `name`),
+`state` (`measured` when it measured the last analysed day, else
+`unavailable`: the appliance is in the curve again and the signature counts
+it) and `since`, the first day of that state. The mark stays while nothing
+contradicts it (the signature found again on the days the sub-meter
+measures), also once the days it was found on are forgotten. It is removed
+at once when the integration declares an appliance with both the signature
+and the sub-meter as sources (merged: the sub-meter counts the appliance,
+the signature the days without it), and never given to an ignored
+signature.
+
+What it changes: the signature is not proposed in the review while the
+sub-meter measures (`review_state` `measured`), and is proposed again, with
+`measured_by`, when the sub-meter is unavailable; the integration (0.31.0+)
+shows it on the appliance's card with *Merge* and *Delete* and keeps the
+appliance out of the Energy dashboard. The analysis itself does not read it.
+
+Limits: an appliance that shares its power with another one still in the
+curve (two kettles, one on a plug) keeps being "found" on the measured days
+and is not marked; a sub-meter that switches more than 288 times a day has
+no usable power detail; nothing is detected before three measured days.
 
 ### Entity suggestions
 

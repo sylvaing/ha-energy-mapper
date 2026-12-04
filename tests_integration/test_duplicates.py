@@ -1,0 +1,316 @@
+"""An appliance a real measurement duplicates (#141): its signature was
+found while a plug was missing, and the plug measures it again (the add-on's
+``measured_by``). Its card is told so, it is never offered to the Energy
+dashboard, and it is merged with the plug or deleted."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.components.energy.data import async_get_manager
+from homeassistant.core import HomeAssistant
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant_custom_component.typing import WebSocketGenerator
+
+from custom_components.energy_mapper.appliances import (
+    KIND_LOAD,
+    KIND_SIGNATURE,
+    KIND_SUBMETER,
+    Appliance,
+    Source,
+)
+from custom_components.energy_mapper.duplicates import duplicates
+from custom_components.energy_mapper.takeover import BLOCKED_DUPLICATE, BLOCKED_MEASURED
+
+from .conftest import URL
+from .test_appliances import pushed, subentries, two_days
+from .test_review import decisions
+from .test_statistics import KETTLE, device, mock_addon, our_ids, refresh, rows, settle, setup
+
+KEY = "signature:short-2000w"
+HEATER_KEY = "load:switch.water_heater"
+PLUG = "sensor.kettle_plug_power"
+PLUG_KEY = f"submeter:{PLUG}"
+BY = {
+    "entity_id": PLUG,
+    "name": "Kettle plug",
+    "state": "measured",
+    "since": "2027-03-05",
+    "found_days": 4,
+    "measured_days": 3,
+    "power_w": 1980,
+    "energy_ratio": 1.02,
+}
+RECORD = {
+    "signature_id": "short-2000w",
+    "entity_id": PLUG,
+    "name": "Kettle plug",
+    "state": "measured",
+    "since": "2027-03-05",
+    "target": None,
+}
+
+
+def reg(measured: bool = True, named: bool = True) -> dict[str, Any]:
+    kettle: dict[str, Any] = {"id": "short-2000w", "kind": "steady", "band": "short", "power_w": 2000}
+    kettle.update({"label": "Kettle", "appliance": KEY} if named else {"label": "Kettle"})
+    if measured:
+        kettle["measured_by"] = dict(BY)
+    return {
+        "version": 1,
+        "updated_at": 1.0,
+        "signatures": [kettle],
+        "switched_loads": [{"entity_id": "switch.water_heater", "name": "Water heater", "power_w": 1850}],
+        "peak": None,
+    }
+
+
+def addon(mock: AiohttpClientMocker, registry: dict[str, Any] | None = None) -> None:
+    mock_addon(mock, two_days(), registry or reg())
+    mock.post(f"{URL}/api/review", json={"signature": {"id": "short-2000w", "review_state": "ignored"}})
+    mock.get(f"{URL}/api/examples", json={"last_day": "2027-03-09", "appliances": []})
+
+
+async def start(hass: HomeAssistant, mock: AiohttpClientMocker, entry: MockConfigEntry) -> None:
+    """A heater (relay) and a kettle named from a signature that a plug measures."""
+    addon(mock, reg(named=False))  # found by the add-on, not declared yet
+    await setup(hass, entry)
+    assert set(subentries(entry)) == {HEATER_KEY, KEY}
+    addon(mock)
+
+
+async def _call(client, **msg):
+    await client.send_json_auto_id(msg)
+    return await client.receive_json()
+
+
+async def _appliances(client) -> dict[str, dict[str, Any]]:
+    answer = await _call(client, type="energy_mapper/appliances")
+    return {a["key"]: a for a in answer["result"]["appliances"]}
+
+
+async def _tracking(client) -> dict[str, dict[str, Any]]:
+    answer = await _call(client, type="energy_mapper/tracking")
+    return {a["key"]: a for a in answer["result"]["appliances"]}
+
+
+def test_duplicates_from_the_registry() -> None:
+    kettle = Appliance(KEY, "Kettle", "s1", (Source(KIND_SIGNATURE, "short-2000w"),))
+    heater = Appliance(HEATER_KEY, "Heater", "s2", (Source(KIND_LOAD, "switch.water_heater"),))
+    assert duplicates([kettle, heater], reg()) == {KEY: RECORD}
+    assert duplicates([kettle, heater], reg(measured=False)) == {}
+    # an add-on before 0.38.0, or a broken mark
+    broken = reg()
+    broken["signatures"][0]["measured_by"] = {"name": "x"}
+    assert duplicates([kettle], broken) == {}
+    # another appliance has the plug: Merge joins it
+    plug = Appliance(PLUG_KEY, "Kettle plug", "s3", (Source(KIND_SUBMETER, PLUG),))
+    assert duplicates([kettle, plug], reg())[KEY]["target"] == PLUG_KEY
+    assert PLUG_KEY not in duplicates([kettle, plug], reg())
+    # merged with its plug: not a duplicate
+    merged = Appliance(KEY, "Kettle", "s1", (*kettle.sources, Source(KIND_SUBMETER, PLUG)))
+    assert duplicates([merged], reg()) == {}
+    # the plug stopped reporting: still the same appliance
+    gone = reg()
+    gone["signatures"][0]["measured_by"].update(state="unavailable", since="2027-03-08")
+    assert duplicates([kettle], gone)[KEY] == RECORD | {"state": "unavailable", "since": "2027-03-08"}
+
+
+async def test_duplicate_is_told_and_kept_out_of_the_energy_dashboard(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_read_only_access_token: str,
+    aioclient_mock: AiohttpClientMocker,
+    entry: MockConfigEntry,
+) -> None:
+    await start(hass, aioclient_mock, entry)
+    coordinator = entry.runtime_data.coordinator
+    assert coordinator.duplicates == {KEY: RECORD}
+    client = await hass_ws_client(hass)
+    listed = await _appliances(client)
+    assert listed[KEY]["measured_by"] == RECORD
+    assert listed[HEATER_KEY]["measured_by"] is None
+    # every user sees it
+    reader = await hass_ws_client(hass, hass_read_only_access_token)
+    assert (await _appliances(reader))[KEY]["measured_by"] == RECORD
+
+    manager = await async_get_manager(hass)
+    await manager.async_update({"device_consumption": []})
+    tracked = await _tracking(client)
+    assert tracked[KEY]["blocked"] == BLOCKED_DUPLICATE
+    assert tracked[KEY]["addable"] is False and tracked[KEY]["suggested"] == []
+    assert tracked[HEATER_KEY]["blocked"] is None and tracked[HEATER_KEY]["addable"] is True
+    answer = await _call(client, type="energy_mapper/add_to_dashboard", appliance=KEY)
+    assert answer["error"]["code"] == BLOCKED_DUPLICATE
+    assert "Kettle plug" in answer["error"]["message"]
+    assert manager.data["device_consumption"] == []
+
+    # the commands are for administrators, and for duplicates only
+    for command in ("merge_measured", "delete_duplicate"):
+        answer = await _call(reader, type=f"energy_mapper/{command}", appliance=KEY)
+        assert answer["error"]["code"] == "unauthorized"
+        for key in (HEATER_KEY, "nope"):
+            answer = await _call(client, type=f"energy_mapper/{command}", appliance=key)
+            assert answer["error"]["code"] == "not_found", (command, key)
+    assert set(subentries(entry)) == {HEATER_KEY, KEY}
+    assert decisions(aioclient_mock) == []
+
+    # kept across a restart, before the first synchronisation
+    await coordinator._async_save()
+    coordinator.duplicates = {}
+    await coordinator.async_load()
+    assert coordinator.duplicates == {KEY: RECORD}
+
+    # the add-on no longer says so (the signature is found again with the plug): gone
+    addon(aioclient_mock, reg(measured=False))
+    await refresh(hass, entry)
+    assert coordinator.duplicates == {}
+    assert (await _tracking(client))[KEY]["blocked"] is None
+
+
+async def test_merge_makes_the_plug_a_source(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    entry: MockConfigEntry,
+) -> None:
+    await start(hass, aioclient_mock, entry)
+    history = await rows(hass, KETTLE)
+    assert history
+    client = await hass_ws_client(hass)
+    answer = await _call(client, type="energy_mapper/merge_measured", appliance=KEY)
+    assert answer["success"], answer
+    assert answer["result"] == {"key": KEY, "name": "Kettle", "entity_id": PLUG, "merged_into": None}
+    await settle(hass)
+
+    # the same appliance, with the plug: its name, key, statistic and history
+    sources = subentries(entry)[KEY].data["sources"]
+    assert [s["type"] for s in sources] == ["signature", "submeter"]
+    assert sources[1] == {"type": "submeter", "entity_id": PLUG}
+    assert await rows(hass, KETTLE) == history
+    declared = {a["key"]: a for a in pushed(aioclient_mock)[-1]}
+    assert {"type": "submeter", "entity_id": PLUG} in declared[KEY]["sources"]
+    assert decisions(aioclient_mock) == []
+    # no longer a duplicate, whatever the add-on still says until its next night
+    coordinator = entry.runtime_data.coordinator
+    assert coordinator.duplicates == {}
+    await refresh(hass, entry)
+    assert coordinator.duplicates == {}
+    assert (await _appliances(client))[KEY]["measured_by"] is None
+    # measured by a sensor of its own: nothing for the Energy dashboard (#140)
+    assert (await _tracking(client))[KEY]["blocked"] == BLOCKED_MEASURED
+    answer = await _call(client, type="energy_mapper/merge_measured", appliance=KEY)
+    assert answer["error"]["code"] == "not_found"
+
+
+async def test_merge_joins_the_appliance_that_has_the_plug(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    entry: MockConfigEntry,
+) -> None:
+    await start(hass, aioclient_mock, entry)
+    coordinator = entry.runtime_data.coordinator
+    plug = coordinator.async_add_appliance("Kettle plug", [Source(KIND_SUBMETER, PLUG)])
+    await settle(hass)
+    assert plug.key == PLUG_KEY
+    assert coordinator.duplicates[KEY]["target"] == PLUG_KEY
+    assert PLUG_KEY not in coordinator.duplicates
+    history = await rows(hass, KETTLE)
+    assert plug.statistic_id not in await our_ids(hass)  # a sensor only: no statistic of its own
+
+    client = await hass_ws_client(hass)
+    answer = await _call(client, type="energy_mapper/merge_measured", appliance=KEY)
+    assert answer["success"], answer
+    assert answer["result"] == {
+        "key": PLUG_KEY,
+        "name": "Kettle plug",
+        "entity_id": PLUG,
+        "merged_into": PLUG_KEY,
+    }
+    await settle(hass)
+
+    # one appliance: the plug's, with the signature for the days without it
+    assert set(subentries(entry)) == {HEATER_KEY, PLUG_KEY}
+    sources = subentries(entry)[PLUG_KEY].data["sources"]
+    assert [s["type"] for s in sources] == ["submeter", "signature"]
+    assert device(hass, entry, KEY) is None
+    # the history the signature counted is the plug appliance's now
+    assert [(t, v) for t, v, _ in await rows(hass, plug.statistic_id)] == [(t, v) for t, v, _ in history]
+    assert KETTLE not in await our_ids(hass)
+    assert coordinator.duplicates == {}
+    assert (await _tracking(client))[PLUG_KEY]["blocked"] == BLOCKED_MEASURED
+
+
+async def test_delete_ignores_the_signature_and_removes_the_appliance(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    entry: MockConfigEntry,
+) -> None:
+    await start(hass, aioclient_mock, entry)
+    client = await hass_ws_client(hass)
+    answer = await _call(client, type="energy_mapper/delete_duplicate", appliance=KEY)
+    assert answer["success"], answer
+    assert answer["result"] == {"key": KEY, "name": "Kettle", "signature_id": "short-2000w", "removed": True}
+    await settle(hass)
+
+    assert decisions(aioclient_mock) == [{"id": "short-2000w", "action": "ignore"}]
+    assert set(subentries(entry)) == {HEATER_KEY}
+    assert device(hass, entry, KEY) is None
+    assert [a["key"] for a in pushed(aioclient_mock)[-1]] == [HEATER_KEY]
+    assert KETTLE not in await our_ids(hass)  # as for any deleted appliance
+    coordinator = entry.runtime_data.coordinator
+    assert coordinator.duplicates == {}
+    assert coordinator.parked == {}
+    # the ignored signature does not come back as an appliance
+    ignored = reg(named=False)
+    ignored["signatures"][0].update(label=None, review={"state": "ignored", "at": 1.0})
+    addon(aioclient_mock, ignored)
+    await refresh(hass, entry)
+    assert set(subentries(entry)) == {HEATER_KEY}
+    assert coordinator.duplicates == {}
+
+
+async def test_delete_only_detaches_the_signature_of_a_merged_appliance(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    entry: MockConfigEntry,
+) -> None:
+    await start(hass, aioclient_mock, entry)
+    coordinator = entry.runtime_data.coordinator
+    # the kettle also has a relay
+    _, kettle = coordinator._target(KEY)
+    both = Appliance(
+        kettle.key, kettle.name, kettle.statistic_id, (*kettle.sources, Source(KIND_LOAD, "switch.kettle"))
+    )
+    hass.config_entries.async_update_subentry(entry, subentries(entry)[KEY], data=both.subentry_data())
+    await settle(hass)
+    assert coordinator.duplicates == {KEY: RECORD}
+
+    client = await hass_ws_client(hass)
+    answer = await _call(client, type="energy_mapper/delete_duplicate", appliance=KEY)
+    assert answer["success"], answer
+    assert answer["result"]["removed"] is False
+    await settle(hass)
+    assert decisions(aioclient_mock) == [{"id": "short-2000w", "action": "ignore"}]
+    assert subentries(entry)[KEY].data["sources"] == [{"type": "switched_load", "entity_id": "switch.kettle"}]
+    assert coordinator.duplicates == {}
+
+
+async def test_delete_changes_nothing_when_the_add_on_refuses(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    entry: MockConfigEntry,
+) -> None:
+    await start(hass, aioclient_mock, entry)
+    mock_addon(aioclient_mock, two_days(), reg())
+    aioclient_mock.post(f"{URL}/api/review", status=500, json={"error": "internal", "message": "boom"})
+    client = await hass_ws_client(hass)
+    answer = await _call(client, type="energy_mapper/delete_duplicate", appliance=KEY)
+    assert not answer["success"]
+    assert set(subentries(entry)) == {HEATER_KEY, KEY}
+    assert entry.runtime_data.coordinator.duplicates == {KEY: RECORD}

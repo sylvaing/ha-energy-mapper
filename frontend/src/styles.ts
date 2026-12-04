@@ -1861,6 +1861,9 @@ export const panelStyles = css`
     justify-content: flex-end;
     gap: 8px;
   }
+  .rq-measured {
+    margin: 0 0 8px;
+  }
   .back-done {
     display: flex;
     flex-direction: column;

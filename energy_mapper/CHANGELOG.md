@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.38.0
+
+- An appliance found in the curve that a real plug or sub-meter measures is
+  detected (#141). When a plug is missing for a while (unavailable for a
+  week, or bought after the appliance was recognised) the appliance is in
+  the whole-house curve and gets a signature, which may have been named;
+  once the plug measures again, that signature is a duplicate of it. After
+  each night's registry update the add-on now compares the signatures with
+  the measured (not estimated) sub-meters over the stored days: a signature
+  found on at least 3 days the sub-meter did not measure, no longer found on
+  the days it measures (at least 3, and enough of them for its absence to
+  mean something for an appliance that is not used every day), of the
+  sub-meter's power (within 30 %) and daily energy (within a factor 2), is
+  marked `measured_by` in the registry (`entity_id`, `name`, `state`,
+  `since`, and what was compared). The mark stays while nothing contradicts
+  it, also after the days it was found on are forgotten.
+- Review: a signature a sub-meter measures is no longer proposed
+  (`review_state` `measured`, counted in `counts.measured`). When the
+  sub-meter stops measuring (`measured_by.state` `unavailable`) it is
+  proposed again, with `measured_by` telling since when.
+- Reports: `config.submeters` lists the sub-meters used on the day with the
+  share of the day each one had a reading (`coverage`), so that a day a plug
+  measured only in part is not read as a day it measured.
+- With integration 0.31.0, the appliance's card says "Now measured by …"
+  and offers *Merge with …* or *Delete this duplicate* instead of *Add to
+  the Energy dashboard* and *Replace*.
+- The analysis itself is unchanged.
+
 ## 0.37.0
 
 - Multi-phase cycles: another appliance heating between a cycle's heatings,

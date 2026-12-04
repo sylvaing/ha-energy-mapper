@@ -317,6 +317,29 @@
             labels[sid] = null;
             return { signature_id: sid, key: a.key, name: a.name, removed };
           }
+          case "energy_mapper/merge_measured": {
+            // #141: the sensor that measures it becomes one of its sources
+            const a = APPLIANCE_LIST.find((x) => x.key === msg.appliance);
+            if (!a?.measured_by) throw { code: "not_found", message: "not a duplicate of a real measurement" };
+            const by = a.measured_by;
+            a.sources = [...a.sources, { type: "submeter", entity_id: by.entity_id }];
+            a.measured_by = null;
+            return { key: a.key, name: a.name, entity_id: by.entity_id, merged_into: null };
+          }
+          case "energy_mapper/delete_duplicate": {
+            // #141: the sensor is enough, the signature is ignored
+            const i = APPLIANCE_LIST.findIndex((x) => x.key === msg.appliance);
+            const a = APPLIANCE_LIST[i];
+            if (!a?.measured_by) throw { code: "not_found", message: "not a duplicate of a real measurement" };
+            const sid = a.measured_by.signature_id;
+            const removed = a.sources.length === 1 && !a.teacher;
+            if (removed) APPLIANCE_LIST.splice(i, 1);
+            else a.sources = a.sources.filter((x) => !(x.type === "signature" && x.id === sid));
+            a.measured_by = null;
+            decisions[sid] = { state: "ignored", at: NOW };
+            labels[sid] = null;
+            return { key: a.key, name: a.name, signature_id: sid, removed };
+          }
           case "energy_mapper/wait":
           case "energy_mapper/ignore":
           case "energy_mapper/restore": {
@@ -536,6 +559,15 @@
         entity_id: "sensor.dryer_power",
         since: NOW - 9 * 86400,
       };
+      // a real plug measures the oven its signature found (#141), invented
+      APPLIANCE_LIST.find((a) => a.key === "signature:medium-2600w").measured_by = {
+        signature_id: "medium-2600w",
+        entity_id: "sensor.oven_plug_power",
+        name: "Oven plug",
+        state: "measured",
+        since: new Date((NOW - 5 * 86400) * 1000).toISOString().slice(0, 10),
+        target: null,
+      };
       // a connected appliance learning from its operation state (#79), invented
       APPLIANCE_LIST.push({
         key: "load:sensor.hp_dryer_state",
@@ -663,7 +695,7 @@
               suggested: !in_dashboard && s && DASHBOARD.some((d) => d.stat_consumption === s) ? [{ stat_consumption: s, reason: "estimate" }] : [],
               addable: !in_dashboard && !(s && DASHBOARD.some((d) => d.stat_consumption === s)),
               added: in_dashboard && !!ADDED[a.key],
-              blocked: a.sources.some((x) => x.type === "submeter") ? "measured" : null,
+              blocked: a.sources.some((x) => x.type === "submeter") ? "measured" : a.measured_by ? "duplicate" : null,
             };
           }),
         };

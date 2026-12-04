@@ -162,6 +162,30 @@ const en = {
   help_settings:
     "Rename it, change what tracks it, or delete it. Deleting means \"not interested\": its signature is ignored and its energy history is cleared (unlike Back to review).",
   error_measured: "A real measurement is never replaced, and an appliance measured by its own sensor has nothing to estimate.",
+  // an appliance a real sensor measures while a signature tracks it (#141)
+  measured_now: "Now measured by {sensor} (since {day}): nothing left to estimate",
+  measured_now_plain: "Now measured by {sensor}: nothing left to estimate",
+  measured_unavailable: "Measured by {sensor}, which has not reported since {day}: recognised in the curve meanwhile",
+  measured_unavailable_plain: "Measured by {sensor}, which no longer reports: recognised in the curve meanwhile",
+  measured_merge: "Merge with {sensor}",
+  measured_delete: "Delete this duplicate",
+  measured_merge_attach:
+    "Merge {name} with {sensor}? The sensor becomes a source of {name}: it measures the appliance, and the signature only counts the days the sensor was missing. {name} keeps its name and its energy history, and is no longer offered to the Energy dashboard (the sensor is what belongs there).",
+  measured_merge_join:
+    "Merge {name} into {target}? {target} already has {sensor}: the signature becomes one of its sources (it only counts the days the sensor was missing), the energy history of {name} is added to it, and {name} is removed.",
+  measured_delete_removed:
+    "Delete {name}? {sensor} measures this appliance: its signature is ignored (never proposed again) and {name} is removed with its energy history. The days the sensor is missing will not be estimated.",
+  measured_delete_detached:
+    "Remove this signature from {name}? {sensor} measures it: the signature is ignored (never proposed again). {name} keeps its other links; its energy of the stored days is counted again without it.",
+  measured_merged: "{name} and {sensor} are now one appliance.",
+  measured_deleted: "{name}: the duplicate of {sensor} is gone, its signature is ignored.",
+  measured_review_unavailable:
+    "{sensor} measured this appliance and has not reported since {day}: it is found in the curve again meanwhile. When the sensor comes back, this signature will no longer be proposed.",
+  help_merge_measured:
+    "{sensor} measures this appliance: make one appliance of the two. The sensor counts it; the signature only fills the days the sensor was missing. Nothing is lost.",
+  help_delete_duplicate:
+    "{sensor} is enough: the signature is ignored and this appliance removed, with its energy history. The days the sensor is missing are then not estimated.",
+  error_duplicate: "A sensor already measures this appliance: adding it to the Energy dashboard would count it twice. Merge it with the sensor, or delete it.",
   add_parent: "Inside a device of the Energy dashboard (optional)",
   add_parent_none: "None (a device of its own)",
   add_parent_hint: "Pick a sub-meter only if its circuit feeds this appliance: the dashboard then shows it inside that device.",
@@ -826,6 +850,30 @@ const fr: Table = {
   help_settings:
     "Le renommer, changer ce qui le suit, ou le supprimer. Supprimer veut dire « pas intéressé » : sa signature est ignorée et son historique d'énergie est effacé (contrairement à Remettre en examen).",
   error_measured: "Une vraie mesure n'est jamais remplacée, et un appareil mesuré par son propre capteur n'a rien à estimer.",
+  // un appareil qu'un vrai capteur mesure alors qu'une signature le suit (#141)
+  measured_now: "Désormais mesuré par {sensor} (depuis le {day}) : plus rien à estimer",
+  measured_now_plain: "Désormais mesuré par {sensor} : plus rien à estimer",
+  measured_unavailable: "Mesuré par {sensor}, qui ne répond plus depuis le {day} : reconnu dans la courbe en attendant",
+  measured_unavailable_plain: "Mesuré par {sensor}, qui ne répond plus : reconnu dans la courbe en attendant",
+  measured_merge: "Fusionner avec {sensor}",
+  measured_delete: "Supprimer ce doublon",
+  measured_merge_attach:
+    "Fusionner {name} avec {sensor} ? Le capteur devient une source de {name} : il mesure l'appareil, et la signature ne compte que les jours où le capteur manquait. {name} garde son nom et son historique d'énergie, et n'est plus proposé au tableau de bord Énergie (c'est le capteur qui y a sa place).",
+  measured_merge_join:
+    "Fusionner {name} dans {target} ? {target} a déjà {sensor} : la signature devient l'une de ses sources (elle ne compte que les jours où le capteur manquait), l'historique d'énergie de {name} lui est ajouté, et {name} est retiré.",
+  measured_delete_removed:
+    "Supprimer {name} ? {sensor} mesure cet appareil : sa signature est ignorée (plus jamais proposée) et {name} est retiré avec son historique d'énergie. Les jours où le capteur manque ne seront pas estimés.",
+  measured_delete_detached:
+    "Retirer cette signature de {name} ? {sensor} la mesure : la signature est ignorée (plus jamais proposée). {name} garde ses autres liens ; son énergie des jours conservés est recomptée sans elle.",
+  measured_merged: "{name} et {sensor} ne font plus qu'un appareil.",
+  measured_deleted: "{name} : le doublon de {sensor} est supprimé, sa signature est ignorée.",
+  measured_review_unavailable:
+    "{sensor} mesurait cet appareil et ne répond plus depuis le {day} : il est de nouveau trouvé dans la courbe en attendant. Au retour du capteur, cette signature ne sera plus proposée.",
+  help_merge_measured:
+    "{sensor} mesure cet appareil : n'en faire qu'un. Le capteur le compte ; la signature ne comble que les jours où le capteur manquait. Rien n'est perdu.",
+  help_delete_duplicate:
+    "{sensor} suffit : la signature est ignorée et cet appareil retiré, avec son historique d'énergie. Les jours où le capteur manque ne sont alors pas estimés.",
+  error_duplicate: "Un capteur mesure déjà cet appareil : l'ajouter au tableau de bord Énergie le compterait deux fois. Fusionnez-le avec le capteur, ou supprimez-le.",
   add_parent: "Dans un appareil du tableau de bord Énergie (facultatif)",
   add_parent_none: "Aucun (un appareil à part)",
   add_parent_hint: "Choisissez un sous-compteur seulement si son circuit alimente cet appareil : le tableau de bord le montre alors à l'intérieur.",

@@ -10,9 +10,11 @@ import type { StringKey, Translate } from "./i18n.ts";
 import type { EnergyState } from "./takeover.ts";
 import type { TeachState } from "./teaching.ts";
 
-/** One action of a card. The duplicates of a real measurement (#141) add
- * their own (merge into the plug, delete) here. */
+/** One action of a card. An appliance a real sensor measures while a
+ * signature tracks it (#141) gets its own: merge with the sensor, delete. */
 export type CardAction =
+  | { id: "merge_measured"; sensor: string }
+  | { id: "delete_duplicate"; sensor: string }
   | { id: "add" }
   | { id: "replace"; device: string }
   | { id: "undo"; device: string }
@@ -59,16 +61,22 @@ export function teachSensors<T extends { id: string }>(appliance: Sources, choic
 /** The actions a card offers, in display order: the Energy dashboard's
  * (from {@link EnergyState}), the learning ones while nothing teaches it,
  * Back to review for a recognised signature (#128), Settings (rename,
- * change its sources, delete). */
+ * change its sources, delete). An appliance a real sensor measures (#141)
+ * is offered Merge and Delete first, and nothing that would estimate it
+ * again: neither Add nor Replace (counted twice), nor a plug to teach it. */
 export function cardActions(appliance: ApplianceInfo | undefined, energy: EnergyState, teach: TeachState): CardAction[] {
   const out: CardAction[] = [];
-  if (energy.kind === "suggested") out.push({ id: "replace", device: energy.device.name });
+  const by = appliance?.measured_by ?? null;
+  if (by) out.push({ id: "merge_measured", sensor: by.name }, { id: "delete_duplicate", sensor: by.name });
+  if (by && (energy.kind === "suggested" || energy.kind === "available")) {
+    // never offered for a duplicate, whatever the tracking listing says
+  } else if (energy.kind === "suggested") out.push({ id: "replace", device: energy.device.name });
   else if (energy.kind === "available") out.push({ id: "add" });
   else if (energy.kind === "taken_over") out.push({ id: "undo", device: energy.device });
   else if (energy.kind === "added") out.push({ id: "remove" });
   if (appliance && teach.kind === "idle") {
     if (canLearnFromState(appliance)) out.push({ id: "learn_state" });
-    if (canTeachWithPlug(appliance)) out.push({ id: "teach_plug" });
+    if (canTeachWithPlug(appliance) && !by) out.push({ id: "teach_plug" });
   }
   if (backSignatures(appliance).length) out.push({ id: "back" });
   out.push({ id: "settings" });
@@ -76,6 +84,8 @@ export function cardActions(appliance: ApplianceInfo | undefined, energy: Energy
 }
 
 const LABEL: Record<CardActionId, StringKey> = {
+  merge_measured: "measured_merge",
+  delete_duplicate: "measured_delete",
   add: "add_action",
   replace: "takeover_action",
   undo: "takeover_undo",
@@ -87,6 +97,8 @@ const LABEL: Record<CardActionId, StringKey> = {
 };
 
 const HELP: Record<CardActionId, StringKey> = {
+  merge_measured: "help_merge_measured",
+  delete_duplicate: "help_delete_duplicate",
   add: "help_add",
   replace: "help_replace",
   undo: "help_undo",
@@ -100,11 +112,13 @@ const HELP: Record<CardActionId, StringKey> = {
 /** The label of an action: what the user gets. */
 export function actionLabel(action: CardAction, t: Translate): string {
   if (action.id === "replace" || action.id === "undo") return t(LABEL[action.id], { device: action.device });
+  if (action.id === "merge_measured" || action.id === "delete_duplicate") return t(LABEL[action.id], { sensor: action.sensor });
   return t(LABEL[action.id]);
 }
 
 /** One line of help: what it does, when to use it. */
 export function actionHelp(action: CardAction, t: Translate): string {
   if (action.id === "replace" || action.id === "undo") return t(HELP[action.id], { device: action.device });
+  if (action.id === "merge_measured" || action.id === "delete_duplicate") return t(HELP[action.id], { sensor: action.sensor });
   return t(HELP[action.id]);
 }
