@@ -113,7 +113,11 @@ one cycling use too, from its fourth regular burst.
   levels) is a use of its own, where it never ended before. Since add-on 0.36.0 the short
   runs of that second element in the hours that follow belong to the cycle, and one of a
   few minutes is a heating of it (a top-up heating, shorter than a heating phase and of
-  another power than the first: it was a plain use, like a kettle). A heating mixed with
+  another power than the first: it was a plain use, like a kettle). Since add-on 0.37.0
+  another appliance heating at another power between a cycle's heatings, or over one of
+  them (a towel rail, an oven, a car charging: the usual night of a house that starts its
+  loads at the same off-peak hour), no longer cuts the cycle in pieces: the programme is
+  learned on those nights too. A heating mixed with
   another load, and a heat-pump dryer (no heating phase: follow its state instead) are not
   recognised, and one appliance can give several such signatures (one per programme)
   ([#26](https://github.com/sylvaing/ha-energy-mapper/issues/26));
@@ -507,7 +511,7 @@ is recorded) and keeps the state as a source. Without a counter or a programme, 
 alone is enough.
 
 **No button to press** ([#142](https://github.com/sylvaing/ha-energy-mapper/issues/142), add-on
-0.37.0, integration 0.31.0): an appliance tracked by an operation state learns its signature by
+0.38.0, integration 0.31.0): an appliance tracked by an operation state learns its signature by
 itself, from the day it is created (and after the update for those you already have), with the
 days already stored. Its card shows the learning as above; nothing changes in its energy
 meanwhile. A cycle that ends after midnight is one use. *Finish* is offered once the curve
@@ -874,6 +878,10 @@ quatrième rafale régulière.
   résistance dans les heures qui suivent font partie du cycle, et celle de quelques minutes
   en est une chauffe (une chauffe d'appoint, plus courte qu'une phase de chauffe et d'une
   autre puissance que la première : c'était une utilisation ordinaire, comme une bouilloire).
+  Depuis l'add-on 0.37.0, un autre appareil qui chauffe à une autre puissance entre les
+  chauffes d'un cycle, ou par-dessus l'une d'elles (un sèche-serviettes, un four, une voiture
+  en charge : la nuit ordinaire d'une maison qui lance ses appareils à la même heure creuse),
+  ne coupe plus le cycle en morceaux : le programme est appris ces nuits-là aussi.
   Une chauffe
   mêlée à une autre charge et un sèche-linge à pompe à chaleur (sans chauffe : suivez plutôt
   son état) ne sont pas reconnus, et un appareil peut donner plusieurs signatures de ce type
@@ -1312,7 +1320,7 @@ l'appareil ; *Terminer* ajoute la signature apprise (une par programme quand le 
 enregistré) et garde l'état comme source. Sans compteur ni programme, l'état seul suffit.
 
 **Aucun bouton à presser** ([#142](https://github.com/sylvaing/ha-energy-mapper/issues/142),
-add-on 0.37.0, intégration 0.31.0) : un appareil suivi par un état de fonctionnement apprend sa
+add-on 0.38.0, intégration 0.31.0) : un appareil suivi par un état de fonctionnement apprend sa
 signature tout seul, dès sa création (et après la mise à jour pour ceux que vous avez déjà),
 avec les jours déjà enregistrés. Sa carte montre l'apprentissage comme ci-dessus ; son énergie
 ne change pas pendant ce temps. Un cycle qui se termine après minuit est une seule utilisation.

@@ -142,7 +142,7 @@ sequenceDiagram
   read from 3 hours before midnight so that loads already on at midnight are seen, and (add-on
   0.32.0+, #131) up to 4 h 20 after the end of the day, as far as the recorder has them
   (`CycleConfig.lookahead_s`): those hours are read **for the multi-phase cycles only** (§ 4.9,
-  point 7; and, add-on 0.37.0+, to measure whole the runs of an appliance that learns from its
+  point 7; and, add-on 0.38.0+, to measure whole the runs of an appliance that learns from its
   operation state, § 8.6), split from the day's history before anything else reads it (`split_histories`).
   The report keeps how long was read (`ahead_s`). A day analysed before those hours exist (a
   restart just after midnight, an `analysis_time` before 04:20) is analysed with what there
@@ -1009,16 +1009,19 @@ light version (standard library, deterministic, a few ms per day) groups them:
    switched loads and the activations longer than 2.5 h (a water heater) is *active* from
    `low_w` (50 W): a local threshold far below the step threshold. Active minutes with pauses
    shorter than `max_gap_s` (10 min) form segments. The heating-like activations (steady, at
-   least 1 kW, 5 min to 2 h, not a kettle) are chained (add-on 0.27.0+): one joins the chain of
-   the one before when its power is within `bridge_tol` (15 %) of it and it starts at most
-   `bridge_s` (2 h 30) after its end, **whatever runs between them**: a dishwasher's pump of a
-   few tens of watts is often under the noise of the curve or mixed with the evening's loads,
-   and its two heatings would otherwise be two candidates, or none. A candidate is looked for
+   least 1 kW, 5 min to 2 h, not a kettle) are chained (add-on 0.27.0+): one joins a chain
+   when its power is within `bridge_tol` (15 %) of the chain's last heating and it starts at
+   most `bridge_s` (2 h 30) after its end, **whatever runs between them**: a dishwasher's pump
+   of a few tens of watts is often under the noise of the curve or mixed with the evening's
+   loads, and its two heatings would otherwise be two candidates, or none. The chains are made
+   by power and may interleave (add-on 0.37.0+, point 9; before, a heating was only compared
+   with the one just before it in time). A candidate is looked for
    around each chain: from 20 min before its first heating to 100 min after its last (a TV or
    a fridge next to it must not stretch it for hours), within the segments of activity of its
-   first and last heating, and before the next chain's window. Its *members* are the
+   first and last heating, after the chains that ended before its first heating and before
+   the window of those that start after its last one. Its *members* are the
    activations inside it that can be one of its phases (not a cycling session such as a hob,
-   not a short burst of heating power such as a kettle). Its own power, minute by minute, is
+   not a short burst of heating power such as a kettle, not a heating of another chain). Its own power, minute by minute, is
    the load minus the base, the switched loads, every non-member activation and the **load
    around it** (the lower of the medians of `local_base_s`, 20 min, before and after it, at
    least 0; add-on 0.27.0+: the evening's lights are no longer in it), and it is trimmed to
@@ -1153,10 +1156,12 @@ light version (standard library, deterministic, a few ms per day) groups them:
      not one (the heating going on after a short stop shows no other element, and the kettles
      of that power stay out).
    - **Its bursts are the cycle's** (`_second_elements`). The bursts within `bridge_tol` of
-     a shown one that start after the chain's first heating, at most `bridge_s` after its
-     last one, and end before the next chain's first heating, join the chain, with the shown
-     ones. They are members of the candidate (their energy is its own), and the window runs
-     to 100 minutes after the last of them.
+     a shown one that start after the chain's first heating and at most `bridge_s` after its
+     last one join the chain, with the shown ones (until add-on 0.37.0 they also had to end
+     before the next chain's first heating: with chains that interleave, point 9, another
+     appliance heating before the top-up no longer stops them). They are members of the
+     candidate (their energy is its own), and the window runs to 100 minutes after the last
+     of them.
    - **A top-up heating** is one of them that lasts at least `topup_min_s` (2 min 30, half
      the shortest phase): it counts as a heating (two heatings apart need no low activity
      between them, as in point 1), and its heating run is a **phase whatever its length**
@@ -1187,6 +1192,75 @@ light version (standard library, deterministic, a few ms per day) groups them:
    first heating's own power, or of an element no changeover showed. *Low activity between
    the two*: any load running beside the cycle gives it (a heat pump did, on those nights),
    so it tells nothing of a kettle.
+
+9. **Chains that interleave** (#132, add-on 0.37.0+). The chain of point 1 was built in start
+   order, each heating against the one just before it, and a chain's window started after
+   the end of the chain before it. That holds when nothing else heats around the cycle. A
+   house on an off-peak tariff starts several loads at the same hour every night, and then:
+   a heating of another power **between** the two heatings of a dishwasher (a towel rail,
+   an oven) was "the one before" of the second heating, the chain was cut, and each heating
+   alone with a pump under `low_w` is no candidate; a heating of another power that started
+   **before** the first heating and ends between the two (a car charging for up to 2 h, as a
+   chain of its own) pushed the dishwasher's window after its end, the first heating out of
+   it. The step engine found both heatings in every such case; only the chaining lost them,
+   and the programme was never proposed (once a template is validated, `find_skeletons`
+   looks among all the activations and was not concerned).
+   - **Chained by power** (`_chains`). A heating joins the chain whose last heating is of
+     its power (`bridge_tol`) and ended at most `bridge_s` before it starts (the latest such
+     chain), or starts one. A heating of another power in between is a chain of its own.
+   - **Windows.** A chain bounds another only when they follow each other: a window starts
+     after the last heating of the chains that **ended before its first heating**, and ends
+     before the window of the chains that **start after its last heating** (20 minutes
+     before their first heating): days where the heatings come one after the other give
+     exactly the candidates of before. A chain that heats between its heatings, or over one
+     of them, does not bound it, and the two windows overlap. Two chains of one power (two
+     runs of an appliance, more than `bridge_s` apart) never overlap.
+   - **Members.** A heating is of one chain: in the window of another one it is not a member
+     but one of the *others*, whose power is taken out of the candidate's own, as any use
+     that is not a phase of it. The activations that are no heating (under 1 kW) may be
+     members of two overlapping candidates.
+   - **Two candidates on the same minutes** share what the load draws besides their
+     heatings. Both are reported (the registry learns from each; a single heating in the
+     low activity of another appliance's cycle looks like a cycle of its own, as it did
+     when it cut that cycle in three). In `attribute`, the candidate nearest to its
+     template is recognised first, and the next one does not count again the power the
+     first took outside its heatings (`_left`); one that shares a member with a recognised
+     cycle is left as it is. `find_skeletons` still looks only where no cycle was recognised.
+   - **Not changed: a heating of the cycle's own power between its heatings** (an unrelated
+     2.1 kW use between two 2.2 kW heatings) joins the chain: the candidate has three
+     heatings and its skeleton is not compared with the programme's two. Nothing on the
+     day's curve tells it from a third heating; the delay that recurs on the other days
+     would, which is the registry's knowledge (trying the candidate's sub-skeletons against
+     the clusters), not the day's. Once the programme is validated it is found from its two
+     heatings alone, as before. And chaining by power lets an unrelated heating of the same
+     power join a chain **across** another appliance's heating, which used to stop it (it
+     already joined when nothing heated in between).
+
+   Measured (synthetic house of the issue: base 250 W, noise 15 W, a 30 W pump for 5 h 10,
+   2.2 kW heatings of 15 min at +51 min and +2 h 33; candidates of `analyze()`): with a
+   1.5 kW load for 30 min between the heatings, none before, one with the two heatings 102
+   min apart now; with 7 kW from the start for 2 h, none and one; with both, one false
+   candidate before (the 7 kW load alone) and the right one now; 7 kW for more than
+   `long_s`, or nothing else, one before and after. Ten evenings of the eco programme below
+   with a 1.5 kW load between its heatings and 7 kW over the first one: no candidate with
+   the two heatings and three single-heating templates before; ten candidates, the
+   programme's template and ten cycles recognised now. The evaluations below: the eco programme (20 days, seeds 3 to
+   6) keeps recall and the programme's precision at 100 %, with more of its cycles found
+   as candidates (an oven between the heatings on some days) instead of from their
+   heatings alone; on seed 3 a second template appears, the oven in the evening's loads
+   (three recognitions that are no programme, the "oven + fridge" pattern of the other
+   evaluation; more candidates of it are alike now that the cycle's activity is around it).
+   The three appliances (60 days, seeds 7, 11, 13): 76, 58 and 68 cycles right (75, 59 and
+   66 before), precision 0.86, 0.82, 0.94 (0.86, 0.82, 0.97). On the reference installation
+   (15 days, both configurations of `tools/benchmark.py`, with `--cycle-truth`) the results
+   are the same byte for byte; the candidates differ on three days of cooking at noon
+   (interleaved heatings of an oven and a hob), none of them a run of the dishwasher. On
+   the contributor's installation of #131 (9 days) the candidates are the same but for the
+   night of 29/11, which is no better: a car charges over the cycle; with the sub-meters
+   declared the first heating is not a use at all (no candidate, before and after), and
+   without them the steps give a false 2.1 kW use of 106 minutes (it runs from the start of
+   a short burst to the end of the top-up heating), now chained with an earlier heating of
+   that power. Nothing to chain there until the steps are right.
 
 **Evaluation** on synthetic cycles (`tests/test_cycles.py`, `--eval`: a dishwasher, a washing
 machine and a tumble dryer on about half of the days each, random phase durations and powers,
@@ -1326,7 +1400,7 @@ self-test (§ 8.7) uses the same functions on a measured device it hides from th
 **Connected appliances** (#79, `state_runs`). An operation state (`run` / `stop`) is a ground
 truth of *when* without any power sensor; the curve says *how much*. A run is a period in one
 of `on_states` (pauses in another state shorter than `max_gap_s` stay inside), of at least
-`min_run_s`. Without `until` it is clipped to the day; with it (add-on 0.37.0+, #142: the end
+`min_run_s`. Without `until` it is clipped to the day; with it (add-on 0.38.0+, #142: the end
 of the hours read after the day, § 3 *What a day is*) a run **belongs to the day it starts in**
 and is measured whole on the curve continued after midnight, the run that started the day
 before being left to that day; `cut` marks the one still running at `until` (kept in the
@@ -2873,7 +2947,7 @@ powers that do not compress, is 37 KB a day (3.3 MB over 90 days). A summary kee
 | `cycles` | Candidate multi-phase cycles (add-on 0.10.0+): `{start, end, power_w (heating), energy_kwh, phases: [{kind: heat\|motor, offset_s, duration_s, power_w}], members, template, distance}`; a cycle a validated template found from its heatings alone (add-on 0.27.0+, § 4.9) adds `skeleton: true` |
 | `signatures` | Daily signatures: `{id, kind, band, power_w, count, duration_s, energy_kwh, hours, on_s, period_s, duty, examples, registry_id}`, and `phases` for kind `multiphase`; a cold appliance (add-on 0.18.0+) is one of kind `cold` with `estimated_kwh`; the long small uses of a known signature (add-on 0.19.0+) make one of kind `small`; the blocks of variable power (add-on 0.25.0+) make some of kind and band `variable`, with `duty` |
 | `quality` | `{samples, steps, submeters, pv_unknown_s, max_gap_s, compute_s}`; `steps` leaves out those the sub-meters' reports made, and `submeters` (add-on 0.16.0+, § 4.12) lists, per sub-meter that measures and has something to say, `{entity_id, name, explained_steps, changes, located, lag_s, lag_min_s, lag_max_s}`; with a PV meter (add-on 0.16.0+, § 4.2) `solar_held` (samples set aside by the solar doubt) and `solar_interval_s` (how long the solar meter takes to tell a change, `null` when not measured); `meters` (add-on 0.17.0+, § 4.2 and 8.11): `{grid: {median_s, p90_s}, solar: {median_s, p90_s} \| null, window_s, noise_w: {no_solar, solar}, visible_w}`, the meters' reporting intervals, the detector's window, the noise of the residual load apart from and during the solar hours, and the smallest step the curve can show; with the noise-adaptive threshold, `low_steps` (the steps kept under the fixed thresholds) |
-| `ground_truth` | Only while an appliance learns from a sensor (add-on 0.11.0+, § 8.6): `[{key, entity_id, runs: [{start, end, energy_kwh, power_w, max_w, kind, duty, on_s?, period_s?, phases?}], covered: [[start, end]], covered_s, energy_kwh}]`; from a connected appliance (0.14.0+) also `mode: "state"`, `program_recorded?`, `until?` (0.37.0+: runs measured whole up to there, § 8.6) and per run `cut?`, `source: "state"`, `baseline_w`, `program?`, `counter_kwh?`, `named_phases?` For a small appliance (add-on 0.22.0+, § 4.16), each run also has `house` (`{start, end, plug_w, on_w?, off_w?, on_var?, off_var?, rise_w?, fall_w?}`: what the house curve showed of it), and the entry has `detections` (`[{start, end, power_w, on_w, off_w, how, on, off, reactive_var?}]`) once a template learned from the days before was rehearsed on that day. |
+| `ground_truth` | Only while an appliance learns from a sensor (add-on 0.11.0+, § 8.6): `[{key, entity_id, runs: [{start, end, energy_kwh, power_w, max_w, kind, duty, on_s?, period_s?, phases?}], covered: [[start, end]], covered_s, energy_kwh}]`; from a connected appliance (0.14.0+) also `mode: "state"`, `program_recorded?`, `until?` (0.38.0+: runs measured whole up to there, § 8.6) and per run `cut?`, `source: "state"`, `baseline_w`, `program?`, `counter_kwh?`, `named_phases?` For a small appliance (add-on 0.22.0+, § 4.16), each run also has `house` (`{start, end, plug_w, on_w?, off_w?, on_var?, off_var?, rise_w?, fall_w?}`: what the house curve showed of it), and the entry has `detections` (`[{start, end, power_w, on_w, off_w, how, on, off, reactive_var?}]`) once a template learned from the days before was rehearsed on that day. |
 | `config` | Sensors used: `grid_entity`, `extra_grid_entities`, `grid_export_entity`, `pv_entity`, `extra_pv_entities`, `battery_entity`, `tracked` (`{name, energy_entity, power_entity, role, source_entity}`), `findings` |
 | `findings` | `{kind, entity_id, detail, params}` (derive findings and tracking gaps); `params` (add-on 0.11.0+) per kind in § 5 *Findings*, `detail` the English fallback |
 
@@ -3805,7 +3879,7 @@ in the registry, or expected signatures labelled with the appliance); the integr
 them as sources too and validates them. A connected appliance's *Finish* keeps its sources
 (its state stays its switched load; only a plug's sub-meter source is removed).
 
-**Learning without a button** (#142, add-on 0.37.0, integration 0.31.0). An appliance followed
+**Learning without a button** (#142, add-on 0.38.0, integration 0.31.0). An appliance followed
 by an operation state has everything a state teacher needs, and nothing changes in what is
 measured while it learns: asking for a press on *Learn from its state* only delayed the
 signature. `Appliance.learns_from_state` gives the source to learn from: a non-variable
