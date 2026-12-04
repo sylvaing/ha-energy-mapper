@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.37.0
+
+- Multi-phase cycles: another appliance heating between a cycle's heatings,
+  or over one of them, no longer cuts the cycle (#132). The heatings of a
+  cycle were chained in start order, each against the one just before: a
+  towel rail or an oven between the two heatings of a dishwasher (another
+  power) cut the chain, and a car charging for two hours from before the
+  first heating pushed the cycle's window after its own end. In a house
+  that starts several loads at the same off-peak hour that is every night,
+  and the programme was never proposed. A heating now joins the latest
+  chain **of its own power** (within 15 %, at most 2 h 30 after its last
+  heating): chains of different powers may interleave, each one a
+  candidate of its own, and the other chain's heatings are taken out of
+  the cycle's power like any other use. Only what heats before a cycle's
+  first heating or after its last one bounds it, as before; two chains of
+  one power are still kept apart.
+- A top-up heating (#151, 0.36.0) is chained whatever heats between the
+  first heating and it (it stopped at the next heating of any power).
+- Two recognised cycles may now run over the same minutes (a washing
+  machine during a dryer's run): the nearest to its template is recognised
+  first and the other does not count again the low power that one took;
+  their heatings are separate uses, each in its own cycle.
+- Not changed: an unrelated heating of the cycle's own power between its
+  heatings is still chained with them (a candidate with three heatings,
+  not compared with the programme's two); once the programme is named, it
+  is found from its heatings alone, as before.
+
 ## 0.36.0
 
 - Multi-phase cycles: a short heating of a second element is a heating of

@@ -41,6 +41,14 @@ power that follow are the cycle's, and those lasting ``topup_min_s`` are
 heatings of it, each a phase of its own (:func:`_second_elements`,
 :func:`_phases`).
 
+Other heatings around a cycle (#132). The heatings are chained by power
+(:func:`_chains`): what heats at another power between a cycle's heatings,
+or over one of them, is a chain of its own and does not cut the cycle. Two
+chains bound each other's window only when one ends before the other starts;
+else their candidates overlap, a heating is a member of its own chain's
+only, and once recognised they do not count twice what the load draws
+besides their heatings (:func:`attribute`, :func:`_left`).
+
 A cycle and midnight (#131). A day's analysis reads the hours before it (the
 context) and, for the cycles, a few hours after it (``lookahead_s``): a
 cycle is found whole from either side of midnight. The day of its **start**
@@ -344,32 +352,55 @@ def _changeover(b: Activation, h: Activation, cfg: CycleConfig) -> bool:
     return near and not _similar(b, h, cfg.bridge_tol)
 
 
+def _chains(heats: Sequence[Activation], cfg: CycleConfig) -> list[list[Activation]]:
+    """The heatings (in start order) chained by power: each one joins the
+    chain whose last heating is of its power (``bridge_tol``) and ended at
+    most ``bridge_s`` before its start, the latest such chain, or starts one.
+    The chains may interleave (#132): what heats at another power between two
+    heatings of an appliance, or over them, is in a chain of its own."""
+    chains: list[list[Activation]] = []
+    for a in heats:
+        near = [
+            c for c in chains if a.start - c[-1].end <= cfg.bridge_s and _similar(a, c[-1], cfg.bridge_tol)
+        ]
+        if near:
+            max(near, key=lambda c: c[-1].end).append(a)
+        else:
+            chains.append([a])
+    return chains
+
+
+def _same_power(a: Sequence[Activation], b: Sequence[Activation], cfg: CycleConfig) -> bool:
+    """Two chains with heatings of about the same power: two runs of one
+    appliance, as far as the curve tells."""
+    return any(_similar(x, y, cfg.bridge_tol) for x in a for y in b)
+
+
 def _second_elements(
     chains: list[list[Activation]], activations: Sequence[Activation], cfg: CycleConfig
 ) -> set[int]:
     """Adds to each chain the bursts of its second element (#151) and returns
     their ids: the bursts in a changeover with one of its heatings (they show
     the element and its power), and those of that power (``bridge_tol``) that
-    start after its first heating, at most ``bridge_s`` after its last one
-    and before the next chain. A burst of another power (a kettle), or next
-    to a cycle that showed no second element, is left alone."""
+    start after its first heating and at most ``bridge_s`` after its last
+    one, whatever heats in between (#132). A burst of another power (a
+    kettle), or next to a cycle that showed no second element, is left
+    alone."""
     bursts = sorted((a for a in activations if _is_burst(a, cfg)), key=lambda a: a.start)
     added: set[int] = set()
     if not bursts:
         return added
-    for c, chain in enumerate(chains):
+    for chain in chains:
         shown = [b for b in bursts if id(b) not in added and any(_changeover(b, h, cfg) for h in chain)]
         if not shown:
             continue
         first, last = chain[0].start, chain[-1].end + cfg.bridge_s
-        before = chains[c + 1][0].start if c + 1 < len(chains) else math.inf
         more = [
             b
             for b in bursts
             if id(b) not in added
             and not any(b is x for x in shown)
             and first <= b.start <= last
-            and b.end <= before
             and any(_similar(b, x, cfg.bridge_tol) for x in shown)
         ]
         added.update(id(b) for b in [*shown, *more])
@@ -421,20 +452,22 @@ def find_cycles(
 
     # the heating phases of one cycle: heatings of about the same power not
     # far apart, whatever runs between them (the pump of a dishwasher may be
-    # under the noise); a cycle is looked for around each such chain
-    heats = [a for a in anchors if _may_belong(a, cfg)]
-    chains: list[list[Activation]] = []
-    for a in heats:
-        last = chains[-1][-1] if chains else None
-        if last is not None and a.start - last.end <= cfg.bridge_s and _similar(a, last, cfg.bridge_tol):
-            chains[-1].append(a)
-        else:
-            chains.append([a])
+    # under the noise, another appliance may heat at another power, #132); a
+    # cycle is looked for around each such chain, in the order of their first
+    # heating
+    chains = _chains([a for a in anchors if _may_belong(a, cfg)], cfg)
+    # two chains of one power are two runs of an appliance, kept apart
+    same = [
+        [k for k, x in enumerate(chains) if k != c and _same_power(x, chain, cfg)]
+        for c, chain in enumerate(chains)
+    ]
     # ... and the short heatings of a second element the cycle showed (#151)
     element = _second_elements(chains, activations, cfg)
+    # a heating is of one chain: in the window of another it is not a member
+    owner = {id(a): c for c, chain in enumerate(chains) for a in chain}
 
-    def belongs(a: Activation) -> bool:
-        return id(a) in element or _may_belong(a, cfg)
+    def belongs(a: Activation, c: int) -> bool:
+        return owner.get(id(a), c) == c and (id(a) in element or _may_belong(a, cfg))
 
     def heating(a: Activation) -> bool:
         return _is_anchor(a, cfg) or (id(a) in element and a.duration_s >= cfg.topup_min_s)
@@ -443,37 +476,47 @@ def find_cycles(
         k = L.index(ts)
         return next(((i0, i1) for i0, i1 in segments if i0 <= k < i1), None)
 
+    def up(ts: float) -> int:
+        return int(math.ceil((ts - t0) / res))
+
     # bounded around the heating phases (a low load running next to the
     # cycle, a TV or a fridge, must not stretch it for hours), within the
-    # activity around them, and before the next chain's window
-    bounds: list[tuple[int, int] | None] = []
+    # activity around them, after the chains that ended before its first
+    # heating and before the window of those that start after its last one.
+    # A chain that heats between its heatings, or over one of them, does not
+    # bound it (#132): two windows may then overlap. Two chains of one power
+    # never do.
+    spans = [(chain[0].start, chain[-1].end) for chain in chains]
+    lows: list[int | None] = []
     for c, chain in enumerate(chains):
-        first, last = segment_of(chain[0].start), segment_of(chain[-1].end - res)
-        if first is None or last is None:
-            bounds.append(None)
+        first = segment_of(chain[0].start)
+        if first is None or segment_of(chain[-1].end - res) is None:
+            lows.append(None)
             continue
         lo = max(first[0], L.index(chain[0].start - cfg.max_before_s))
-        if c:
-            lo = max(lo, int(math.ceil((chains[c - 1][-1].end - t0) / res)))
-        hi = min(last[1], int(math.ceil((chain[-1].end + cfg.max_after_s - t0) / res)))
-        bounds.append((lo, hi))
-    windows: list[tuple[int, int, list[Activation]]] = []
-    for c, b in enumerate(bounds):
-        if b is None:
+        for k, (_, ended) in enumerate(spans):
+            if k != c and (ended <= spans[c][0] or (k < c and k in same[c])):
+                lo = max(lo, up(ended))
+        lows.append(lo)
+    windows: list[tuple[int, int, int]] = []
+    for c, chain in enumerate(chains):
+        lo = lows[c]
+        if lo is None:
             continue
-        lo, hi = b
-        nxt = next((x for x in bounds[c + 1 :] if x is not None), None)
-        if nxt is not None:
-            hi = min(hi, nxt[0])
+        hi = min(segment_of(chain[-1].end - res)[1], up(chain[-1].end + cfg.max_after_s))
+        for k, (began, _) in enumerate(spans):
+            if k != c and lows[k] is not None and (began >= spans[c][1] or (k > c and k in same[c])):
+                hi = min(hi, lows[k])
         if hi > lo:
-            windows.append((lo, hi, chains[c]))
+            windows.append((lo, hi, c))
 
     out: list[Cycle] = []
-    for i0, i1, chain in windows:
+    for i0, i1, c in windows:
+        chain = chains[c]
         seg0, seg1 = t0 + i0 * res, t0 + i1 * res
         if seg1 - seg0 < cfg.min_cycle_s:
             continue
-        members = [a for a in activations if a.start >= seg0 - res and a.end <= seg1 + res and belongs(a)]
+        members = [a for a in activations if a.start >= seg0 - res and a.end <= seg1 + res and belongs(a, c)]
         ids = {id(a) for a in members}
         others = [a for a in activations if id(a) not in ids]
         # its own power: above what the load around it draws
@@ -984,24 +1027,32 @@ def attribute(
     """Match the candidates to the templates; a recognised cycle (trimmed to
     the phases its template aligns) replaces its member activations by one
     :class:`CycleActivation` (signature = the template id), and the
-    candidate gets ``template`` and ``distance``. Returns the new list of
-    activations."""
+    candidate gets ``template`` and ``distance``. Two candidates may run over
+    the same minutes (their heatings interleave, #132) and share what the
+    load draws there besides their heatings: the nearest to its template is
+    recognised first, and the next one does not count again what that one
+    took (:func:`_left`); one that shares a member with a recognised cycle is
+    left as it is. Returns the new list of activations."""
     cfg = config or CycleConfig()
     if not templates:
         return list(activations)
+    matched = []
+    for k, c in enumerate(cycles):
+        tid, d = match(c.phases, templates, cfg.match_distance)
+        if tid is not None:
+            matched.append((d, c.start, k, tid))
     absorbed: set[int] = set()
     made: list[Cycle] = []
-    for c in cycles:
-        if any(id(a) in absorbed for a in c.members):
-            continue
-        tid, d = match(c.phases, templates, cfg.match_distance)
-        if tid is None:
+    for d, _, k, tid in sorted(matched):
+        c = cycles[k]
+        t = trimmed(c, templates[tid])
+        if any(id(a) in absorbed for a in t.members):
             continue
         c.template, c.distance = tid, d
-        t = trimmed(c, templates[tid])
         t.template, t.distance = tid, d
         absorbed.update(id(a) for a in t.members)
-        made.append(capped(t, templates[tid], _shift(t.phases, templates[tid]), cfg))
+        shift = _shift(t.phases, templates[tid])
+        made.append(capped(_left(t, made, cfg), templates[tid], shift, cfg))
     return absorb(made, activations)
 
 
@@ -1041,6 +1092,52 @@ def _cap_w(template: Sequence[Phase], offset: float, heating: bool, cfg: CycleCo
     return cfg.low_cap * max(low or [p.power_w for p in here])
 
 
+def _heat_w(cycle: Cycle, k: int, cfg: CycleConfig) -> float:
+    """What the heating members of a cycle draw in its bucket ``k`` (at most
+    its power there)."""
+    res = cycle.resolution_s
+    b0 = cycle.start + k * res
+    heat = sum(
+        m.overlap_energy_wh(b0, b0 + res) * 3600.0 / res
+        for m in cycle.members
+        if _heat_like(m, cfg) and m.end > b0 and m.start < b0 + res
+    )
+    return min(heat, cycle.profile[k])
+
+
+def _left(cycle: Cycle, made: Sequence[Cycle], cfg: CycleConfig) -> Cycle:
+    """The cycle without what the recognised cycles ``made`` took of the load
+    it shares with them (#132): their power outside their heating members
+    (the heatings are activations, each of one cycle) is taken out of its own
+    outside its heating members. Unchanged when none overlaps it."""
+    over = [m for m in made if m.start < cycle.end and cycle.start < m.end]
+    if not over:
+        return cycle
+    res = cycle.resolution_s
+    profile = []
+    for k, p in enumerate(cycle.profile):
+        b0 = cycle.start + k * res
+        taken = 0.0
+        for m in over:
+            j = int(round((b0 - m.start) / res))
+            if 0 <= j < len(m.profile):
+                taken += m.profile[j] - _heat_w(m, j, cfg)
+        heat = _heat_w(cycle, k, cfg)
+        profile.append(round(heat + max(p - heat - taken, 0.0), 1))
+    return Cycle(
+        start=cycle.start,
+        end=cycle.end,
+        resolution_s=res,
+        profile=profile,
+        phases=cycle.phases,
+        members=cycle.members,
+        template=cycle.template,
+        distance=cycle.distance,
+        skeleton=cycle.skeleton,
+        carried=cycle.carried,
+    )
+
+
 def capped(
     cycle: Cycle, template: Sequence[Phase], shift_s: float, config: CycleConfig | None = None
 ) -> Cycle:
@@ -1049,11 +1146,10 @@ def capped(
     (where its first heating is in the cycle); its phases segmented again."""
     cfg = config or CycleConfig()
     res = cycle.resolution_s
-    heats = [m for m in cycle.members if _heat_like(m, cfg)]
     profile = []
     for k, p in enumerate(cycle.profile):
         b0 = cycle.start + k * res
-        heat = min(sum(m.overlap_energy_wh(b0, b0 + res) * 3600.0 / res for m in heats), p)
+        heat = _heat_w(cycle, k, cfg)
         cap = _cap_w(template, b0 - cycle.start - shift_s, heat > 0, cfg)
         profile.append(round(heat + min(p - heat, cap), 1))
     return Cycle(

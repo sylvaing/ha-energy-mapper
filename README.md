@@ -113,7 +113,11 @@ one cycling use too, from its fourth regular burst.
   levels) is a use of its own, where it never ended before. Since add-on 0.36.0 the short
   runs of that second element in the hours that follow belong to the cycle, and one of a
   few minutes is a heating of it (a top-up heating, shorter than a heating phase and of
-  another power than the first: it was a plain use, like a kettle). A heating mixed with
+  another power than the first: it was a plain use, like a kettle). Since add-on 0.37.0
+  another appliance heating at another power between a cycle's heatings, or over one of
+  them (a towel rail, an oven, a car charging: the usual night of a house that starts its
+  loads at the same off-peak hour), no longer cuts the cycle in pieces: the programme is
+  learned on those nights too. A heating mixed with
   another load, and a heat-pump dryer (no heating phase: follow its state instead) are not
   recognised, and one appliance can give several such signatures (one per programme)
   ([#26](https://github.com/sylvaing/ha-energy-mapper/issues/26));
@@ -863,6 +867,10 @@ quatrième rafale régulière.
   résistance dans les heures qui suivent font partie du cycle, et celle de quelques minutes
   en est une chauffe (une chauffe d'appoint, plus courte qu'une phase de chauffe et d'une
   autre puissance que la première : c'était une utilisation ordinaire, comme une bouilloire).
+  Depuis l'add-on 0.37.0, un autre appareil qui chauffe à une autre puissance entre les
+  chauffes d'un cycle, ou par-dessus l'une d'elles (un sèche-serviettes, un four, une voiture
+  en charge : la nuit ordinaire d'une maison qui lance ses appareils à la même heure creuse),
+  ne coupe plus le cycle en morceaux : le programme est appris ces nuits-là aussi.
   Une chauffe
   mêlée à une autre charge et un sèche-linge à pompe à chaleur (sans chauffe : suivez plutôt
   son état) ne sont pas reconnus, et un appareil peut donner plusieurs signatures de ce type

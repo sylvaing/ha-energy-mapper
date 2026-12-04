@@ -627,6 +627,15 @@ it, with its own phase (`kind: heat`, its start, length and power). A short
 burst of another power, or after a cycle that showed no second element, is
 left alone (a kettle). A candidate that low activity stretches past 4 hours
 after its last heating is cut there instead of being dropped.
+Since add-on 0.37.0 the heatings are chained by power: one joins the latest
+chain of its own power (within 15 %, at most 2 h 30 after its last heating),
+so another appliance heating at another power between a cycle's heatings, or
+over one of them, no longer cuts the cycle (it is a chain of its own, and
+its heatings stay out of the cycle). Two entries of `cycles` may then
+overlap in time, and so may two recognised cycles (`multiphase` in
+`activations`): what the load draws besides their heatings is counted once,
+in the one nearest to its template first. An unrelated heating of the
+cycle's own power between its heatings is still chained with them.
 
 The registry also remembers the **switched loads** (power and polarity
 learned on the days with transitions, with the same decay; a day without
