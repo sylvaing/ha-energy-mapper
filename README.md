@@ -105,7 +105,10 @@ one cycling use too, from its fourth regular burst.
   them, and recognised even when another appliance runs between its heatings: on the
   reference installation, its dishwasher's eco programme is proposed from the curve alone and,
   once named, 6 of its 10 cycles are found (against its Home Connect state), with their
-  energy within a few percent. A cycle whose heatings straddle midnight, a heating mixed with
+  energy within a few percent. Since add-on 0.32.0 a cycle that runs through midnight (a
+  delayed start in off-peak hours, the second heating after midnight) is found whole: the
+  day it starts on reports it, each day counts the energy of its own hours, and that
+  installation finds 7 of its 10 cycles. A heating mixed with
   another load, and a heat-pump dryer (no heating phase: follow its state instead) are not
   recognised, and one appliance can give several such signatures (one per programme)
   ([#26](https://github.com/sylvaing/ha-energy-mapper/issues/26));
@@ -821,7 +824,10 @@ quatrième rafale régulière.
   elles, et reconnu même quand un autre appareil tourne entre ses chauffes : sur l'installation
   de référence, le programme éco du lave-vaisselle est proposé à partir de la courbe seule et,
   une fois nommé, 6 de ses 10 cycles sont trouvés (comparés à son état Home Connect), avec leur
-  énergie à quelques pour cent près. Un cycle dont les chauffes encadrent minuit, une chauffe
+  énergie à quelques pour cent près. Depuis l'add-on 0.32.0, un cycle qui passe minuit (un
+  départ différé en heures creuses, la seconde chauffe après minuit) est trouvé en entier :
+  le jour où il commence le rapporte, chaque jour compte l'énergie de ses propres heures, et
+  cette installation trouve 7 de ses 10 cycles. Une chauffe
   mêlée à une autre charge et un sèche-linge à pompe à chaleur (sans chauffe : suivez plutôt
   son état) ne sont pas reconnus, et un appareil peut donner plusieurs signatures de ce type
   (une par programme)

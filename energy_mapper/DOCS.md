@@ -42,7 +42,13 @@ sub-meters are measured.
    measured device is hidden in a copy of the analysis, to check that the
    curve finds it again (see [Self-test](#self-test)).
 
-Days run from midnight to midnight in the time zone of Home Assistant.
+Days run from midnight to midnight in the time zone of Home Assistant. The
+analysis of a day reads the 3 hours before it (the appliances already on)
+and, since add-on 0.32.0, the 4 h 20 after it for the multi-phase cycles
+only (a dishwasher started late in the evening): this is why the default
+`analysis_time` is 04:30. A day analysed earlier (the add-on restarted just
+after midnight, an earlier `analysis_time`) is analysed with what is
+recorded, and again at a later pass.
 
 ## Configuration
 
@@ -543,6 +549,14 @@ the delays between them when that is closer, and a named programme with 2 to
 gives, even when another appliance runs between them (`skeleton: true` in
 the report's `cycles`). A recognised cycle's power outside its heatings is at
 most 1.5 times its template's there: the loads running beside it stay out.
+Since add-on 0.32.0 a cycle that runs through midnight is found whole (the
+analysis reads 4 h 20 after the day, for the cycles only): the day it
+starts on lists it in `cycles`, once; the next day does not list it but,
+for a named programme, has it among its `activations` too (it starts before
+the day) so that its heating after midnight is not a use of its own. Each
+day's `energy_kwh` counts the hours it has of the cycle, and the hourly
+statistics count one use, on the day of the start. `ahead_s` in the report
+is how long after the day was read (15600 when complete).
 
 The registry also remembers the **switched loads** (power and polarity
 learned on the days with transitions, with the same decay; a day without
@@ -1435,8 +1449,9 @@ HA_URL=http://homeassistant.local:8123 HA_TOKEN=<token> \
   of the same power are one signature, unless the grid meter reports a power
   factor and `reactive_power` is on (add-on 0.20.0+), and then only at
   night and while the house draws little.
-  Multi-phase appliances: a cycle whose heatings straddle midnight, or whose
-  heating is mixed with another load, is not recognised, and a heat-pump
+  Multi-phase appliances: a cycle whose heating is mixed with another load
+  is not recognised, one that starts more than 3 hours before midnight and
+  ends after it is only counted up to midnight, and a heat-pump
   dryer has no heating phase (follow its state instead). See the
   [README](https://github.com/sylvaing/ha-energy-mapper#limits) for the full
   list and the roadmap.

@@ -31,6 +31,15 @@ threshold). This module adds a light, deterministic layer on top of it:
    (its heating phase, motor bursts) are absorbed so their energy is not
    counted twice.
 
+A cycle and midnight (#131). A day's analysis reads the hours before it (the
+context) and, for the cycles, a few hours after it (``lookahead_s``): a
+cycle is found whole from either side of midnight. The day of its **start**
+reports it, once (the candidates the templates are learned from); the next
+day finds it again in its context as a ``carried`` cycle, which is not
+reported but, once recognised, absorbs the heatings it has after midnight.
+Its energy is not moved: each day counts what the cycle drew during its own
+hours, as for any use running through midnight.
+
 Pure Python, standard library only; a candidate costs a few hundred
 operations, a template distance about ``len(a) * len(b)``.
 """
@@ -91,6 +100,13 @@ class CycleConfig:
     # running beside it are not in it
     low_cap: float = 1.5
 
+    @property
+    def lookahead_s(self) -> float:
+        """How long after a day its analysis reads for the cycles (#131): a
+        cycle that starts before midnight ends within ``max_cycle_s`` of it,
+        and the load around it is read for ``local_base_s`` more."""
+        return self.max_cycle_s + self.local_base_s
+
 
 @dataclass
 class Phase:
@@ -132,6 +148,9 @@ class Cycle:
     template: str | None = None
     distance: float | None = None
     skeleton: bool = False  # found from its heatings alone (:func:`find_skeletons`)
+    # began before the period and runs into it (#131): the day of its start
+    # reports it; here it only absorbs its activations once recognised
+    carried: bool = False
 
     @property
     def duration_s(self) -> float:
@@ -267,7 +286,7 @@ class _Load:
 
     def own(self, i: int, others: Sequence[Activation]) -> float:
         """The power above the base not claimed by ``others`` (0 without data)."""
-        v = self.load[i]
+        v = self.load[i] if 0 <= i < self.n else None
         return 0.0 if v is None else v - self.base_w - self.claimed(i, others)
 
     def local_base(self, i0: int, i1: int, others: Sequence[Activation], cfg: CycleConfig) -> float:
@@ -295,12 +314,16 @@ def find_cycles(
     start: float | None = None,
     end: float | None = None,
     config: CycleConfig | None = None,
+    carried: bool = False,
 ) -> list[Cycle]:
     """Candidate cycles starting in ``[start, end)`` (see the module docstring).
 
     ``points`` is the residual load, ``activations`` the day's activations
     (sessions and pairs), ``known`` the switched loads (``energy_ws(start, end)``
-    and ``claims``)."""
+    and ``claims``). A cycle is not cut at ``end``: with ``points`` and
+    ``activations`` that go on after it, one that starts before ``end`` is
+    found whole (#131). With ``carried``, those that began before ``start``
+    and end after it are returned too, marked ``carried``."""
     cfg = config or CycleConfig()
     anchors = sorted((a for a in activations if _is_anchor(a, cfg)), key=lambda a: a.start)
     if not points or not anchors:
@@ -386,8 +409,11 @@ def find_cycles(
         seg0, seg1 = t0 + i0 * res, t0 + i1 * res
         if not cfg.min_cycle_s <= seg1 - seg0 <= cfg.max_cycle_s:
             continue
-        if start is not None and not start <= seg0 < (end if end is not None else math.inf):
+        before = start is not None and seg0 < start
+        if end is not None and seg0 >= end:
             continue  # the day of its start reports it
+        if before and not (carried and seg1 > start):
+            continue
         members = [a for a in members if a.start >= seg0 - res and a.end <= seg1 + res]
         heat = [a for a in members if _is_anchor(a, cfg)]
         if not heat:
@@ -412,6 +438,7 @@ def find_cycles(
                 profile=[round(p, 1) for p in raw],
                 phases=phases,
                 members=members,
+                carried=before,
             )
         )
     return out
@@ -782,6 +809,7 @@ def trimmed(cycle: Cycle, template: Sequence[Phase]) -> Cycle:
             Phase(x.kind, x.offset_s - shift, x.duration_s, x.power_w) for x in cycle.phases[first : last + 1]
         ],
         members=[a for a in cycle.members if a.start < end and a.end > start],
+        carried=cycle.carried,
     )
 
 
@@ -912,6 +940,7 @@ def capped(
         template=cycle.template,
         distance=cycle.distance,
         skeleton=cycle.skeleton,
+        carried=cycle.carried,
     )
 
 
@@ -924,6 +953,7 @@ def find_skeletons(
     start: float | None = None,
     end: float | None = None,
     config: CycleConfig | None = None,
+    carried: bool = False,
 ) -> list[Cycle]:
     """The cycles of the templates with a skeleton (2 to ``MAX_SKELETON``
     heatings) found from their heatings alone, among ``activations``: a
@@ -939,7 +969,8 @@ def find_skeletons(
     loads running beside it are not in it). Returns the cycles with
     ``template`` and ``distance`` (:func:`skeleton_distance`), nearest
     first and never two on the same activation; those starting in
-    ``[start, end)``."""
+    ``[start, end)`` and, with ``carried``, those that began before ``start``
+    and end after it (marked ``carried``, #131)."""
     cfg = config or CycleConfig()
     skeletons = {tid: skeleton(t) for tid, t in templates.items()}
     skeletons = {tid: h for tid, h in skeletons.items() if h}
@@ -984,7 +1015,8 @@ def find_skeletons(
         c1 = c0 + max(p.offset_s + p.duration_s for p in template)
         if any(id(a) in used for a in chosen) or any(min(c1, b) - max(c0, a) > 0 for a, b in spans):
             continue
-        if start is not None and not start <= c0 < (end if end is not None else math.inf):
+        before = start is not None and c0 < start
+        if (end is not None and c0 >= end) or (before and not (carried and c1 > start)):
             continue
         # a heating that starts or ends in two steps: the fragment just before
         # or after it is in it (not a kettle switched on during it)
@@ -1006,7 +1038,40 @@ def find_skeletons(
         raw = [max(L.own(k, others) - local, 0.0) for k in range(i0, i1)]
         used.update(ids)
         spans.append((c0, c1))
-        c = Cycle(L.time(i0), L.time(i1), res, raw, [], members, template=tid, distance=d, skeleton=True)
+        c = Cycle(L.time(i0), L.time(i1), res, raw, [], members, tid, d, skeleton=True, carried=before)
         out.append(capped(c, template, c0 - L.time(i0), cfg))
     out.sort(key=lambda c: c.start)
+    return out
+
+
+def own_uses(
+    every: Sequence[Activation],
+    uses: Sequence[Activation],
+    view: Sequence[Activation],
+    config: CycleConfig | None = None,
+) -> list[Activation]:
+    """The day's activations once the cycles were looked for on a curve that
+    goes on after the day (#131). ``view``: the uses of that curve, those the
+    day's own analysis made too being the same objects as in ``uses`` (the
+    day's own); ``every``: ``view`` with its recognised cycles
+    (:func:`attribute`, :func:`absorb`). The day keeps its own uses and the
+    recognised cycles: ``every`` without the uses only that curve has (they
+    end after the day, or the hours after it paired their steps differently),
+    plus the day's uses that curve does not have, unless a recognised cycle
+    covers them (a heating the day saw differently is in its cycle)."""
+    cfg = config or CycleConfig()
+    cycles = [a for a in every if getattr(a, "multiphase", False)]
+    if not cycles:
+        return list(uses)  # nothing recognised: the day's uses as they are
+    mine = {id(a) for a in uses}
+    seen = {id(a) for a in view}
+    out = [a for a in every if id(a) in mine or id(a) not in seen]
+    res = cfg.resolution_s
+    for a in uses:
+        if id(a) in seen:
+            continue
+        if _may_belong(a, cfg) and any(c.start - res <= a.start and a.end <= c.end + res for c in cycles):
+            continue
+        out.append(a)
+    out.sort(key=lambda a: a.start)
     return out

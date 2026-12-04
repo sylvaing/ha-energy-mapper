@@ -139,7 +139,14 @@ sequenceDiagram
   data. A failed day never stops the loop; Home Assistant outages are retried after 1, 5, 15
   and 60 minutes.
 - **What a day is**: `[00:00, 24:00)` local time (23 or 25 hours on DST days). Histories are
-  read from 3 hours before midnight so that loads already on at midnight are seen.
+  read from 3 hours before midnight so that loads already on at midnight are seen, and (add-on
+  0.32.0+, #131) up to 4 h 20 after the end of the day, as far as the recorder has them
+  (`CycleConfig.lookahead_s`): those hours are read **for the multi-phase cycles only** (§ 4.9,
+  point 7), split from the day's history before anything else reads it (`split_histories`).
+  The report keeps how long was read (`ahead_s`). A day analysed before those hours exist (a
+  restart just after midnight, an `analysis_time` before 04:20) is analysed with what there
+  is; the next passes analyse it again once they are recorded (`_analysed_days`: yesterday and
+  the day before, when their `ahead_s` is short).
 - **History request**: REST history with `minimal_response`, `no_attributes` and
   `significant_changes_only=0`, for the grid, solar, battery, sub-meter and switch entities
   and the energy sensors of the switched devices (for the tracking gaps). The entity
@@ -987,6 +994,50 @@ light version (standard library, deterministic, a few ms per day) groups them:
    heating, an oven) keep their own activations. It is reported among `cycles` with
    `skeleton: true`, and absorbed like the others. Without a validated template the reports
    are those of before, except the list of candidate cycles.
+7. **A cycle and midnight** (#131, add-on 0.32.0+). A day used to be analysed on its history
+   up to midnight, and a cycle was left to "the day of its start": a cycle whose heatings are
+   on both sides of midnight was a candidate on neither day (one heating and a pump under
+   `low_w` on the first, a cycle that began before the day on the second), and
+   `find_skeletons` had the same cut. Off-peak tariffs make it the usual case of a dishwasher:
+   a delayed start at 22:00 puts the second heating of a long eco programme after midnight
+   every time. Three rules now:
+   - **The day of its start finds it whole.** `analyze(..., ahead=...)` receives the history
+     of the hours after the day (`lookahead_s` = `max_cycle_s` + `local_base_s`, 4 h 20: a
+     cycle that starts before midnight ends within the longest cycle, and the load around it
+     is read 20 minutes more). The cycles then read a second view of the curve
+     (`_ahead_view`): the same samples going on after midnight, their steps of the fixed
+     thresholds, their pairs and sessions, the switched loads. The steps are detected with the
+     **day's own** reporting interval (the detector's windows follow the median gap between
+     readings, § 4.2; on one installation four more hours moved it from 14 to 15 s, and 7 % of
+     the day's steps with it),
+     so that this view is the day's own up to midnight: a use both have is the day's very
+     activation (same start and end), the others exist for the cycles only. `find_cycles` and
+     `find_skeletons` are not cut at the end of the day: a cycle that **starts** in the day is
+     reported by it, with its whole energy (the candidates the templates are learned from).
+   - **The next day carries it.** With `carried=True` the cycles that began before the day
+     and end after its start are returned too, marked `carried`: they are not in that day's
+     `cycles` (one report per cycle), but a recognised one becomes a `CycleActivation` there
+     as well, which absorbs the heating after midnight. The next day sees the cycle in its 3
+     hours of context; one that started earlier and still runs after midnight is not seen
+     whole there, and its part after midnight stays what it was (plain activations).
+   - **The energy is split at midnight, not moved.** The curve and the totals of a day take
+     what an activation draws during the day (`overlap_energy_wh`), for a cycle as for any use
+     running through midnight: the day of the start counts the hours before midnight, the next
+     day the others, and their sum is the cycle (the two days may differ by what their own
+     base load changes). The hourly statistics count the use once, on the day of the start.
+
+   **Why the look-ahead is for the cycles only.** Reading the whole day with a margin after
+   midnight would close every use that runs through it on both days (it is on one today), and
+   change the pairing of whole evenings (§ 8.11: measured once, by accident, in the
+   benchmark). Here the day's own uses are kept as they are (`own_uses`): what the second
+   view pairs differently, or after midnight, never becomes a use of the day; without a
+   recognised cycle the day's activations are exactly those of before, and with one they
+   only lose what the cycle absorbs. Day by day on the synthetic houses and on the reference
+   installation, a report with and without `ahead` differs by its `cycles` only.
+
+   The same change fixes a failure: with a validated template, a cycle recognised from its
+   heatings whose template ended after the last reading of the day (two heatings late in the
+   evening) read the curve past its end, and the analysis of that day failed.
 
 **Evaluation** on synthetic cycles (`tests/test_cycles.py`, `--eval`: a dishwasher, a washing
 machine and a tumble dryer on about half of the days each, random phase durations and powers,
@@ -1027,11 +1078,27 @@ short one (1 h 15).
 | Detections where the state was known, right | – | 6 of 7 |
 | Energy of the cycles found against the run mode's measure (§ 4.10) | – | 96 % |
 
+With the cycles read through midnight (#131, add-on 0.32.0, same 15 days and configuration):
+9 of the 10 runs have a candidate (8 on `main` just before it, measured the same way), and
+the run whose second heating is after midnight is found, from its heatings: **7 of 10 runs
+found (6 before), 7 detections right of 8 (6 of 7)**, energy 94 % of the run mode's (96 %). Nothing else moves in
+the benchmark, in the add-on's configuration or in the first one (no connected appliance).
+
+On a contributor's installation (issue #131: a dishwasher started at 22:00 every time, its
+second heating at 00:33) the same replay shows what is still in the way, none of it at
+midnight any more: the meter stays silent for a minute or more while the heating draws a
+steady power, and the falling edge after such a silence makes no step (the detector needs
+readings in the window before it); the first heating (1.5 kW for 21 minutes) ends in a short
+burst at 2.2 kW, three steps that are no pair; and the second heating lasts 4 min 30 (under
+`heat_min_s`) at 2.25 kW, half as much again as the first (over `bridge_tol`). That run is a
+candidate neither before nor after this change.
+
 Learned from the first 8 days only (3 eco cycles), the template finds the same runs on the 7
 days after. The detection that is not the dishwasher (a pair of 2 kW heatings 86 minutes apart
 on a morning) is at a distance of 0.55, near the limit; two more fall where the state was
 unavailable and cannot be judged. The four runs missed: the one whose second heating is after
-midnight (the day is analysed up to midnight, its candidate holds one heating), two whose
+midnight (the day was analysed up to midnight, its candidate held one heating; found since
+add-on 0.32.0, point 7), two whose
 heatings run with other loads (a 2.75 kW step that is the heating plus something else;
 heatings the step detector did not pair at all on a busy afternoon), and the short programme, of which there is one example. The heat-pump dryer of
 the installation has no heating phase (about 450 W for an hour and a half): it is no
@@ -1040,8 +1107,10 @@ to count it. Without a validated template, the 15 daily reports are those of add
 byte for byte, except their list of candidate cycles.
 
 **Left for later**: subsequence matching (two appliances run back to back in one candidate),
-the low phases of a template learned among other loads (the energy above), the cycles cut by
-midnight, merging the templates of one appliance's programmes, a phase timeline in the
+the low phases of a template learned among other loads (the energy above), a cycle that
+starts more than 3 hours before midnight and ends after it (the next day does not see it
+whole), the falling edge after a silence of the meter, heatings of different powers in one
+programme, merging the templates of one appliance's programmes, a phase timeline in the
 panel, the CPU and memory cost on aarch64, and comparing with the other leads of #26 (hidden
 semi-Markov models, deep-learning NILM).
 
@@ -3938,7 +4007,9 @@ after.
   repository**. Days are the whole local days of the export (`--tz`).
 - **Real analysis**: each day is analysed with every sub-meter subtracted, on **the window the
   service analyses it on** (`service._run_day`): its 3 hours of context before the day and
-  nothing after its end (#115). The tool used to add half an hour on each side; a load that
+  nothing after its end (#115), but the 4 h 20 the cycles alone read (#131, § 4.9: `ahead`,
+  as the service gives it; a recognised cycle that runs through midnight is in the
+  activations of its two days and is counted once). The tool used to add half an hour on each side; a load that
   runs across midnight was then closed in the benchmark and not in the service, which on one
   day of the reference installation changed the pairing of the whole evening. The benchmark
   moved, not the service: giving the service a margin after midnight would change every
@@ -4178,8 +4249,8 @@ cannot be read).
   noise is that of the last 30 minutes: when the curve gets noisy at once, the threshold
   takes a quarter of an hour to follow. Multi-phase appliances (§ 4.9): two appliances back to
   back can make one candidate, the low phases of a template learned among other loads hold
-  some of them (its recognised cycles are capped by it), a cycle whose heatings straddle
-  midnight is not recognised, one appliance can give one signature per programme, a
+  some of them (its recognised cycles are capped by it), a cycle that starts more than
+  3 hours before midnight and ends after it is only counted up to midnight, one appliance can give one signature per programme, a
   heat-pump dryer (no heating phase) is no multi-phase cycle, and recognised cycles only
   absorb their activations once the user validated the signature.
 - Cold appliances (§ 4.13): nightly only (nothing in the live view); two appliances with the

@@ -82,7 +82,8 @@ def hourly_breakdown(report: Mapping, registry: Mapping | None) -> dict:
             continue
         rid = matcher.match(a) or UNMATCHED
         acts.setdefault(a.get("signature") or UNMATCHED, []).append((a0, a1, power, rid))
-        if a1 > start and a0 < end:
+        # a recognised cycle that began the day before is that day's use (#131)
+        if a1 > start and a0 < end and not (a.get("multiphase") and a0 < start):
             uses_sig[rid] = uses_sig.get(rid, 0) + 1
     # fallback when a row's signature has no running activation (should not happen)
     daily_rid: dict[str, str] = {}

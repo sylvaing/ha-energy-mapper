@@ -18,7 +18,7 @@ from .activations import (
 )
 from .cold import COLD, ColdConfig, Quiet, Track, track_dict
 from .cold import detect as detect_cold
-from .cycles import CycleConfig, Phase, attribute, find_cycles, find_skeletons
+from .cycles import CycleConfig, Phase, attribute, find_cycles, find_skeletons, own_uses
 from .cycles import absorb as absorb_cycles
 from .known import PROFILED, KnownLoad, SwitchedLoadConfig, explain_low_steps, resolve_switched_load
 from .quality import meter_quality
@@ -247,9 +247,12 @@ def explained_steps(
     return steps, echoes, window_s
 
 
-def _detect(samples, config: AnalysisConfig, held: list[float] | None = None):
+def _detect(
+    samples, config: AnalysisConfig, held: list[float] | None = None, interval_s: float | None = None
+):
     """:func:`explained_steps`, with the points the detector read and the
-    samples they come from (one per point)."""
+    samples they come from (one per point). ``interval_s``: the meter's
+    reporting interval when it is known (else the median gap of the points)."""
     known = [s for s in samples if s.residual is not None]
     points = [(s.ts, s.residual) for s in known]
     low = None
@@ -263,13 +266,20 @@ def _detect(samples, config: AnalysisConfig, held: list[float] | None = None):
         low = config.low_step_threshold()
     noise = config.noise_config()
     if low is None:
-        steps = detect_steps(points, threshold=config.step_threshold_w, noise=noise)
+        steps = detect_steps(points, threshold=config.step_threshold_w, noise=noise, interval_s=interval_s)
     else:
         quiet = PvQuiet([(s.ts, s.pv) for s in samples if s.pv is not None])
         steps = detect_steps(
-            points, threshold=config.step_threshold_w, low_threshold=low, low_ok=quiet, noise=noise
+            points,
+            threshold=config.step_threshold_w,
+            low_threshold=low,
+            low_ok=quiet,
+            noise=noise,
+            interval_s=interval_s,
         )
-    window_s, merge_s = adapted_windows(meter_interval([t for t, _ in points]), WINDOW_S, MERGE_S)
+    if interval_s is None:
+        interval_s = meter_interval([t for t, _ in points])
+    window_s, merge_s = adapted_windows(interval_s, WINDOW_S, MERGE_S)
     echoes = SubmeterEchoes.for_config(config)
     if echoes is not None:
         for (ts, value), sample in zip(points, known, strict=True):
@@ -499,17 +509,17 @@ def resolve_known(
     return [out[i] for i in range(len(config.switched_loads))]
 
 
-def analyze(
-    histories: dict[str, list[tuple[float, str]]],
-    config: AnalysisConfig,
-    start: float,
-    end: float,
-    local_hour: Callable[[float], int] | None = None,
-) -> dict:
-    """``histories`` maps entity ids to raw ``(timestamp, state)`` lists that
-    cover at least ``[start - config.context_s, end]``."""
-    local_hour = local_hour or (lambda ts: time.localtime(ts).tm_hour)
-    t0 = time.perf_counter()
+def split_histories(histories: dict[str, list[tuple[float, str]]], end: float) -> tuple[dict, dict]:
+    """``histories`` up to ``end`` (what a day's analysis reads) and after it
+    (``ahead``, read for the cycles only, #131)."""
+    upto = {e: [x for x in rows if x[0] <= end] for e, rows in histories.items()}
+    ahead = {e: [x for x in rows if x[0] > end] for e, rows in histories.items()}
+    return upto, ahead
+
+
+def _samples(histories: dict[str, list[tuple[float, str]]], config: AnalysisConfig):
+    """The samples of the meters' ``histories``, and the solar production
+    they were built with (None without a solar meter)."""
 
     def series(entity, invert=False):
         if not entity:
@@ -531,6 +541,73 @@ def analyze(
         battery=series(config.battery_entity, config.battery_invert),
         house=series(config.house_entity),
     )
+    return samples, pv
+
+
+def _stepped(samples, histories, config: AnalysisConfig, base_w: float, until: float, interval_s: float):
+    """The curve as the cycles read it: the residual points, the uses the
+    steps of the fixed thresholds make (sessions and pairs) and the switched
+    loads; the steps found with the meter's reporting interval ``interval_s``."""
+    every_step, _, _, _, _ = _detect(samples, config, interval_s=interval_s)
+    steps = [s for s in every_step if not s.low]
+    points = [(s.ts, s.residual) for s in samples if s.residual is not None]
+    known = resolve_known(histories, config, steps, points, until)
+    sessions = find_cycling_sessions(steps)
+    pairs = validate_activations(pair_steps(steps), points, base_w)
+    sessions, pairs = group_bursts(sessions, pairs)
+    return points, sessions + pairs, known
+
+
+def _ahead_view(
+    histories: dict,
+    ahead: dict,
+    config: AnalysisConfig,
+    base_w: float,
+    uses: list[Activation],
+    end: float,
+    interval_s: float | None,
+):
+    """What the cycles read when the hours after the day are known (#131):
+    the same curve going on after ``end``, and its uses. A use the day's own
+    analysis made (same start and end) is that very activation, so that a
+    recognised cycle absorbs it; the others are only the cycles'
+    (:func:`~.cycles.own_uses`): the day's analysis is not changed by what
+    follows it. The steps are found with the day's own reporting interval
+    (``interval_s``), so that they are the day's up to midnight. Returns
+    ``(points, uses, switched loads)``."""
+    until = max((rows[-1][0] for rows in ahead.values() if rows), default=end)
+    merged = {e: [*histories.get(e, ()), *ahead.get(e, ())] for e in {*histories, *ahead}}
+    # the steps of the fixed thresholds are the same with and without the option (#88)
+    plain = _copy(config, adaptive_threshold=False)
+    points, found, known = _stepped(_samples(merged, plain)[0], merged, plain, base_w, until, interval_s)
+    own = {(a.start, a.end, a.cycling): a for a in uses}
+    return points, [own.get((a.start, a.end, a.cycling), a) for a in found], known
+
+
+def analyze(
+    histories: dict[str, list[tuple[float, str]]],
+    config: AnalysisConfig,
+    start: float,
+    end: float,
+    local_hour: Callable[[float], int] | None = None,
+    ahead: dict[str, list[tuple[float, str]]] | None = None,
+) -> dict:
+    """``histories`` maps entity ids to raw ``(timestamp, state)`` lists that
+    cover at least ``[start - config.context_s, end]``.
+
+    ``ahead``: the same entities after ``end`` (:func:`split_histories`), for
+    ``config.cycles.lookahead_s``. It is read for the multi-phase cycles
+    only (#131): a cycle that starts before ``end`` is found whole, and
+    everything else is analysed as without it."""
+    local_hour = local_hour or (lambda ts: time.localtime(ts).tm_hour)
+    t0 = time.perf_counter()
+
+    def series(entity, invert=False):
+        if not entity:
+            return None
+        return scaled(parse_numeric(histories.get(entity, [])), config.scales.get(entity, 1.0), invert)
+
+    samples, pv = _samples(histories, config)
     points = [(s.ts, s.residual) for s in samples if s.residual is not None]
 
     held: list[float] = []  # samples set aside: their solar production was in doubt (#86)
@@ -545,7 +622,14 @@ def analyze(
     base_est = base_load(_minute_means(in_period))
     pairs = validate_activations(pairs, points, base_est)
     sessions, pairs = group_bursts(sessions, pairs)  # a thermostat's bursts: one cycling use (#87)
-    candidates = find_cycles(points, base_est, sessions + pairs, known, start, end, config.cycles)
+    uses = sessions + pairs
+    # the cycles' view: the day's curve and uses, going on after midnight
+    # when the hours after it are given (#131)
+    view, seen, switched = points, uses, known
+    if ahead and any(ahead.values()):
+        interval = meter_interval([t for t, _ in read])
+        view, seen, switched = _ahead_view(histories, ahead, config, base_est, uses, end, interval)
+    candidates = find_cycles(view, base_est, seen, switched, start, end, config.cycles, carried=True)
     templates = {}
     for tid, phases in (config.cycle_templates or {}).items():
         try:
@@ -553,11 +637,16 @@ def analyze(
         except (KeyError, TypeError, ValueError):
             continue
     templates = {k: v for k, v in templates.items() if v}
-    every = attribute(candidates, sessions + pairs, templates, config.cycles)
+    every = attribute(candidates, seen, templates, config.cycles)
     # then the cycles whose low phases the curve does not show, from their heatings
-    skeletons = find_skeletons(points, base_est, every, templates, known, start, end, config.cycles)
+    skeletons = find_skeletons(
+        view, base_est, every, templates, switched, start, end, config.cycles, carried=True
+    )
     every = absorb_cycles(skeletons, every)
-    candidates = sorted([*candidates, *skeletons], key=lambda c: c.start)
+    if seen is not uses:
+        every = own_uses(every, uses, seen, config.cycles)
+    # a cycle that began the day before is reported by that day (#131)
+    candidates = sorted((c for c in [*candidates, *skeletons] if not c.carried), key=lambda c: c.start)
     acts = [a for a in every if a.end > start and a.start < end]
     signatures = cluster(acts, local_hour=local_hour)
     adaptive = {}
