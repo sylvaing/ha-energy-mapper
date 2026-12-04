@@ -1494,6 +1494,11 @@ HA_URL=http://homeassistant.local:8123 HA_TOKEN=<token> \
   reports every 10 seconds is much better than one every minute.
 - The analysis needs the full history of the grid power sensor: do not
   exclude it from the recorder.
+- A meter that stays silent for a while (Home Assistant records a reading
+  when its value changes, some meters drop readings): since add-on 0.34.0 an
+  appliance that switches during a silence of up to 5 minutes is seen at the
+  first reading after it, so its use is counted up to that reading. What
+  changes during a longer silence is not seen.
 - Appliances below `step_threshold_w` (or, while the solar panels produce
   nothing, below `night_step_threshold_w`) and loads whose power varies
   continuously (EV chargers, inverter heat pumps) are not recognised well yet.

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.34.0
+
+- Steps: a level change during a silence of the meter is a step (#149).
+  Home Assistant records a reading when its value changes and some meters
+  drop readings, so the curve can stay without a reading for a minute or
+  more while an appliance draws a steady power. When the appliance stopped
+  during such a silence, the reading that ends it was not judged (there was
+  nothing in the detector's window before it): the rise had no fall, and the
+  use was never counted. The level before that reading is now the one that
+  held through the silence (the last reading before it; the median of the
+  readings around that one when it is just one reading of a noisy level),
+  and the step is dated at the reading that ends the silence. For a silence
+  of 5 minutes at most: a longer one is a hole in the data, as before.
+- Nothing changes for a meter that has no silence longer than the
+  detector's window (20 s, or 3.1 times its reporting interval). The live
+  view finds the same steps.
+
 ## 0.33.0
 
 - Pulse trains (#134), new option `pulse_trains`, off by default,

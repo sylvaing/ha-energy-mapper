@@ -447,6 +447,49 @@ are merged, keeping the largest.
 The live view (§ 4.11) runs the same detector on a stream (`StepStream`). The steps left by
 sub-meters that do not report with the grid meter are then marked (§ 4.12).
 
+**Silence of the meter** (#149, add-on 0.34.0, `level_before`). Home Assistant records a
+reading when its value changes, and some meters drop readings: the curve can stay without a
+reading for longer than the window while the load is steady (a contributor's 15 s meter
+says nothing for one to three minutes several times a day, often right after a large rise).
+The window before the reading that ends such a silence is empty, and that reading was not
+judged at all: an appliance that stopped during the silence left a rise with no fall, and
+never paired. The level before that reading is now the one that **held through the silence**,
+as a state holds until the next one:
+
+- the last reading before the silence, when the level changed at that reading: it stands out
+  of the readings of the window before it by more than `SILENCE_K` (4) times their robust
+  spread, or it is alone (the meter went silent right after a rise: the detector made a step
+  of that rise from this one reading, and the fall is measured from it too);
+- else the median of that window with it: one reading of a noisy level (a hob that swings by
+  several hundred watts every few seconds) tells less than all of them, and taken alone it
+  made a false step at the end of the silence on the reference installation.
+
+The step is **dated at the reading that ends the silence**: the change happened at some time
+in it, no later, and the whole engine holds a reading until the next one (the energy of the
+curve too). This holds for a silence of at most `SILENCE_S` (300 s, the time the other meters'
+values are held); past that it is a hole in the data (a restart, a meter offline) and no step
+is made of what changed in it, as before. Nothing changes where a window has a reading, so a
+meter without silences longer than its window (20 s, or 3.1 reporting intervals) gives the
+same steps, byte for byte; the night threshold, the adaptive threshold (every reading is
+measured, those after a silence too) and the live stream use the same level, so the live view
+still confirms the steps of the night (it shows the provisional step at the first reading
+after the silence).
+
+Measured (2026-12-04). On the contributor's 10 days (house meter alone): 2 113 steps
+against 2 099 and 13 more uses, each a rise that had no fall, among them the second heating
+of the dishwasher of #131 (2.26 kW from 00:33 to 00:37) and a 2.27 kW heating of 13 minutes
+that opens a candidate cycle; nothing else moves. On the reference installation (15 days,
+the add-on's configuration; one silence of 6 h 48, a hole, and 41 of 47 s to 5 min, 15 s
+meter): 2 steps more out of 3 940 and 2 low ones, which make two uses more, both real pulses
+of a hob (0.76 and 1.5 kW for a minute); the benchmark (§ 8.11) gives the same scores for
+the measured devices, the television and the dishwasher's cycles, 262.8 steps a day against
+262.7, and 9.96 kWh against 9.98 for one cold appliance. Its first configuration (8 days, no
+adaptive threshold) gives the same result, byte for byte.
+Limits: the sub-meters' echoes (§ 4.12) and the reactive power (§ 4.15) are not measured on
+a step that follows a silence (they need readings in the window before it); a silence of
+more than 5 minutes still hides what changed in it; and the use is counted up to the end of
+the silence, so up to its length too long.
+
 **Night threshold** (#77, `night_step_threshold_w`, empty by default). On a solar
 installation, a lower threshold also finds false steps in the daytime: the PV and grid meters
 drift slightly apart while the sun is up, and most of those artefacts do not coincide with a
@@ -1087,8 +1130,9 @@ the benchmark, in the add-on's configuration or in the first one (no connected a
 On a contributor's installation (issue #131: a dishwasher started at 22:00 every time, its
 second heating at 00:33) the same replay shows what is still in the way, none of it at
 midnight any more: the meter stays silent for a minute or more while the heating draws a
-steady power, and the falling edge after such a silence makes no step (the detector needs
-readings in the window before it); the first heating (1.5 kW for 21 minutes) ends in a short
+steady power, and the falling edge after such a silence made no step (the detector needed
+readings in the window before it; fixed in add-on 0.34.0, #149, § 4.2: the second heating is
+then a use, 2.26 kW from 00:33 to 00:37); the first heating (1.5 kW for 21 minutes) ends in a short
 burst at 2.2 kW, three steps that are no pair; and the second heating lasts 4 min 30 (under
 `heat_min_s`) at 2.25 kW, half as much again as the first (over `bridge_tol`). That run is a
 candidate neither before nor after this change.
@@ -1109,7 +1153,7 @@ byte for byte, except their list of candidate cycles.
 **Left for later**: subsequence matching (two appliances run back to back in one candidate),
 the low phases of a template learned among other loads (the energy above), a cycle that
 starts more than 3 hours before midnight and ends after it (the next day does not see it
-whole), the falling edge after a silence of the meter, heatings of different powers in one
+whole), heatings of different powers in one
 programme, merging the templates of one appliance's programmes, a phase timeline in the
 panel, the CPU and memory cost on aarch64, and comparing with the other leads of #26 (hidden
 semi-Markov models, deep-learning NILM).
@@ -4356,6 +4400,8 @@ cannot be read).
   signature; and the live series are those of the night only as far as the live pairs are
   (§ 4.11: no validation, switched loads not taken out, sessions made on the fly): on real
   days the same heating periods are found, often with other bounds.
+- Silences of the meter (§ 4.2, #149): what changed during a silence of more than 5 minutes
+  makes no step; a use that ends in a shorter one is counted up to the end of the silence.
 - Solar (§ 4.2): clouds still make false steps in the daytime with a solar meter that takes
   more than 60 s to tell a change (finding `slow_solar_meter`), whose values are themselves
   late by more than a few seconds, or with a grid meter slower than the solar meter. In

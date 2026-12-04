@@ -28,6 +28,16 @@ class Step:
 
 WINDOW_S = 20.0  # the detector's windows on a fast meter (see adapted_windows)
 MERGE_S = 15.0
+# a silence of the meter (#149): Home Assistant records a reading when its
+# value changes, and some meters drop readings, so the curve can stay without
+# a reading for longer than the detector's window while the load is steady.
+# The level before the reading that ends such a silence is the one that held
+# through it (a state holds until the next one, see level_before), for a
+# silence of at most SILENCE_S: past that it is a hole in the data, and no
+# step is made of what changed in it.
+SILENCE_S = 300.0
+ROBUST_SIGMA = 1.4826  # x the median absolute value: the standard deviation of a normal noise
+SILENCE_K = 4.0  # the last reading before a silence is a new level this many spreads away
 
 
 def meter_interval(ts: Sequence[float]) -> float | None:
@@ -234,7 +244,6 @@ class NoiseConfig:
 
 
 NOISE = NoiseConfig()
-ROBUST_SIGMA = 1.4826  # x the median absolute value: the standard deviation of a normal noise
 
 
 class NoiseTracker:
@@ -367,6 +376,36 @@ def low_candidate(d: float, jump: float, fixed_w: float, threshold_w: float | No
     return threshold_w <= abs(d) < fixed_w and jump >= 0.6 * threshold_w
 
 
+def level_before(
+    ts: Sequence[float], v: Sequence[float], t: float, window_s: float, silence_s: float = SILENCE_S
+) -> float | None:
+    """The level before a reading at ``t``: the median of the readings in the
+    ``window_s`` before it (``ts`` sorted, ``v`` their values).
+
+    After a silence of the meter longer than the window (no reading in it),
+    the level that held through the silence (#149), when the silence is at
+    most ``silence_s`` long: the last reading before it, when the level
+    changed at that reading (it stands out of the readings of the window
+    before it by more than ``SILENCE_K`` times their spread, or is alone);
+    else the median of that window with it, as one reading of a noisy level
+    tells less than all of them. None after a longer silence (a hole in the
+    data) and before the first reading."""
+    i = bisect.bisect_left(ts, t - window_s)
+    j = bisect.bisect_right(ts, t - 1e-3)
+    if i < j:
+        return statistics.median(v[i:j])
+    if not j or t - ts[j - 1] > silence_s:
+        return None
+    last = v[j - 1]
+    k = bisect.bisect_left(ts, ts[j - 1] - window_s)
+    if k < j - 1:
+        mid = statistics.median(v[k : j - 1])
+        spread = ROBUST_SIGMA * statistics.median(abs(x - mid) for x in v[k : j - 1])
+        if abs(last - mid) <= SILENCE_K * spread:
+            return statistics.median(v[k:j])
+    return last
+
+
 class Signal:
     """Fast windowed medians over an irregular series."""
 
@@ -380,6 +419,10 @@ class Signal:
         if i >= j:
             return None
         return statistics.median(self.v[i:j])
+
+    def before(self, t: float, window_s: float) -> float | None:
+        """:func:`level_before` a reading at ``t``."""
+        return level_before(self.ts, self.v, t, window_s)
 
 
 def detect_steps(
@@ -399,6 +442,9 @@ def detect_steps(
     grow with the meter's median reporting interval). Medians make
     the detector robust to single-sample spikes (motor inrush, meter noise).
     Neighbouring candidates of the same sign are merged, keeping the largest.
+    After a silence of the meter longer than the window, the level before
+    is the one that held through it (:func:`level_before`, #149): what
+    changed during the silence is a step at the reading that ends it.
 
     ``low_threshold`` and ``low_ok`` (the night threshold, #77): a change
     between ``low_threshold`` and ``threshold`` is a candidate too when
@@ -427,7 +473,7 @@ def detect_steps(
         if abs(sig.v[i] - sig.v[i - 1]) < jump:
             continue
         t = sig.ts[i]
-        before = sig.median(t - window_s, t - 1e-3)
+        before = sig.before(t, window_s)
         after = sig.median(t, t + window_s)
         if before is None or after is None:
             continue
@@ -460,7 +506,7 @@ def _detect_adaptive(
     merger = StepMerger()
     for i in range(len(sig.ts)):
         t = sig.ts[i]
-        before = sig.median(t - window_s, t - 1e-3)
+        before = sig.before(t, window_s)
         after = sig.median(t, t + window_s)
         if before is None or after is None:
             continue
@@ -694,7 +740,7 @@ class StepStream:
             if n < self.provisional_readings and latest - t < self.provisional_s:
                 break  # the later jumps have even fewer readings
             self._early.popleft()
-            before = self._median(t - self.window_s, t - 1e-3)
+            before = level_before(self._ts, self._v, t, self.window_s)
             after = self._median(t, min(latest, t + self.window_s))
             if before is None or after is None:
                 continue
@@ -722,7 +768,7 @@ class StepStream:
         delay = self._delay()
         while self._jumps and (final or self._jumps[0] + delay < latest):
             t = self._jumps.popleft()
-            before = self._median(t - self.window_s, t - 1e-3)
+            before = level_before(self._ts, self._v, t, self.window_s)
             after = self._median(t, t + self.window_s)
             if before is None or after is None:
                 continue
@@ -762,7 +808,7 @@ class StepStream:
             i = self._n
             self._n += 1
             t = ts[i]
-            before = self._median(t - self.window_s, t - 1e-3)
+            before = level_before(self._ts, self._v, t, self.window_s)
             after = self._median(t, t + self.window_s)
             if before is None or after is None:
                 continue
@@ -829,6 +875,11 @@ class StepStream:
         if self.tracker is not None and self._n < len(self._ts):
             oldest = min(oldest, self._ts[self._n])
         k = bisect.bisect_left(self._ts, oldest - self.window_s - 1.0)
+        # the reading before the oldest one to judge and the window before
+        # it: the level held through a silence of the meter (level_before)
+        p = bisect.bisect_left(self._ts, oldest) - 1
+        if p >= 0:
+            k = min(k, bisect.bisect_left(self._ts, self._ts[p] - self.window_s - 1.0))
         if self.tracker is not None:
             k = min(k, self._n - 1)  # the reading before the next one: its jump
         if k > 512:

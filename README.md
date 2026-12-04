@@ -620,7 +620,10 @@ on/off states come with real-time detection
   one block, an unpaired steady load of a quarter of an hour or more becomes a block too, and
   the live view does not show them.
 - The **meter rate** sets the shortest visible use: an appliance must last at least two meter
-  readings.
+  readings. When the meter stays silent for a while (no reading for more than three of its
+  usual intervals), an appliance that switches meanwhile is seen at the first reading after
+  the silence (add-on 0.34.0; before, its stop was lost and the use never counted), if the
+  silence lasts 5 minutes at most.
 - With **solar panels**, the grid and the solar sensors do not report together: since add-on
   0.16.0 the readings taken while the solar value is about to move are set aside, so a
   passing cloud is no longer taken for an appliance. This needs a solar power sensor that
@@ -1396,7 +1399,10 @@ La puissance et l'état de marche en direct viendront avec la détection en temp
   appareils variables en même temps font un seul bloc, une charge constante non appariée d'un
   quart d'heure ou plus devient aussi un bloc, et la vue en direct ne les montre pas.
 - Le **rythme du compteur** fixe l'utilisation la plus courte visible : un appareil doit
-  durer au moins deux mesures.
+  durer au moins deux mesures. Quand le compteur reste silencieux un moment (aucune mesure
+  pendant plus de trois de ses intervalles habituels), un appareil qui bascule entre-temps
+  est vu à la première mesure après le silence (add-on 0.34.0 ; avant, son arrêt était perdu
+  et l'utilisation jamais comptée), si le silence dure 5 minutes au plus.
 - Avec des **panneaux solaires**, le capteur du réseau et celui du solaire ne donnent pas
   leurs mesures au même instant : depuis l'add-on 0.16.0, les mesures prises quand la valeur
   du solaire est sur le point de bouger sont mises de côté, et un nuage qui passe n'est plus
