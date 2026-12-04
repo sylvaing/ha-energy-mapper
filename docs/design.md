@@ -2541,8 +2541,14 @@ threshold, the cold appliances and the small uses:
    resolution a 30 to 70 s ramp is one or two minutes, a 4-minute ramp four.
 3. **Run**: it lasts while what is left, as a median of three minutes, stays at least half
    the threshold above the level before (`hold_share`); a dip of up to 2 minutes
-   (`max_dip_s`) does not end it. The power may do anything meanwhile; the end may be one
-   step, stages or a ramp down. A run that is not kept is passed over as a whole.
+   (`max_dip_s`) does not end it, nor (add-on 0.37.0+, #133) a **stop** of up to 5 minutes
+   (`max_stop_s`) when what is left is then above the level again for 5 minutes at least
+   (`resume_s`): a heat pump stops three or four minutes to defrost or to go from heating to
+   hot water, and each stop used to end the block and start another one, with its own level
+   before and often its own signature. The 5 minutes after the stop keep a kettle switched
+   on after the end of a block from carrying it on. The power may do anything meanwhile; the
+   end may be one step, stages or a ramp down. A run that is not kept is passed over as a
+   whole.
 4. **Kept** when it lasts 15 minutes to 12 hours (`min_s`, `max_s`) and its mean excess is
    at least the step threshold (`mean_share`).
 5. **One use**: a `VariableActivation`, whose `profile` is its excess over the level
@@ -2552,9 +2558,13 @@ threshold, the cold appliances and the small uses:
    wherever a mean power is used (the registry, `Activation.mean_power_w`). The report gives
    it `variable: true`, `level_w` (what was left before it) and `max_w` (its highest minute).
 6. **Signatures** of kind `variable`, band `variable`, id `var-<high level>w`, clustered
-   on the high level within **30 %** (`VariableConfig.power_tol`; `RegistryConfig.variable_tol`
+   on the high level within **50 %** (`VariableConfig.power_tol`; `RegistryConfig.variable_tol`
    in the registry, stored as `variable_tol`, which the `Matcher` uses for this group): a
-   heat pump's blocks modulate, and at 12 % each night would make several signatures. The
+   heat pump's blocks modulate, and at 12 % each night would make several signatures. It was
+   30 % until add-on 0.37.0 (#133): the high level follows the weather and the hot water
+   (0.45 to 2.1 kW over nine days on the installation of the issue), and one heat pump made
+   five signatures in the registry, two at 50 %. The clusters are still centred (the nearest
+   centre within the tolerance), so a range wider than 1 to 2 makes two signatures. The
    registry, the review and the appliances treat them like any other group (an appliance can
    name one, `SOURCE_GROUPS`); the panel calls one "up to 1.3 kW, varying, ~1 h 30, at night".
 
@@ -2569,7 +2579,7 @@ appliance's modulation makes can still be paired into short uses next to its blo
 (`registry.variable_models`: `{id, power_w}`, the rule of the validated cycle templates,
 § 4.9: nothing moves before the user agreed). With any, the blocks are looked for even
 without `variable_blocks` (then only those of a named power, `of_model`: the nearest
-within the 30 % tolerance). A block of a named power **absorbs** the activations within
+within the tolerance of the signatures). A block of a named power **absorbs** the activations within
 it (5 minutes on each side, `absorb_margin_s`) that are simple uses or cycling ones (not a
 recognised cycle, a small use nor a block) and not above 1.25 × the highest of the named
 power and of the block's highest minute (`absorb_share`: a kettle during a heat pump's block
@@ -2601,6 +2611,49 @@ just ended, a load on since before the context) is measured from that level; an 
 steady load of a quarter of an hour or more is a block too, so on an installation without a
 variable appliance the `var-` signatures are cooking sessions and the like, which the review
 lets the user ignore; a block crossing midnight is two.
+
+**Against a heat pump's own sub-meter** (#133, add-on 0.37.0). A contributor's house meter
+replayed day by day as the service does (the registry carried from day to day; the heat pump's
+sub-meters are not declared, they are only the truth): 6 days, 41 runs of the outdoor unit
+(above 150 W, stops under 5 minutes merged, 10 minutes or more), 57.4 kWh with the hot-water
+backup heater. Per day, the blocks' energy that the sub-meter confirms minute by minute (the
+lower of the two) and the blocks' whole energy:
+
+| | Runs found (half covered) | … by one block (80 %) | Blocks | Confirmed / blocks' energy | Registry signatures |
+|---|---|---|---|---|---|
+| add-on 0.36.0 | 36 / 41 | 26 | 60 | 42.3 / 50.9 kWh | 5 |
+| short stops, 50 % | 38 / 41 | 32 | 48 | 43.7 / 53.5 kWh | 2 |
+| the same with `pulse_trains` (§ 4.18), before → after | 37 → 37 | 29 → 33 | 52 → 47 | 43.3 / 50.7 → 44.8 / 52.9 kWh | 5 → 2 |
+| the `var-` signatures named (#16), before → after | 37 → 38 | 29 → 33 | 54 → 47 | 44.7 / 57.4 → 46.0 / 59.9 kWh | 5 → 4 |
+
+A night's run cut by two stops of three minutes (23:10 → 04:31, 4.1 kWh) was three blocks
+of two signatures and is one. On the reference installation (15 days, no heat pump) the same
+change gives 27 blocks before and after, 13.9 kWh in them instead of 11.9 (cooking sessions
+that a pause of three or four minutes cut in two), and the step engine's scores are equal.
+
+**What was tried and left out** (same data), so that it is not tried again blind:
+
+- **The low stage.** This heat pump idles at about 280 W, under the step threshold. Seen
+  from the house, that is 120 to 240 W above the level before: around the half threshold
+  that keeps a block alive, so a block ends there. Keeping the block while what is left
+  stays a quarter of the threshold above the level (a margin "from the noise") follows the
+  low stage, and as well every evening whose own load is above the afternoon's: on the
+  reference installation the blocks went from 11.9 to 20.8 kWh, with blocks of five hours
+  that are an evening and no appliance. Nothing in the house curve tells the two apart: a
+  low stage and an evening's base are both flat to a few watts (median absolute deviation
+  of 1 to 18 W for the former, 1 to 25 W for nearly all of the latter). Restricted to a named appliance,
+  or to a low stage the block comes back from by the whole threshold, the blocks grew by 1.4
+  to 3.4 kWh for each kWh of heat pump gained, mostly by joining two runs across a pause and
+  keeping the first one's level through the evening. The low stage is
+  not followed; what would tell it is the appliance's own state (a declared variable load,
+  § 4.3) or its low level learned from clean nights.
+- **A lower mean** to keep a block (¾ of the threshold): one more run found of 41, three
+  more blocks on the reference installation.
+- **A named appliance claiming before the pairing**: the pairs take a hot-water run first
+  (5.6 kWh, 0.8 in blocks), and a named appliance only absorbs them inside a block that
+  exists. Not done here: what a named block absorbs already counts the appliances that run
+  with it (59.9 kWh of blocks for 57.4 measured, 46 of them confirmed), and claiming first
+  would add to it. It needs a way to leave the other appliances' pairs alone first.
 
 ### 4.18 Pulse trains (`pulses.py`, #134)
 

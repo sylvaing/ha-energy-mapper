@@ -308,12 +308,15 @@ the analysis with a look at what is left unexplained, minute by minute:
 - **A block** starts where what is left rises by at least the step
   threshold above its level of the 10 minutes before, within 5 minutes (one
   step or a ramp), and lasts while it stays at least half the threshold
-  above that level (a dip of up to 2 minutes does not end it). It is kept
-  when it lasts 15 minutes to 12 hours with a mean of at least the
-  threshold above the level.
+  above that level. A dip of up to 2 minutes does not end it, nor (add-on
+  0.37.0+) a stop of up to 5 minutes followed by at least 5 minutes above
+  it again: a heat pump that defrosts, or goes from heating to hot water.
+  It is kept when it lasts 15 minutes to 12 hours with a mean of at least
+  the threshold above the level.
 - **One use**, measured by its energy above the level before it, minute by
   minute; its power is its high level (`power_w`, the 90th percentile) and
-  `duty` its mean over it. Blocks of similar power (30 % apart) make a
+  `duty` its mean over it. Blocks of similar power (50 % apart; 30 % before
+  add-on 0.37.0, which gave a heat pump a signature per weather) make a
   signature of kind `variable` (`var-1300w`, "up to 1.3 kW, varying"),
   proposed for review like the others.
 - **Nothing else changes**: the uses found from the steps are taken out
