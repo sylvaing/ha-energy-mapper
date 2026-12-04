@@ -2695,7 +2695,7 @@ lower of the two) and the blocks' whole energy:
 
 | | Runs found (half covered) | … by one block (80 %) | Blocks | Confirmed / blocks' energy | Registry signatures |
 |---|---|---|---|---|---|
-| add-on 0.36.0 | 36 / 41 | 26 | 60 | 42.3 / 50.9 kWh | 5 |
+| add-on 0.37.0 | 36 / 41 | 26 | 60 | 42.3 / 50.9 kWh | 5 |
 | short stops, 50 % | 38 / 41 | 32 | 48 | 43.7 / 53.5 kWh | 2 |
 | the same with `pulse_trains` (§ 4.18), before → after | 37 → 37 | 29 → 33 | 52 → 47 | 43.3 / 50.7 → 44.8 / 52.9 kWh | 5 → 2 |
 | the `var-` signatures named (#16), before → after | 37 → 38 | 29 → 33 | 54 → 47 | 44.7 / 57.4 → 46.0 / 59.9 kWh | 5 → 4 |
@@ -2703,7 +2703,8 @@ lower of the two) and the blocks' whole energy:
 A night's run cut by two stops of three minutes (23:10 → 04:31, 4.1 kWh) was three blocks
 of two signatures and is one. On the reference installation (15 days, no heat pump) the same
 change gives 27 blocks before and after, 13.9 kWh in them instead of 11.9 (cooking sessions
-that a pause of three or four minutes cut in two), and the step engine's scores are equal.
+that a pause of three or four minutes cut in two), and the scores of the hidden devices
+through the registry are equal (benchmark with `--variable`, and with `--variable --pulses`).
 
 **What was tried and left out** (same data), so that it is not tried again blind:
 
