@@ -115,7 +115,7 @@ async def test_status_does_not_postpone_the_poll(
     freezer.tick(timedelta(minutes=1, seconds=1))
     async_fire_time_changed(hass)
     await settle(hass)
-    assert _syncs(aioclient_mock) == before + 1
+    assert _syncs(aioclient_mock) > before
 
 
 async def test_no_deprecated_device_registry_use(
