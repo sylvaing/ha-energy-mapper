@@ -226,6 +226,57 @@ def _device(
     }
 
 
+def state_teacher(
+    listing: Iterable[Mapping[str, Any]],
+    entity_id: str,
+    on_states: Iterable[str] | None = None,
+    taken: Iterable[str] = (),
+) -> dict[str, Any] | None:
+    """The teacher of an appliance followed by the operation state
+    ``entity_id`` (#142), as the form "Learn from a connected appliance"
+    proposes it: ``{entity_id, on_states, phase_entity, energy_entity,
+    program_entity}`` with the phase state, energy counter and programme of
+    the same device (``listing``: :func:`devices`), those ``taken`` by
+    another appliance left out. The running states are ``on_states`` (those
+    of the appliance's source), else the options of the state that mean it
+    runs; None when nothing says in which states it runs."""
+    device = next((d for d in listing if d["proposal"]["entity_id"] == entity_id), None)
+    proposal = device["proposal"] if device else {}
+    states = [s for s in on_states or () if s] or list(proposal.get("on_states") or [])
+    if not states:
+        return None
+    used = set(taken)
+    out: dict[str, Any] = {"entity_id": entity_id, "on_states": list(dict.fromkeys(states))}
+    for key in ("phase_entity", "energy_entity", "program_entity"):
+        value = proposal.get(key)
+        out[key] = value if value and value not in used and value != entity_id else None
+    return out
+
+
+def hass_devices(hass: Any, appliances: Iterable[Any], own_platform: str) -> list[dict[str, Any]]:
+    """:func:`devices` of this Home Assistant: its entity registry (without
+    the entities of ``own_platform``), states and device names."""
+    from homeassistant.helpers import device_registry as dr  # noqa: PLC0415
+    from homeassistant.helpers import entity_registry as er  # noqa: PLC0415
+
+    registry = [
+        {
+            "entity_id": e.entity_id,
+            "device_id": e.device_id,
+            "entity_category": e.entity_category.value if e.entity_category else None,
+            "disabled_by": e.disabled_by,
+        }
+        for e in er.async_get(hass).entities.values()
+        if e.device_id and e.platform != own_platform
+    ]
+    states = {
+        s.entity_id: {"state": s.state, "attributes": dict(s.attributes)}
+        for s in hass.states.async_all(["sensor", "select"])
+    }
+    names = {d.id: d.name_by_user or d.name or d.id for d in dr.async_get(hass).devices.values()}
+    return devices(registry, states, names, recorder_filter(hass), appliances)
+
+
 def recorder_filter(hass: Any) -> Callable[[str], bool | None]:
     """Whether the recorder keeps an entity (None: unknown, no recorder)."""
     try:

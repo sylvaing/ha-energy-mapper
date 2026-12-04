@@ -36,6 +36,8 @@ export interface ApplianceInfo {
     energy_entity?: string | null;
     program_entity?: string | null;
   } | null;
+  /** why it does not learn from its operation state by itself (#142): "not_recorded" (integration 0.30.0+) */
+  learning_off?: string | null;
   /** what the analysed days found of its labelled examples (#17), null without any */
   examples_status?: ExamplesStatus | null;
 }

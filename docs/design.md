@@ -142,7 +142,8 @@ sequenceDiagram
   read from 3 hours before midnight so that loads already on at midnight are seen, and (add-on
   0.32.0+, #131) up to 4 h 20 after the end of the day, as far as the recorder has them
   (`CycleConfig.lookahead_s`): those hours are read **for the multi-phase cycles only** (§ 4.9,
-  point 7), split from the day's history before anything else reads it (`split_histories`).
+  point 7; and, add-on 0.37.0+, to measure whole the runs of an appliance that learns from its
+  operation state, § 8.6), split from the day's history before anything else reads it (`split_histories`).
   The report keeps how long was read (`ahead_s`). A day analysed before those hours exist (a
   restart just after midnight, an `analysis_time` before 04:20) is analysed with what there
   is; the next passes analyse it again once they are recorded (`_analysed_days`: yesterday and
@@ -1325,7 +1326,12 @@ self-test (§ 8.7) uses the same functions on a measured device it hides from th
 **Connected appliances** (#79, `state_runs`). An operation state (`run` / `stop`) is a ground
 truth of *when* without any power sensor; the curve says *how much*. A run is a period in one
 of `on_states` (pauses in another state shorter than `max_gap_s` stay inside), of at least
-`min_run_s`, clipped to the day. Its power is what the residual load (the report's curve: the
+`min_run_s`. Without `until` it is clipped to the day; with it (add-on 0.37.0+, #142: the end
+of the hours read after the day, § 3 *What a day is*) a run **belongs to the day it starts in**
+and is measured whole on the curve continued after midnight, the run that started the day
+before being left to that day; `cut` marks the one still running at `until` (kept in the
+day's truth and its energy, left out of the learning and of the evaluation, like a use the
+day's end cuts). The covered periods are the day's plus the tail of such a run. Its power is what the residual load (the report's curve: the
 house without the sub-meters and the other switched loads, the appliance's own run-mode load
 kept) draws above the baseline around it (§ 4.3, `known.measure_run`), and `_classify` then
 gives its kind, level, cycling figures and phases as for a measured run (no step needed). The
@@ -2867,7 +2873,7 @@ powers that do not compress, is 37 KB a day (3.3 MB over 90 days). A summary kee
 | `cycles` | Candidate multi-phase cycles (add-on 0.10.0+): `{start, end, power_w (heating), energy_kwh, phases: [{kind: heat\|motor, offset_s, duration_s, power_w}], members, template, distance}`; a cycle a validated template found from its heatings alone (add-on 0.27.0+, § 4.9) adds `skeleton: true` |
 | `signatures` | Daily signatures: `{id, kind, band, power_w, count, duration_s, energy_kwh, hours, on_s, period_s, duty, examples, registry_id}`, and `phases` for kind `multiphase`; a cold appliance (add-on 0.18.0+) is one of kind `cold` with `estimated_kwh`; the long small uses of a known signature (add-on 0.19.0+) make one of kind `small`; the blocks of variable power (add-on 0.25.0+) make some of kind and band `variable`, with `duty` |
 | `quality` | `{samples, steps, submeters, pv_unknown_s, max_gap_s, compute_s}`; `steps` leaves out those the sub-meters' reports made, and `submeters` (add-on 0.16.0+, § 4.12) lists, per sub-meter that measures and has something to say, `{entity_id, name, explained_steps, changes, located, lag_s, lag_min_s, lag_max_s}`; with a PV meter (add-on 0.16.0+, § 4.2) `solar_held` (samples set aside by the solar doubt) and `solar_interval_s` (how long the solar meter takes to tell a change, `null` when not measured); `meters` (add-on 0.17.0+, § 4.2 and 8.11): `{grid: {median_s, p90_s}, solar: {median_s, p90_s} \| null, window_s, noise_w: {no_solar, solar}, visible_w}`, the meters' reporting intervals, the detector's window, the noise of the residual load apart from and during the solar hours, and the smallest step the curve can show; with the noise-adaptive threshold, `low_steps` (the steps kept under the fixed thresholds) |
-| `ground_truth` | Only while an appliance learns from a sensor (add-on 0.11.0+, § 8.6): `[{key, entity_id, runs: [{start, end, energy_kwh, power_w, max_w, kind, duty, on_s?, period_s?, phases?}], covered: [[start, end]], covered_s, energy_kwh}]`; from a connected appliance (0.14.0+) also `mode: "state"`, `program_recorded?`, and per run `source: "state"`, `baseline_w`, `program?`, `counter_kwh?`, `named_phases?` For a small appliance (add-on 0.22.0+, § 4.16), each run also has `house` (`{start, end, plug_w, on_w?, off_w?, on_var?, off_var?, rise_w?, fall_w?}`: what the house curve showed of it), and the entry has `detections` (`[{start, end, power_w, on_w, off_w, how, on, off, reactive_var?}]`) once a template learned from the days before was rehearsed on that day. |
+| `ground_truth` | Only while an appliance learns from a sensor (add-on 0.11.0+, § 8.6): `[{key, entity_id, runs: [{start, end, energy_kwh, power_w, max_w, kind, duty, on_s?, period_s?, phases?}], covered: [[start, end]], covered_s, energy_kwh}]`; from a connected appliance (0.14.0+) also `mode: "state"`, `program_recorded?`, `until?` (0.37.0+: runs measured whole up to there, § 8.6) and per run `cut?`, `source: "state"`, `baseline_w`, `program?`, `counter_kwh?`, `named_phases?` For a small appliance (add-on 0.22.0+, § 4.16), each run also has `house` (`{start, end, plug_w, on_w?, off_w?, on_var?, off_var?, rise_w?, fall_w?}`: what the house curve showed of it), and the entry has `detections` (`[{start, end, power_w, on_w, off_w, how, on, off, reactive_var?}]`) once a template learned from the days before was rehearsed on that day. |
 | `config` | Sensors used: `grid_entity`, `extra_grid_entities`, `grid_export_entity`, `pv_entity`, `extra_pv_entities`, `battery_entity`, `tracked` (`{name, energy_entity, power_entity, role, source_entity}`), `findings` |
 | `findings` | `{kind, entity_id, detail, params}` (derive findings and tracking gaps); `params` (add-on 0.11.0+) per kind in § 5 *Findings*, `detail` the English fallback |
 
@@ -3760,6 +3766,58 @@ in the registry, or expected signatures labelled with the appliance); the integr
 them as sources too and validates them. A connected appliance's *Finish* keeps its sources
 (its state stays its switched load; only a plug's sub-meter source is removed).
 
+**Learning without a button** (#142, add-on 0.37.0, integration 0.30.0). An appliance followed
+by an operation state has everything a state teacher needs, and nothing changes in what is
+measured while it learns: asking for a press on *Learn from its state* only delayed the
+signature. `Appliance.learns_from_state` gives the source to learn from: a non-variable
+`sensor` switched load, of an appliance without a teacher, a sub-meter or a signature source,
+whose `auto_learn` is not off. A **relay** is left alone: in step mode it claims its steps,
+its power is its measured level, and a signature of it would only compete with its own source.
+`coordinator._async_auto_learn` (each synchronisation, after the discovery) sets the teacher
+`connected.state_teacher` proposes: the source's entity and on-states (else the running
+options of the state), and the phase, counter (a `sensor`) and programme of its device that no
+other appliance uses. No `since`: every stored day counts. It waits for an add-on that
+measures whole runs (`AUTO_LEARN_MIN_ADDON`) and for the state to exist, and does nothing for
+a state the recorder does not keep (`learning_off: "not_recorded"` in `energy_mapper/appliances`,
+which the card shows). `auto_learn: false` is written in the subentry when the user stops or
+finishes a state teacher (never sent to the add-on): the learning is not started again behind
+their back; *Learn from its state* still starts it.
+
+*The stored days.* A teacher's ground truth is written when a day is analysed, so a teacher
+that starts today would wait weeks. `service._backfill_state_truth` (first catch-up after a
+state teacher appears, once per `key|entity`, remembered in the store's
+`state_truth_backfilled`) reads the teacher's entities over each stored day (newest first,
+within `backfill_days`, one history request a day, up to the lookahead), measures the runs on
+the stored curve and on the next stored day's for the hours after midnight
+(`teaching.ahead_curve` / `residual_curve`), and writes `ground_truth` in the stored report
+without touching `generated_at`. It stops at the first day the recorder holds no state for.
+The analysis itself is not run again.
+
+*Whole runs.* While a state teacher exists the day's analysis keeps the residual curve of the
+hours it read after the day (`AnalysisConfig.keep_ahead`, the report's transient `ahead` rows,
+popped before the report is stored), and `day_state_truth(after=, until=)` measures the runs
+of § 4.10 that end after midnight on it. `ground_truth[].until` says the truth was built that
+way: `evaluate_days` then leaves out the detections that started before the day (they belong
+to the run of the day before) and the `cut` runs.
+
+*Finish.* A plug's teacher is validated by the state machine of § 4.16; a state's had no such
+gate, and an automatic teacher would offer a signature nobody checked. `teaching.apply`
+refuses (`not_validated`) a state teacher whose learned signature the curve found fewer than
+`STATE_MIN_FOUND` (2) times; the status gives `min_found`, and the panel's `state_unfound`
+blocker says the appliance stays measured by its state meanwhile. `force` passes, as for a
+plug.
+
+*What it gives on recorded days* (`tools/benchmark.py --learn-state`, two weeks of a real
+installation). A dishwasher started in the evening: with the runs cut at midnight, 14 "uses"
+of which half were tails and heads, 5 found; whole, 10 runs, all multi-phase with their two
+2 kW heatings, a template learned from 6 of them (1.3 kWh a use), found 5 times out of 10 with
+no false detection: *Finish* is offered. A heat-pump dryer (a slow 500 W): 7 runs of mixed
+kinds (the house's other loads are in them), nothing recognisable, 0 found: it stays measured
+by its state, which is the right answer. Limits, for #130: a run-mode load takes everything
+above the baseline during the run, another appliance's use included; two run-mode loads that
+overlap each hold the other's draw; and an appliance finished this way has a state source and
+a signature source whose energies must not be added.
+
 **Integration** (`connected.py`, pure, unit tested). `energy_mapper/connected_devices` lists
 the devices having a `sensor` of the `enum` device class, from the entity registry (not
 disabled, not diagnostic, not Energy Mapper's) and the states: per device the `enum` sensors
@@ -4330,6 +4388,13 @@ after.
   that power, or false uses). The signature of kind `small` of that power is given. With `--adaptive` the days are analysed
   in order, as with `--cold`: a long small use that came back is a signature, and its uses
   are activations from the next day (`small`, `long_small_uses_per_day`, the `small` share).
+- **An appliance learning from its state** (`--learn-state ENTITY[=STATE]`, state `run` by
+  default; #142, § 8.6). The appliance stays declared as the installation has it, and its
+  state teaches as in the add-on: each day's runs measured whole (the hours after midnight
+  from the next day's curve, as the add-on reads its stored days again), then the add-on's own
+  status over the days (`state_learning[]` in the result: the runs, what was learned, its
+  registry signature, how many runs the curve found with it, and whether *Finish* would be
+  offered).
 - **A multi-phase appliance's state as the truth** (`--cycle-truth ENTITY[=STATE]`, state `run`
   by default; #26, § 4.9). A connected washing machine, dryer or dishwasher whose operation
   state says when it runs is **not** declared to the analysis (it is removed from the switched

@@ -21,6 +21,14 @@ signature becomes a source and the teacher goes away. A connected appliance
 states in which it runs and optionally its phase state, energy counter and
 programme state): the add-on measures each of its runs on the house curve.
 
+An appliance followed by an **operation state** (a ``sensor`` switched-load
+source: a connected dishwasher or dryer) learns from that state **by itself**
+(#142): the coordinator gives it a state teacher when it is created, and at
+the first synchronisation after an upgrade, with the phase state, energy
+counter and programme of the same device. ``auto_learn: false`` in the
+subentry (never pushed to the add-on) says the user stopped or finished that
+learning: it is not started again behind their back.
+
 An appliance may also keep **labelled examples** (#17): at most
 ``MAX_EXAMPLES`` uses the user pointed at in the panel's live view
 (``{"t_on", "t_off" (null until the stop is known), "power_w", "source":
@@ -207,6 +215,35 @@ class Appliance:
     power_w: float | None = None  # typical power learned by the add-on
     teacher: Teacher | None = None
     examples: tuple[dict[str, Any], ...] = ()  # labelled examples (#17)
+    # False: the learning from its operation state was stopped or finished
+    # by the user, and is not started again automatically (#142)
+    auto_learn: bool = True
+
+    @property
+    def state_source(self) -> Source | None:
+        """The operation state that follows it (#79): a ``sensor`` switched
+        load, measured over its runs (not a variable load, #16)."""
+        return next(
+            (
+                s
+                for s in self.sources
+                if s.type == KIND_LOAD and s.id.startswith("sensor.") and not s.variable
+            ),
+            None,
+        )
+
+    @property
+    def learns_from_state(self) -> Source | None:
+        """The operation state it should learn from by itself (#142), None
+        when there is nothing to start: it has no such source, it is
+        learning already, the user stopped or finished that learning, a
+        real power sensor measures it (nothing to learn), or it has a
+        signature (learned already)."""
+        if self.teacher is not None or not self.auto_learn:
+            return None
+        if any(s.type in (KIND_SUBMETER, KIND_SIGNATURE) for s in self.sources):
+            return None
+        return self.state_source
 
     @property
     def estimated(self) -> tuple[Source, ...]:
@@ -226,6 +263,8 @@ class Appliance:
             out["teacher"] = self.teacher.as_dict()
         if self.examples:
             out["examples"] = [dict(e) for e in self.examples]
+        if not self.auto_learn:
+            out["auto_learn"] = False
         return out
 
     @property
@@ -235,8 +274,11 @@ class Appliance:
         return not self.sources and self.teacher is None
 
     def declaration(self) -> dict[str, Any]:
-        """The appliance as pushed to the add-on (``PUT /api/appliances``)."""
-        return {"key": self.key, "name": self.name, **self.subentry_data()}
+        """The appliance as pushed to the add-on (``PUT /api/appliances``):
+        its subentry without what only the integration needs."""
+        data = self.subentry_data()
+        data.pop("auto_learn", None)
+        return {"key": self.key, "name": self.name, **data}
 
     @classmethod
     def from_data(
@@ -253,6 +295,7 @@ class Appliance:
             power_w,
             Teacher.from_dict(data.get("teacher")),
             tuple(dict(e) for e in data.get("examples") or [] if isinstance(e, Mapping)),
+            data.get("auto_learn") is not False,
         )
 
 

@@ -96,6 +96,11 @@ STATE = "state"  # a connected appliance's teacher: its operation state
 # its own in the rest; and under five uses a rate says nothing (as the
 # self-test's ``MIN_USES``)
 SMALL_BAR = {"min_uses": 5, "recall": 0.7, "precision": 0.8}
+# a connected appliance (#79) learns from its operation state by itself
+# (#142), measured on the house curve with its neighbours in it: what it
+# learned may be tracked from the curve once the curve found that many of its
+# uses with it (one use found may be a neighbour's)
+STATE_MIN_FOUND = 2
 # the states of a small appliance's learning
 LEARNING, READY, UNRELIABLE, UNSEEN = "learning", "ready", "unreliable", "unseen"
 
@@ -134,16 +139,40 @@ def day_truth(
     }
 
 
+def _other_loads(report: Mapping, own: str | None) -> set:
+    """The names of the switched loads of a report, except the one of the
+    entity ``own``."""
+    return {k.get("name") for k in report.get("known_loads") or [] if k.get("entity_id") != own}
+
+
 def residual_curve(report: Mapping, own: str | None = None) -> list[tuple[float, float]]:
     """The residual load per curve row of a report: the house without the
     sub-meters and the switched loads, except the one of ``own`` (the entity
     of the appliance measured: its own switched load must stay in)."""
-    names = {k.get("name") for k in report.get("known_loads") or [] if k.get("entity_id") != own}
+    names = _other_loads(report, own)
     out = []
     for row in report.get("curve") or []:
         try:
             others = sum(float(w) for n, w in (row.get("known") or {}).items() if n in names)
             out.append((float(row["t"]), float(row["house"]) - float(row.get("submetered") or 0.0) - others))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
+def ahead_curve(
+    rows: Sequence[Mapping] | None, report: Mapping, own: str | None = None
+) -> list[tuple[float, float]]:
+    """The same after the end of the day, from the rows the analysis gives
+    back when asked (``AnalysisConfig.keep_ahead``, ``report["ahead"]``: the
+    residual load of the hours read after the day and what the switched
+    loads draw in them, #142)."""
+    names = _other_loads(report, own)
+    out = []
+    for row in rows or []:
+        try:
+            others = sum(float(w) for n, w in (row.get("known") or {}).items() if n in names)
+            out.append((float(row["t"]), float(row["residual"]) - others))
         except (KeyError, TypeError, ValueError):
             continue
     return out
@@ -168,11 +197,20 @@ def day_state_truth(
     end: float,
     energy_scale: float = 1.0,
     config: GroundTruthConfig | None = None,
+    after: Sequence[tuple[float, float]] | None = None,
+    until: float | None = None,
 ) -> dict:
     """The ground truth of a connected appliance on one day (#79): the runs
     of its operation state, measured on the day's curve (``report``), with
     their phases, programme and counted energy. ``energy_scale`` turns the
-    counter's unit into kWh."""
+    counter's unit into kWh.
+
+    ``until`` (#142): the ``histories`` are read up to there, after the end
+    of the day, and ``after`` is the residual load of those hours
+    (:func:`ahead_curve`, or :func:`residual_curve` of the next day's
+    report). A run then belongs to the day it starts in and is measured
+    whole (:func:`nilm_core.groundtruth.state_runs`); the truth says so
+    (``until``)."""
     entity = teacher["entity_id"]
     on_states = teacher.get("on_states") or ["run"]
     phase = teacher.get("phase_entity")
@@ -182,13 +220,14 @@ def day_state_truth(
     runs, covered = state_runs(
         histories.get(entity) or [],
         on_states,
-        residual_curve(report, entity),
+        [*residual_curve(report, entity), *(p for p in after or () if p[0] >= end)],
         start,
         end,
         config,
         phases=histories.get(phase) if phase else None,
         programs=program_rows,
         counter=_numbers(histories.get(counter) or [], energy_scale) if counter else None,
+        until=until,
     )
     out = {
         "key": key,
@@ -199,12 +238,20 @@ def day_state_truth(
         "covered_s": round(sum(b - a for a, b in covered)),
         "energy_kwh": round(sum(r.energy_kwh for r in runs), 3),
     }
+    if until is not None:
+        out["until"] = round(max(until, end))
     if program:
         # a programme state the recorder does not keep (an excluded domain)
         out["program_recorded"] = any(
             v is not None and str(v) not in ("unavailable", "unknown", "") for _, v in program_rows or []
         )
     return out
+
+
+def backfill_tag(appliance: Mapping, teacher: Mapping) -> str:
+    """What identifies a connected appliance's teaching for the reading of
+    its stored days (#142): the appliance and its operation state."""
+    return f"{appliance['key']}|{teacher['entity_id']}"
 
 
 def truth_days(summaries: Mapping[str, Mapping], key: str, entity_id: str) -> dict[str, Mapping]:
@@ -218,13 +265,17 @@ def truth_days(summaries: Mapping[str, Mapping], key: str, entity_id: str) -> di
 
 
 def _runs(days: Mapping[str, Mapping]) -> list[Run]:
+    """The whole runs of the learning days (one still going on where its
+    day's readings stopped teaches nothing, #142)."""
     out = []
     for gt in days.values():
         for r in gt.get("runs") or []:
             try:
-                out.append(Run.from_dict(r))
+                run = Run.from_dict(r)
             except (KeyError, TypeError, ValueError):
                 continue
+            if not run.cut:
+                out.append(run)
     return out
 
 
@@ -341,6 +392,8 @@ def status(
             program_entity=teacher.get("program_entity"),
             # None: no programme state, or no day says yet
             program_recorded=_program_recorded(days) if teacher.get("program_entity") else None,
+            # *Finish* needs that many of its uses found from the curve (#142)
+            min_found=STATE_MIN_FOUND,
         )
     if learned is None:
         return out
@@ -418,8 +471,14 @@ def evaluate_days(
         found = detections(
             summaries[day], sig["id"], matcher.match, template, gt_config.cycles.match_distance
         )
+        if gt.get("until") is not None:
+            # the runs belong to the day they start in (#142): so do the
+            # detections (a cycle through midnight is in its two days, #131)
+            day_start = float(summaries[day].get("start") or -math.inf)
+            found = [d for d in found if d.start >= day_start]
         covered = [(float(a), float(b)) for a, b in gt.get("covered") or []]
-        result = evaluate(truth_intervals(gt.get("runs") or []), found, covered, gt_config.min_overlap)
+        whole = [r for r in gt.get("runs") or [] if not r.get("cut")]
+        result = evaluate(truth_intervals(whole), found, covered, gt_config.min_overlap)
         per_day.append({"day": day, **result})
     return merge_evaluations(per_day), per_day
 
@@ -440,7 +499,9 @@ def apply(
     when it has none. Raises :class:`TeachingError`. ``adaptive``: as
     :func:`status`; a small appliance (#80) gets a signature of kind
     ``small`` with its template once its targeted detection passes the bar
-    (``force``: whatever the score, for the benchmark)."""
+    (``force``: whatever the score, for the benchmark). A connected
+    appliance (#79) needs :data:`STATE_MIN_FOUND` of its uses found from the
+    curve (#142; not with ``force``)."""
     teacher = appliance["teacher"]
     days = truth_days(summaries, appliance["key"], teacher["entity_id"])
     learned = learn(_runs(days), step_threshold_w, visible_w=visible_w)
@@ -456,6 +517,19 @@ def apply(
             if learned.visible
             else f"{round(learned.power_w)} W is too low for the noise of the whole-house curve",
         )
+    if teacher.get("mode") == STATE and not force:
+        found = (
+            status(appliance, summaries, registry, now, step_threshold_w, config, None, visible_w, adaptive)[
+                "evaluation"
+            ]
+            or {}
+        ).get("found", 0)
+        if found < STATE_MIN_FOUND:
+            raise TeachingError(
+                "not_validated",
+                f"the curve found {found} use(s) of what was learned from the operation state:"
+                f" at least {STATE_MIN_FOUND} are needed to track it from the curve",
+            )
     sig = resolve(registry, learned, config)
     if sig is not None:
         owner = owner_of(sig, appliance["key"])

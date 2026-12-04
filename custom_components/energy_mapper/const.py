@@ -38,6 +38,9 @@ TIMEOUT_LIVE: Final = LIVE_WAIT + 15
 LIVE_MIN_ADDON: Final = "0.12.0"
 # the first add-on that learns from a connected appliance's state (#79)
 CONNECTED_MIN_ADDON: Final = "0.14.0"
+# an appliance followed by an operation state learns from it by itself (#142):
+# from the add-on that measures whole the runs that end after midnight
+AUTO_LEARN_MIN_ADDON: Final = "0.37.0"
 # the guided mode's search for the stop (POST /api/live/guided, #129)
 GUIDED_MIN_ADDON: Final = "0.31.0"
 

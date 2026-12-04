@@ -220,7 +220,12 @@ const en = {
   teach_flat: "{name} (stays at 0 W: cannot teach)",
   teach_finish_confirm_state:
     "Stop learning and add the learned signature to {name}? Its state stays its source; the signature finds it in the whole-house curve when the state is missing. Its stored days are imported again.",
-  teach_stop_confirm_state: "Stop learning from {sensor} without using what was learned? Nothing else changes.",
+  teach_stop_confirm_state:
+    "Stop learning from {sensor} without using what was learned? Nothing else changes. Learning does not start again by itself: you can start it again from this card.",
+  teach_state_unfound:
+    "Finish is offered once the whole-house curve finds at least {needed} of its uses with what was learned. Until then, and if it never does, the appliance stays measured by its state.",
+  teach_state_not_recorded:
+    "Its state {sensor} is not kept by the recorder of Home Assistant: the appliance cannot learn its signature from it. Include it in the recorder to let it learn.",
   // learning from a connected appliance (#79)
   connected_action: "Learn from a connected appliance",
   connected_action_card: "Learn from its state",
@@ -863,7 +868,12 @@ const fr: Table = {
   teach_flat: "{name} (reste à 0 W : ne peut pas servir)",
   teach_finish_confirm_state:
     "Arrêter l'apprentissage et ajouter la signature apprise à {name} ? Son état reste sa source ; la signature le retrouve dans la courbe de la maison quand l'état manque. Ses jours enregistrés sont importés à nouveau.",
-  teach_stop_confirm_state: "Arrêter l'apprentissage avec {sensor} sans utiliser ce qui a été appris ? Rien d'autre ne change.",
+  teach_stop_confirm_state:
+    "Arrêter l'apprentissage avec {sensor} sans utiliser ce qui a été appris ? Rien d'autre ne change. L'apprentissage ne reprend pas tout seul : vous pouvez le relancer depuis cette carte.",
+  teach_state_unfound:
+    "« Terminer » est proposé dès que la courbe de la maison retrouve au moins {needed} de ses utilisations avec ce qui a été appris. D'ici là, et si elle n'y parvient jamais, l'appareil reste mesuré par son état.",
+  teach_state_not_recorded:
+    "Son état {sensor} n'est pas conservé par l'enregistreur de Home Assistant : l'appareil ne peut pas en apprendre sa signature. Incluez-le dans l'enregistreur pour qu'il apprenne.",
   connected_action: "Apprendre d'un appareil connecté",
   connected_action_card: "Apprendre de son état",
   connected_action_hint:

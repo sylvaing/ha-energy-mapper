@@ -1058,7 +1058,15 @@ the plug says the appliance runs, and the status has a `small` block:
   a sub-meter of the appliance.
 
 **Connected appliance** (add-on 0.14.0+, #79): the teacher is an operation
-state (`mode: "state"`). Each period in one of `on_states` (pauses under 10
+state (`mode: "state"`). Since add-on 0.37.0 with integration 0.30.0 (#142)
+an appliance followed by an operation state gets this teacher by itself (no
+`since`), the stored days are read once for their runs (one history request
+a day, at the first catch-up), a run that ends after midnight belongs to the
+day it starts in and is measured whole (`until` in the day's `ground_truth`;
+`cut: true` on a run still going at the end of the hours read after the day,
+which is not learned from), and `POST /api/teaching` answers
+`422 not_validated` until the curve found the learned signature at least
+`min_found` (2) times (`"force": true` passes). Each period in one of `on_states` (pauses under 10
 minutes inside it) is a run, measured on the day's curve: the residual load
 (the house without the sub-meters and the other switched loads) above its
 baseline around the run (the mean of the 20 minutes before and after, without

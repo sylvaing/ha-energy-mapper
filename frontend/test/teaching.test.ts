@@ -241,3 +241,46 @@ test("a small appliance the curve cannot tell: keep the plug", () => {
   const old = status({ learned: TV_LEARNED, evaluation: null });
   assert.equal(smallState(old).blocker, "too_small");
 });
+
+test("a connected appliance learns by itself: Finish once the curve found enough of its uses (#142)", () => {
+  const DRYER: ApplianceInfo = {
+    key: "load:sensor.dryer_state",
+    name: "Dryer",
+    subentry_id: "s3",
+    statistic_id: "energy_mapper:load_sensor_dryer_state_energy",
+    power_w: 500,
+    sources: [{ type: "switched_load", entity_id: "sensor.dryer_state" }],
+    // started by the integration: no date
+    teacher: { entity_id: "sensor.dryer_state", mode: "state", on_states: ["run"] },
+  };
+  const state = (extra: Partial<TeachingStatus> = {}) =>
+    teachState(listing([status({ key: DRYER.key, entity_id: "sensor.dryer_state", mode: "state", min_found: 2, ...extra })]), DRYER) as Extract<
+      ReturnType<typeof teachState>,
+      { kind: "learning" }
+    >;
+  // found often enough: it can be finished, and nothing more is said
+  assert.equal(state().blocker, null);
+  assert.equal(teachingLines(state(), t, info, (k) => k).length, 3);
+  // found once (a neighbour's use, maybe), or never: not yet, and the card says what happens meanwhile
+  const once = state({ evaluation: { ...status().evaluation!, found: 1, recall: 0.2 } });
+  assert.equal(once.blocker, "state_unfound");
+  assert.deepEqual(teachingLines(once, t, info, (k) => k).slice(2), [
+    "Found from the curve: 1 of 5 uses (recall 20 %), precision 80 %",
+    t("teach_state_unfound", { needed: "2" }),
+  ]);
+  assert.equal(state({ evaluation: null }).blocker, "state_unfound");
+  // a signature the curve cannot show (a load that ramps up): the same words, not "too low for the curve"
+  const ramp = state({ learned: { ...status().learned!, recognisable: false, visible: false }, evaluation: null });
+  assert.equal(ramp.blocker, "too_small");
+  assert.deepEqual(teachingLines(ramp, t, info, (k) => k).slice(2), [t("teach_state_unfound", { needed: "2" })]);
+  // owned by another appliance: said first
+  assert.equal(state({ conflict: { id: "x", appliance: HEATER.key }, evaluation: null }).blocker, "conflict");
+  // an add-on before 0.37.0 has no bar: as before
+  assert.equal(state({ min_found: undefined, evaluation: null }).blocker, null);
+  // a plug is not concerned
+  const plug = teachState(listing([status({ min_found: 2, evaluation: null })]), OVEN);
+  assert.equal(plug.kind === "learning" && plug.blocker, null);
+  const fr = translator("fr");
+  assert.match(fr("teach_state_unfound", { needed: "2" }), /reste mesuré par son état/);
+  assert.match(fr("teach_state_not_recorded", { sensor: "État" }), /enregistreur/);
+});
