@@ -6,7 +6,7 @@
   itself (#142). A dishwasher or a dryer declared with its `run` / `stop`
   state had its energy from the first day, but its signature was learned
   only after *Learn from its state* was pressed on its card, which few
-  people find. With integration 0.30.0 the learning starts when the
+  people find. With integration 0.31.0 the learning starts when the
   appliance is created, and at the first synchronisation after the update
   for those that exist, with the entities of its device (phase, counter,
   programme) that no other appliance uses. Nothing changes in what is
@@ -31,7 +31,7 @@
   stays measured by its state, and its card says so.
 - `tools/benchmark.py --learn-state ENTITY[=STATE]` replays that learning
   on recorded days.
-- Integration 0.30.0: the card says when the recorder does not keep the
+- Integration 0.31.0: the card says when the recorder does not keep the
   state (nothing can be learned from it); *Stop learning* is remembered, so
   the learning does not start again by itself.
 

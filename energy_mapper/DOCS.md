@@ -65,9 +65,11 @@ use to teach an appliance keeps that sensor.
 An appliance whose estimate you replaced, in the Energy dashboard, by its
 Energy Mapper statistic (`energy_mapper:load_…_energy`) stays measured: the
 add-on maps the statistic back to its relay, with the polarity it learned.
-The integration does that replacement for you (*Take over tracking* on the
-appliance's card, after a confirmation); the replaced sensor is then no longer
-read, so it is no longer subtracted from the house curve.
+The integration does that replacement for you (*Replace <device> in the Energy
+dashboard* on the appliance's card, after a confirmation; only for a device that
+is an estimate, never a real measurement such as a smart plug, integration
+0.30.0+); the replaced sensor is then no longer read, so it is no longer
+subtracted from the house curve.
 
 All other options are manual overrides, for installations without an Energy
 dashboard or when the automatic choice is wrong. With the **Energy Mapper
@@ -1058,7 +1060,7 @@ the plug says the appliance runs, and the status has a `small` block:
   a sub-meter of the appliance.
 
 **Connected appliance** (add-on 0.14.0+, #79): the teacher is an operation
-state (`mode: "state"`). Since add-on 0.37.0 with integration 0.30.0 (#142)
+state (`mode: "state"`). Since add-on 0.37.0 with integration 0.31.0 (#142)
 an appliance followed by an operation state gets this teacher by itself (no
 `since`), the stored days are read once for their runs (one history request
 a day, at the first catch-up), a run that ends after midnight belongs to the

@@ -67,8 +67,8 @@ Technical details: [design document](docs/design.md) and the
   become appliances like the switched ones) is the next step of v1;
 - change your configuration or the Energy dashboard on its own: the add-on never calls a
   service, and the integration only adds its own devices, sensors and statistics; the one
-  changes it makes to the Energy dashboard, *Take over tracking* and *Add to the Energy
-  dashboard* (below), wait for your confirmation and can be undone;
+  changes it makes to the Energy dashboard, *Replace … in the Energy dashboard* and *Add to
+  the Energy dashboard* (below), wait for your confirmation and can be undone;
 - work in real time for its figures: the analysis runs at night on the previous day. The
   *Live* tab shows the steps as they happen, to label appliances, but the appliances' power
   and on/off entities are not live yet (planned for v2).
@@ -390,7 +390,7 @@ now, below). The tab and the day are kept in the address, so a view can be bookm
     it on*, switch it on within 2 minutes; Energy Mapper shows the step it saw (*Detected:
     +850 W at 14:32:05, is it?*), waits for you to switch it off (or *Finish without the
     stop*) and saves it. Two steps at once are both offered; a change too small for the curve
-    says so and suggests a measuring plug instead (*Learn from a plug*). The stop is taken
+    says so and suggests a measuring plug instead (*Teach it with a temporary plug*). The stop is taken
     when the house power is back to what it was before the switch-on, so a small appliance, a
     stop in stages or one that another appliance moved with is seen too (add-on 0.31.0+).
     If it is not, click **It is off**: Energy Mapper looks harder for a short while, then
@@ -458,11 +458,13 @@ you validate**. From the integration page you can:
 The appliances are kept in Home Assistant (and its backups) and sent to the add-on after each
 change; a reinstalled integration takes back those the add-on holds.
 
-**Learn from a plug** ([#14](https://github.com/sylvaing/ha-energy-mapper/issues/14)): a
+**Teach it with a temporary plug** ([#14](https://github.com/sylvaing/ha-energy-mapper/issues/14)): a
 smart plug (or any power sensor) put on an appliance for a few days can teach it its
 signature, so that it keeps being tracked from the whole-house curve once the plug goes
-elsewhere. On the appliance's card of the panel's *Appliances* tab (administrators), *Learn
-from a plug*, pick the sensor that measures only this appliance and confirm. While it learns,
+elsewhere. On the appliance's card of the panel's *Appliances* tab (administrators), *Teach
+it with a temporary plug*, pick the sensor that measures only this appliance and confirm. It
+is not offered for an appliance driven by a relay (the relay measures it already), and an
+appliance a plug already measures can only be taught by that plug (integration 0.30.0+). While it learns,
 Energy Mapper does not subtract that sensor (the appliance stays in the curve, as it will
 without the plug) and keeps, for each analysed day, when the plug says the appliance really
 ran. The card shows the days and uses seen, the signature learned (steady, in cycles, or the
@@ -491,8 +493,8 @@ many washing machines, dryers and dishwashers report in Home Assistant an **oper
 (`run` / `stop` / `pause`), often their **phase** (drying, cooling, rinsing…), a cumulative
 **energy counter** (often coarse: 0.1 kWh every 15 minutes) and the running **programme**, but
 no useful power sensor (some stay at 0 W while the appliance runs). *Learn from a connected
-appliance* (top of the *Appliances* tab, administrators; *Learn from its state* on the card of an
-appliance already tracked by such a state) lists the devices that have an operation state,
+appliance* (top of the *Appliances* tab, administrators; *Learn to recognise it from its running
+state* on the card of an appliance already tracked by such a state) lists the devices that have an operation state,
 proposes its entities (operation state and the states in which it runs, phase state, energy
 counter, programme), says which ones the recorder does not keep, and starts learning once you
 confirm (a new appliance can also be tracked by its state at once). Each run is then
@@ -505,7 +507,7 @@ is recorded) and keeps the state as a source. Without a counter or a programme, 
 alone is enough.
 
 **No button to press** ([#142](https://github.com/sylvaing/ha-energy-mapper/issues/142), add-on
-0.37.0, integration 0.30.0): an appliance tracked by an operation state learns its signature by
+0.37.0, integration 0.31.0): an appliance tracked by an operation state learns its signature by
 itself, from the day it is created (and after the update for those you already have), with the
 days already stored. Its card shows the learning as above; nothing changes in its energy
 meanwhile. A cycle that ends after midnight is one use. *Finish* is offered once the curve
@@ -569,12 +571,16 @@ imported at once; a day analysed again replaces its hours without double countin
 
 Do not add an appliance that is already tracked in the Energy dashboard by another sensor
 (for example a powercalc estimate of the same switch): it would be counted twice. Use
-**Take over tracking** instead ([#13](https://github.com/sylvaing/ha-energy-mapper/issues/13)):
+**Replace … in the Energy dashboard** instead ([#13](https://github.com/sylvaing/ha-energy-mapper/issues/13)):
 on the appliance's card of the panel's *Appliances* tab (administrators), the line *Energy
 dashboard* names the individual device that is probably this appliance (an estimate driven
-by its switch, or a sensor of the switch's own device), or lets you pick one. After you
-confirm, that device is replaced by the appliance's statistic, at the same place, in one
-change: never both. The Energy dashboard then shows Energy Mapper's figures for the past
+by its switch or attached to the switch's own device), and the button says what it does:
+*Replace Boiler in the Energy dashboard*. After you confirm, that device is replaced by the
+appliance's statistic, at the same place, in one change: never both. Only an **estimate** is
+ever replaced (an energy sensor with a `source_entity`, such as powercalc's, or a Riemann sum
+or utility meter of one); a real measurement (a smart plug, a CT clamp, a template) never is,
+the integration refuses it too: the analysis subtracts that measurement, and losing it in the
+dashboard would bring the device back as a signature (integration 0.30.0+). The Energy dashboard then shows Energy Mapper's figures for the past
 days the statistic covers too. *Undo* puts the former device back. If you delete the
 appliance later, a Repairs issue offers to put the former device back.
 
@@ -584,8 +590,17 @@ from its signature alone, such as a fridge), the card offers **Add to the Energy
 appliance's statistic is added as a new individual device, optionally inside a sub-meter
 whose circuit feeds it; nothing else changes. Add it only if no plug or sub-meter of the
 dashboard already measures this appliance on its own (it would be counted twice; when one is
-probably it, the card proposes *Take over tracking* instead). *Remove* takes that entry out
-again, and deleting the appliance raises a Repairs issue that offers to. Live power and
+probably it, the card proposes *Replace* instead). Neither is offered for an appliance a
+sensor of its own measures (merged with a plug): there is nothing to estimate. *Remove*
+takes that entry out again, and deleting the appliance raises a Repairs issue that offers
+to.
+
+Each card says how the appliance is tracked ("Recognised in the curve · estimated", "Switch ·
+measured", "Running state · measured over each run", "Measured by its sensor", "Being taught
+by a plug"), and the **?** next to *Settings* lists the card's actions with one line each on
+what it does and when to use it: in particular, *Back to review* (it is not this appliance:
+the signature is proposed again, its history kept) is not *Delete* in the settings ("not
+interested": the signature is ignored, its history cleared). Live power and
 on/off states come with real-time detection
 ([#17](https://github.com/sylvaing/ha-energy-mapper/issues/17)).
 
@@ -805,8 +820,8 @@ l'add-on).
   c'est la prochaine étape de la v1 ;
 - modifie pas de lui-même votre configuration ni le tableau Énergie : l'add-on n'appelle
   jamais de service, et l'intégration n'ajoute que ses propres appareils, capteurs et
-  statistiques ; les seuls changements qu'elle fait au tableau Énergie, *Prendre en charge le
-  suivi* et *Ajouter au tableau de bord Énergie* (plus bas), attendent votre confirmation et
+  statistiques ; les seuls changements qu'elle fait au tableau Énergie, *Remplacer … dans le
+  tableau de bord Énergie* et *Ajouter au tableau de bord Énergie* (plus bas), attendent votre confirmation et
   peuvent être annulés ;
 - fonctionne pas en temps réel pour ses chiffres : l'analyse tourne la nuit sur la veille.
   L'onglet *En direct* montre les marches au moment où elles arrivent, pour étiqueter les
@@ -1168,8 +1183,8 @@ dans l'adresse : une vue peut être mise en favori.
     allumez-le dans les 2 minutes ; Energy Mapper montre la marche vue (*Détecté : +850 W à
     14:32:05, c'est bien lui ?*), attend que vous l'éteigniez (ou *Terminer sans l'arrêt*) et
     l'enregistre. Deux marches à la fois sont proposées toutes les deux ; une variation trop
-    faible pour la courbe est signalée, avec le conseil d'une prise de mesure (*Apprendre d'une
-    prise*). L'arrêt est pris quand la puissance de la maison est revenue à ce qu'elle était
+    faible pour la courbe est signalée, avec le conseil d'une prise de mesure (*Lui apprendre sa
+    signature avec une prise temporaire*). L'arrêt est pris quand la puissance de la maison est revenue à ce qu'elle était
     avant l'allumage : un petit appareil, un arrêt par paliers ou un arrêt en même temps qu'un
     autre appareil sont vus aussi (add-on 0.31.0+). Sinon, cliquez **Il est éteint** :
     Energy Mapper cherche mieux pendant un court moment, puis ne vous laisse jamais
@@ -1243,12 +1258,14 @@ pour les **appareils pilotés** (dès que leur puissance a été apprise) et, de
 Les appareils sont gardés dans Home Assistant (et ses sauvegardes) et envoyés à l'add-on
 après chaque changement ; une intégration réinstallée reprend ceux que l'add-on connaît.
 
-**Apprendre d'une prise** ([#14](https://github.com/sylvaing/ha-energy-mapper/issues/14)) :
+**Lui apprendre sa signature avec une prise temporaire** ([#14](https://github.com/sylvaing/ha-energy-mapper/issues/14)) :
 une prise connectée (ou tout capteur de puissance) posée sur un appareil pendant quelques
 jours peut lui apprendre sa signature, pour qu'il reste suivi dans la courbe de la maison une
 fois la prise partie ailleurs. Sur la carte de l'appareil, dans l'onglet *Appareils* du
-panneau (administrateurs), *Apprendre d'une prise*, choisissez le capteur qui ne mesure que cet
-appareil et confirmez. Pendant l'apprentissage, Energy Mapper ne soustrait pas ce capteur
+panneau (administrateurs), *Lui apprendre sa signature avec une prise temporaire*, choisissez
+le capteur qui ne mesure que cet appareil et confirmez. Ce n'est pas proposé pour un appareil
+piloté par un relais (le relais le mesure déjà), et un appareil qu'une prise mesure déjà ne
+peut apprendre que de cette prise (intégration 0.30.0+). Pendant l'apprentissage, Energy Mapper ne soustrait pas ce capteur
 (l'appareil reste dans la courbe, comme il le sera sans la prise) et garde, pour chaque jour
 analysé, les moments où la prise dit que l'appareil a vraiment fonctionné. La carte montre les
 jours et les utilisations vus, la signature apprise (stable, en cycles, ou les phases d'un
@@ -1280,7 +1297,8 @@ fonctionnement** (`run` / `stop` / `pause`), souvent leur **phase** (séchage, r
 rinçage…), un **compteur d'énergie** cumulé (souvent grossier : 0,1 kWh tous les quarts d'heure)
 et le **programme** en cours, mais pas de capteur de puissance utile (certains restent à 0 W
 pendant que l'appareil fonctionne). *Apprendre d'un appareil connecté* (en haut de l'onglet
-*Appareils*, administrateurs ; *Apprendre de son état* sur la carte d'un appareil déjà suivi
+*Appareils*, administrateurs ; *Apprendre à le reconnaître d'après son état de marche* sur la
+carte d'un appareil déjà suivi
 par un tel état) liste les appareils qui ont un état de fonctionnement, propose ses entités
 (état de fonctionnement et états pendant lesquels il fonctionne, état de la phase, compteur
 d'énergie, programme), signale celles que l'enregistreur ne conserve pas, et lance
@@ -1294,7 +1312,7 @@ l'appareil ; *Terminer* ajoute la signature apprise (une par programme quand le 
 enregistré) et garde l'état comme source. Sans compteur ni programme, l'état seul suffit.
 
 **Aucun bouton à presser** ([#142](https://github.com/sylvaing/ha-energy-mapper/issues/142),
-add-on 0.37.0, intégration 0.30.0) : un appareil suivi par un état de fonctionnement apprend sa
+add-on 0.37.0, intégration 0.31.0) : un appareil suivi par un état de fonctionnement apprend sa
 signature tout seul, dès sa création (et après la mise à jour pour ceux que vous avez déjà),
 avec les jours déjà enregistrés. Sa carte montre l'apprentissage comme ci-dessus ; son énergie
 ne change pas pendant ce temps. Un cycle qui se termine après minuit est une seule utilisation.
@@ -1364,13 +1382,18 @@ analysé à nouveau remplace ses heures sans double comptage.
 
 N'ajoutez pas un appareil déjà suivi dans le tableau Énergie par un autre capteur (par
 exemple une estimation powercalc du même interrupteur) : il serait compté deux fois.
-Utilisez plutôt **Prendre en charge le suivi**
+Utilisez plutôt **Remplacer … dans le tableau de bord Énergie**
 ([#13](https://github.com/sylvaing/ha-energy-mapper/issues/13)) : sur la carte de l'appareil,
 dans l'onglet *Appareils* du panneau (administrateurs), la ligne *Tableau de bord Énergie*
 nomme l'appareil individuel qui est probablement cet appareil (une estimation pilotée par son
-interrupteur, ou un capteur de l'appareil de l'interrupteur), ou vous laisse en choisir un.
-Après confirmation, il est remplacé par la statistique de l'appareil, à la même place, en un
-seul changement : jamais les deux. Le tableau Énergie montre alors les chiffres d'Energy
+interrupteur ou rattachée à l'appareil de l'interrupteur), et le bouton dit ce qu'il fait :
+*Remplacer Chaudière dans le tableau de bord Énergie*. Après confirmation, il est remplacé par
+la statistique de l'appareil, à la même place, en un seul changement : jamais les deux. Seule
+une **estimation** est remplacée (un capteur d'énergie avec un `source_entity`, comme ceux de
+powercalc, ou une somme de Riemann ou un compteur de consommation d'une estimation) ; une
+vraie mesure (une prise connectée, une pince, un template) jamais, l'intégration le refuse
+aussi : l'analyse soustrait cette mesure, et la perdre dans le tableau ferait revenir
+l'appareil comme une signature (intégration 0.30.0+). Le tableau Énergie montre alors les chiffres d'Energy
 Mapper aussi pour les jours passés que couvre la statistique. *Rétablir* remet l'ancien. Si
 vous supprimez l'appareil ensuite, un problème dans Réparations propose de remettre l'ancien.
 
@@ -1381,8 +1404,17 @@ confirmation, la statistique de l'appareil est ajoutée comme nouvel appareil in
 éventuellement à l'intérieur d'un sous-compteur dont le circuit l'alimente ; rien d'autre ne
 change. Ne l'ajoutez que si aucune prise ni aucun sous-compteur du tableau ne mesure déjà cet
 appareil seul (il serait compté deux fois ; quand l'un d'eux est probablement lui, la carte
-propose plutôt *Prendre en charge le suivi*). *Retirer* enlève cette entrée, et supprimer
-l'appareil ouvre un problème dans Réparations qui le propose.
+propose plutôt *Remplacer*). Aucun des deux n'est proposé pour un appareil qu'un capteur à
+lui mesure (fusionné avec une prise) : il n'y a rien à estimer. *Retirer* enlève cette
+entrée, et supprimer l'appareil ouvre un problème dans Réparations qui le propose.
+
+Chaque carte dit comment l'appareil est suivi (« Reconnu dans la courbe · estimé »,
+« Interrupteur · mesuré », « État de marche · mesuré à chaque fonctionnement », « Mesuré par
+son capteur », « En apprentissage avec une prise »), et le **?** à côté de *Paramètres* liste
+les actions de la carte avec une ligne chacune sur ce qu'elle fait et quand l'utiliser : en
+particulier, *Remettre en examen* (ce n'est pas cet appareil : la signature est proposée à
+nouveau, son historique conservé) n'est pas *Supprimer* dans les paramètres (« pas
+intéressé » : la signature est ignorée, son historique effacé).
 La puissance et l'état de marche en direct viendront avec la détection en temps réel
 ([#17](https://github.com/sylvaing/ha-energy-mapper/issues/17)).
 

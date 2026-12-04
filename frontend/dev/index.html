@@ -249,6 +249,8 @@
             if (!a || i < 0) throw { code: "not_found", message: `no device ${msg.stat_consumption}` };
             if (DASHBOARD.some((d) => d.stat_consumption === a.statistic_id))
               throw { code: "already_tracked", message: `${a.statistic_id} is already in the Energy dashboard` };
+            if (!msg.stat_consumption.includes("estimated"))
+              throw { code: "measured", message: `${msg.stat_consumption} is a real measurement` };
             TAKEOVERS[a.key] = { ...DASHBOARD[i] };
             DASHBOARD[i] = { stat_consumption: a.statistic_id, name: a.name };
             return { key: a.key };
@@ -643,7 +645,12 @@
       function tracking() {
         const own = (s) => s.startsWith("energy_mapper:");
         return {
-          devices: DASHBOARD.filter((d) => !own(d.stat_consumption)).map((d) => ({ ...d, included_in_stat: null })),
+          // only estimates may be replaced, never a real measurement (#140)
+          devices: DASHBOARD.filter((d) => !own(d.stat_consumption)).map((d) => ({
+            ...d,
+            included_in_stat: null,
+            estimate: d.stat_consumption.includes("estimated"),
+          })),
           appliances: APPLIANCE_LIST.filter((a) => a.statistic_id).map((a) => {
             const in_dashboard = DASHBOARD.some((d) => d.stat_consumption === a.statistic_id);
             const old = TAKEOVERS[a.key];
@@ -656,6 +663,7 @@
               suggested: !in_dashboard && s && DASHBOARD.some((d) => d.stat_consumption === s) ? [{ stat_consumption: s, reason: "estimate" }] : [],
               addable: !in_dashboard && !(s && DASHBOARD.some((d) => d.stat_consumption === s)),
               added: in_dashboard && !!ADDED[a.key],
+              blocked: a.sources.some((x) => x.type === "submeter") ? "measured" : null,
             };
           }),
         };

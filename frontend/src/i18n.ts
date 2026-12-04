@@ -109,10 +109,15 @@ const en = {
   period_month: "30 days",
   tracked_curve: "Recognised in the curve",
   tracked_switch: "Switch",
+  tracked_state: "Running state",
   tracked_sensor: "Power sensor",
+  tracked_sensor_alone: "Measured by its sensor",
   tracked_merged: "Merged: {list}",
   tracked_estimated: "estimated",
   tracked_measured: "measured",
+  tracked_measured_runs: "measured over each run",
+  tracked_teaching_power: "Being taught by a plug",
+  tracked_teaching_state: "Being taught by its running state",
   appliance_not_used: "Not used this day",
   appliance_not_used_period: "Not used in {count} days",
   appliance_no_data: "No data",
@@ -126,10 +131,9 @@ const en = {
   takeover_tracked: "In the Energy dashboard",
   takeover_suggested: "Energy dashboard: {device} is probably this appliance",
   takeover_available: "Not in the Energy dashboard",
-  takeover_action: "Take over tracking",
+  takeover_action: "Replace {device} in the Energy dashboard",
   takeover_undo: "Undo",
   takeover_device: "Device of the Energy dashboard to replace",
-  takeover_suggestion: "{name} (suggested)",
   takeover_confirm:
     "Replace {device} with {name} in the Energy dashboard? It will count this device from Energy Mapper only, for the past days it covers too. Undo puts {device} back.",
   takeover_confirm_pick: "Pick the device of the Energy dashboard that this appliance replaces.",
@@ -141,6 +145,23 @@ const en = {
   takeover_undone: "{device} is back in the Energy dashboard.",
   // add to the Energy dashboard as a new device (#108)
   add_action: "Add to the Energy dashboard",
+  // the actions of an appliance card and their help (#140)
+  help_toggle: "What do these actions do?",
+  help_add:
+    "Adds its energy to the Energy dashboard as a new device. For an appliance nothing in the dashboard measures yet; never when a plug of the dashboard already measures it (counted twice).",
+  help_replace:
+    "Puts its energy in place of {device}, an estimate of the Energy dashboard, at the same place. Undo puts {device} back. A real measurement (a plug, a clamp) is never replaced.",
+  help_undo: "Puts {device} back in the Energy dashboard in place of this appliance.",
+  help_remove: "Removes the entry this panel added to the Energy dashboard; nothing else changes.",
+  help_learn_state:
+    "Its running state tells when it runs; each run is measured on the whole-house curve and learned, so it is recognised even when the state is missing.",
+  help_teach_plug:
+    "Plug it on a smart plug for a few days of normal use: the plug teaches its signature, then it is recognised in the whole-house curve and the plug can go.",
+  help_back:
+    "Not this appliance after all: its signature loses the name and comes back in To review. Its energy history is kept.",
+  help_settings:
+    "Rename it, change what tracks it, or delete it. Deleting means \"not interested\": its signature is ignored and its energy history is cleared (unlike Back to review).",
+  error_measured: "A real measurement is never replaced, and an appliance measured by its own sensor has nothing to estimate.",
   add_parent: "Inside a device of the Energy dashboard (optional)",
   add_parent_none: "None (a device of its own)",
   add_parent_hint: "Pick a sub-meter only if its circuit feeds this appliance: the dashboard then shows it inside that device.",
@@ -168,8 +189,7 @@ const en = {
   back_show: "Open To review",
   back_dismiss: "Close",
   // learning from a measured device (#14)
-  teach_action: "Learn from a plug",
-  teach_action_hint: "A smart plug or a power sensor that measures only this appliance teaches its signature",
+  teach_action: "Teach it with a temporary plug",
   teach_sensor: "Power sensor that measures this appliance",
   teach_suggestion: "{name} (its sensor)",
   teach_no_sensor: "No power sensor available.",
@@ -228,7 +248,7 @@ const en = {
     "Its state {sensor} is not kept by the recorder of Home Assistant: the appliance cannot learn its signature from it. Include it in the recorder to let it learn.",
   // learning from a connected appliance (#79)
   connected_action: "Learn from a connected appliance",
-  connected_action_card: "Learn from its state",
+  connected_action_card: "Learn to recognise it from its running state",
   connected_action_hint:
     "A connected appliance that reports when it runs (its operation state) teaches its signature; each run is measured on the whole-house curve",
   connected_title: "Learn from a connected appliance",
@@ -761,10 +781,15 @@ const fr: Table = {
   period_month: "30 jours",
   tracked_curve: "Reconnu dans la courbe",
   tracked_switch: "Interrupteur",
+  tracked_state: "État de marche",
   tracked_sensor: "Capteur de puissance",
+  tracked_sensor_alone: "Mesuré par son capteur",
   tracked_merged: "Fusionné : {list}",
   tracked_estimated: "estimé",
   tracked_measured: "mesuré",
+  tracked_measured_runs: "mesuré à chaque fonctionnement",
+  tracked_teaching_power: "En apprentissage avec une prise",
+  tracked_teaching_state: "En apprentissage avec son état de marche",
   appliance_not_used: "Pas utilisé ce jour",
   appliance_not_used_period: "Pas utilisé en {count} jours",
   appliance_no_data: "Pas de données",
@@ -777,10 +802,9 @@ const fr: Table = {
   takeover_tracked: "Dans le tableau de bord Énergie",
   takeover_suggested: "Tableau de bord Énergie : {device} est probablement cet appareil",
   takeover_available: "Pas dans le tableau de bord Énergie",
-  takeover_action: "Prendre en charge le suivi",
+  takeover_action: "Remplacer {device} dans le tableau de bord Énergie",
   takeover_undo: "Rétablir",
   takeover_device: "Appareil du tableau de bord Énergie à remplacer",
-  takeover_suggestion: "{name} (suggéré)",
   takeover_confirm:
     "Remplacer {device} par {name} dans le tableau de bord Énergie ? Il comptera cet appareil d'après Energy Mapper seulement, y compris pour les jours passés couverts. Rétablir remet {device}.",
   takeover_confirm_pick: "Choisissez l'appareil du tableau de bord Énergie que cet appareil remplace.",
@@ -791,6 +815,22 @@ const fr: Table = {
   takeover_done: "{name} suit maintenant {device} dans le tableau de bord Énergie.",
   takeover_undone: "{device} est de retour dans le tableau de bord Énergie.",
   add_action: "Ajouter au tableau de bord Énergie",
+  help_toggle: "À quoi servent ces actions ?",
+  help_add:
+    "Ajoute son énergie au tableau de bord Énergie comme un nouvel appareil. Pour un appareil que rien ne mesure encore dans le tableau de bord ; jamais si une prise du tableau de bord le mesure déjà (compté deux fois).",
+  help_replace:
+    "Met son énergie à la place de {device}, une estimation du tableau de bord Énergie, au même endroit. Rétablir remet {device}. Une vraie mesure (une prise, une pince) n'est jamais remplacée.",
+  help_undo: "Remet {device} dans le tableau de bord Énergie à la place de cet appareil.",
+  help_remove: "Retire l'entrée que ce panneau a ajoutée au tableau de bord Énergie ; rien d'autre ne change.",
+  help_learn_state:
+    "Son état de marche dit quand il tourne ; chaque fonctionnement est mesuré sur la courbe de la maison et appris, pour le reconnaître même quand l'état manque.",
+  help_teach_plug:
+    "Branchez-le sur une prise connectée quelques jours d'utilisation normale : la prise apprend sa signature, puis il est reconnu dans la courbe de la maison et la prise peut partir.",
+  help_back:
+    "Ce n'est finalement pas cet appareil : sa signature perd ce nom et revient dans À examiner. Son historique d'énergie est conservé.",
+  help_settings:
+    "Le renommer, changer ce qui le suit, ou le supprimer. Supprimer veut dire « pas intéressé » : sa signature est ignorée et son historique d'énergie est effacé (contrairement à Remettre en examen).",
+  error_measured: "Une vraie mesure n'est jamais remplacée, et un appareil mesuré par son propre capteur n'a rien à estimer.",
   add_parent: "Dans un appareil du tableau de bord Énergie (facultatif)",
   add_parent_none: "Aucun (un appareil à part)",
   add_parent_hint: "Choisissez un sous-compteur seulement si son circuit alimente cet appareil : le tableau de bord le montre alors à l'intérieur.",
@@ -816,8 +856,7 @@ const fr: Table = {
   back_undone: "Rétabli : {name} a de nouveau sa signature. Ses capteurs et ses statistiques d'énergie suivent d'ici quelques minutes.",
   back_show: "Ouvrir À examiner",
   back_dismiss: "Fermer",
-  teach_action: "Apprendre d'une prise",
-  teach_action_hint: "Une prise connectée ou un capteur de puissance qui ne mesure que cet appareil lui apprend sa signature",
+  teach_action: "Lui apprendre sa signature avec une prise temporaire",
   teach_sensor: "Capteur de puissance qui mesure cet appareil",
   teach_suggestion: "{name} (son capteur)",
   teach_no_sensor: "Aucun capteur de puissance disponible.",
@@ -875,7 +914,7 @@ const fr: Table = {
   teach_state_not_recorded:
     "Son état {sensor} n'est pas conservé par l'enregistreur de Home Assistant : l'appareil ne peut pas en apprendre sa signature. Incluez-le dans l'enregistreur pour qu'il apprenne.",
   connected_action: "Apprendre d'un appareil connecté",
-  connected_action_card: "Apprendre de son état",
+  connected_action_card: "Apprendre à le reconnaître d'après son état de marche",
   connected_action_hint:
     "Un appareil connecté qui indique quand il fonctionne (son état de fonctionnement) apprend sa signature ; chaque cycle est mesuré sur la courbe de la maison",
   connected_title: "Apprendre d'un appareil connecté",
