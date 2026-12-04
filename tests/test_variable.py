@@ -15,7 +15,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "energy_map
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from nilm_core import AnalysisConfig, analyze  # noqa: E402
-from nilm_core.registry import Matcher, annotate_report, update  # noqa: E402
+from nilm_core.registry import Matcher, RegistryConfig, annotate_report, update  # noqa: E402
 from nilm_core.signatures import signature_id  # noqa: E402
 from nilm_core.variable import VARIABLE, VariableActivation, find_blocks, left_over  # noqa: E402
 from synth import DAY0, HOUR, House, Shaped, Steady, cloudy_day  # noqa: E402
@@ -262,16 +262,55 @@ class FindBlocksTest(unittest.TestCase):
         self.assertGreaterEqual(a.max_w, a.power_w)
         self.assertAlmostEqual(a.level_w, 200.0, delta=5)
 
+    def test_a_short_stop_does_not_cut_a_block(self):
+        """A defrost, a changeover to hot water (#133): the compressor stops
+        for a few minutes and runs again."""
+
+        def stopping(stop_s, again_s):
+            return Shaped(
+                DAY0 + HOUR,
+                [(0, 0), (60, 900), (2400, 1000), (2401, 0), (2400 + stop_s, 0), (2460 + stop_s, 1200)]
+                + [(2460 + stop_s + again_s, 1100), (2461 + stop_s + again_s, 0)],
+            )
+
+        hp = stopping(4 * MIN, 40 * MIN)
+        (a,) = find_blocks(self.points(hp.power_at), 300.0)
+        self.assertAlmostEqual(a.start, hp.start, delta=2 * MIN)
+        self.assertAlmostEqual(a.end, hp.end, delta=2 * MIN)
+        self.assertAlmostEqual(a.energy_kwh, hp.energy_kwh(), delta=0.03 * hp.energy_kwh())
+        # a stop of 8 minutes is the end of one block and the start of another
+        hp = stopping(8 * MIN, 40 * MIN)
+        first, second = find_blocks(self.points(hp.power_at), 300.0)
+        self.assertAlmostEqual(first.end, hp.start + 2400, delta=2 * MIN)
+        self.assertAlmostEqual(second.end, hp.end, delta=2 * MIN)
+        # and something else that comes on for 2 minutes after the stop does not carry it on
+        hp = stopping(4 * MIN, 1 * MIN)
+        (a,) = find_blocks(self.points(hp.power_at), 300.0)
+        self.assertAlmostEqual(a.end, hp.start + 2400, delta=2 * MIN)
+
+    def test_a_low_stage_ends_a_block(self):
+        """Under half the threshold above the level before, nothing tells a
+        low stage from the house's own load having risen (#133: measured,
+        following it down added more of the house than of the heat pump)."""
+        hp = Shaped(
+            DAY0 + HOUR,
+            [(0, 0), (90, 800), (2400, 800), (2460, 110), (6000, 110), (6120, 720), (7800, 720), (7801, 0)],
+        )
+        first, second = find_blocks(self.points(hp.power_at), 300.0)
+        self.assertAlmostEqual(first.end, hp.start + 2400, delta=3 * MIN)
+        self.assertAlmostEqual(second.start, hp.start + 6000, delta=3 * MIN)
+        self.assertAlmostEqual(second.level_w, 310.0, delta=10)
+
 
 class RegistryTest(unittest.TestCase):
     """The blocks make signatures of kind ``variable`` across days."""
 
-    def summaries(self, days=4):
+    def summaries(self, days=4, levels=(950, 1100, 1250)):
         out = {}
         for d in range(days):
             hps = [
                 heat_pump(DAY0 + d * 86400 + (1 + 3 * k) * HOUR, ramp_s=120, level=w)
-                for k, w in enumerate((950, 1100, 1250))
+                for k, w in enumerate(levels)
             ]
             hist = House(base_w=200, loads=hps, noise_w=10, seed=d + 1).histories(
                 DAY0 + d * 86400 - 3 * HOUR, DAY0 + (d + 1) * 86400
@@ -299,11 +338,29 @@ class RegistryTest(unittest.TestCase):
         again = update(reg, summaries, DAY0 + 4 * 86400, local_hour=UTC_HOUR)
         self.assertEqual([s["id"] for s in again["signatures"] if s["kind"] == "variable"], [var[0]["id"]])
 
+    def test_a_high_level_that_follows_the_weather(self):
+        """Blocks of 0.6 to 1.1 kW, their high level 20 % above (#133:
+        heating on a mild day and on a cold night): one signature, where a
+        30 % tolerance made two."""
+        summaries = self.summaries(levels=(600, 800, 1100))
+        reg = update(None, summaries, DAY0 + 4 * 86400, local_hour=UTC_HOUR)
+        var = [s for s in reg["signatures"] if s["kind"] == "variable"]
+        self.assertEqual(len(var), 1, var)
+        self.assertEqual(var[0]["count"], 12)
+        narrow = RegistryConfig(variable_tol=0.3)
+        reg = update(None, summaries, DAY0 + 4 * 86400, config=narrow, local_hour=UTC_HOUR)
+        self.assertEqual(len([s for s in reg["signatures"] if s["kind"] == "variable"]), 2)
+        # an appliance of quite another power stays apart
+        far = self.summaries(days=2, levels=(800, 3000))
+        reg = update(None, far, DAY0 + 2 * 86400, local_hour=UTC_HOUR)
+        self.assertEqual(len([s for s in reg["signatures"] if s["kind"] == "variable"]), 2)
+
     def test_matcher_tolerance(self):
         reg = {"signatures": [{"id": "var-1000w", "kind": "variable", "band": "variable", "power_w": 1000}]}
         m = Matcher(reg)
         self.assertEqual(m.match({"variable": True, "power_w": 1250, "start": 0, "end": 3600}), "var-1000w")
-        self.assertIsNone(m.match({"variable": True, "power_w": 1400, "start": 0, "end": 3600}))
+        self.assertEqual(m.match({"variable": True, "power_w": 1450, "start": 0, "end": 3600}), "var-1000w")
+        self.assertIsNone(m.match({"variable": True, "power_w": 1600, "start": 0, "end": 3600}))
         self.assertIsNone(m.match({"power_w": 1000, "start": 0, "end": 3600}))  # a steady long use
         self.assertEqual(signature_id("variable", "variable", 1040), "var-1000w")
 

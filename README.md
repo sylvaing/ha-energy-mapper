@@ -511,7 +511,7 @@ is recorded) and keeps the state as a source. Without a counter or a programme, 
 alone is enough.
 
 **No button to press** ([#142](https://github.com/sylvaing/ha-energy-mapper/issues/142), add-on
-0.38.0, integration 0.31.0): an appliance tracked by an operation state learns its signature by
+0.39.0, integration 0.31.0): an appliance tracked by an operation state learns its signature by
 itself, from the day it is created (and after the update for those you already have), with the
 days already stored. Its card shows the learning as above; nothing changes in its energy
 meanwhile. A cycle that ends after midnight is one use. *Finish* is offered once the curve
@@ -650,8 +650,9 @@ on/off states come with real-time detection
   the fan and the lamp are not counted, and the live view does not show it.
 - **Variable loads**: with the experimental *blocks of variable power* option (add-on 0.25.0,
   off by default), a block that only shows as unexplained energy (a heat pump's ramp, its
-  modulation, its end in stages) becomes one use; two variable appliances running at once are
-  one block, an unpaired steady load of a quarter of an hour or more becomes a block too, and
+  modulation, its end in stages) becomes one use, a stop of up to 5 minutes (a defrost)
+  included since add-on 0.38.0; a low stage close to the house's own load ends the block, two
+  variable appliances running at once are one block, an unpaired steady load of a quarter of an hour or more becomes a block too, and
   the live view does not show them.
 - The **meter rate** sets the shortest visible use: an appliance must last at least two meter
   readings. When the meter stays silent for a while (no reading for more than three of its
@@ -1320,7 +1321,7 @@ l'appareil ; *Terminer* ajoute la signature apprise (une par programme quand le 
 enregistré) et garde l'état comme source. Sans compteur ni programme, l'état seul suffit.
 
 **Aucun bouton à presser** ([#142](https://github.com/sylvaing/ha-energy-mapper/issues/142),
-add-on 0.38.0, intégration 0.31.0) : un appareil suivi par un état de fonctionnement apprend sa
+add-on 0.39.0, intégration 0.31.0) : un appareil suivi par un état de fonctionnement apprend sa
 signature tout seul, dès sa création (et après la mise à jour pour ceux que vous avez déjà),
 avec les jours déjà enregistrés. Sa carte montre l'apprentissage comme ci-dessus ; son énergie
 ne change pas pendant ce temps. Un cycle qui se termine après minuit est une seule utilisation.
@@ -1469,8 +1470,10 @@ La puissance et l'état de marche en direct viendront avec la détection en temp
   sont pas comptées, et la vue en direct ne la montre pas.
 - **Charges variables** : avec l'option expérimentale *blocs de puissance variable* (add-on
   0.25.0, désactivée par défaut), un bloc qui n'apparaît que comme énergie inexpliquée (la
-  rampe d'une pompe à chaleur, sa modulation, sa fin par paliers) devient un usage ; deux
-  appareils variables en même temps font un seul bloc, une charge constante non appariée d'un
+  rampe d'une pompe à chaleur, sa modulation, sa fin par paliers) devient un usage, arrêt de
+  5 minutes au plus (un dégivrage) compris depuis l'add-on 0.38.0 ; un palier bas proche de la
+  consommation propre de la maison termine le bloc, deux appareils variables en même temps font
+  un seul bloc, une charge constante non appariée d'un
   quart d'heure ou plus devient aussi un bloc, et la vue en direct ne les montre pas.
 - Le **rythme du compteur** fixe l'utilisation la plus courte visible : un appareil doit
   durer au moins deux mesures. Quand le compteur reste silencieux un moment (aucune mesure

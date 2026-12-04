@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.38.0
+## 0.39.0
 
 - An appliance followed by its operation state learns its signature by
   itself (#142). A dishwasher or a dryer declared with its `run` / `stop`
@@ -34,6 +34,26 @@
 - Integration 0.31.0: the card says when the recorder does not keep the
   state (nothing can be learned from it); *Stop learning* is remembered, so
   the learning does not start again by itself.
+
+## 0.38.0
+
+- Blocks of variable power (experimental option): a short stop no longer
+  cuts a block (#133). An inverter heat pump stops for three or four minutes
+  to defrost, or between heating and hot water, and runs again: each stop
+  ended the block and started another, so a night's run was three or four
+  uses, each with its own level before and often its own signature. A stop
+  of up to 5 minutes is now part of the block when what follows it lasts at
+  least 5 minutes (a kettle switched on after the end does not carry the
+  block on); a dip of up to 2 minutes is passed as before.
+- The blocks are grouped into signatures on their high level within 50 %
+  instead of 30 %: the high level of a heat pump follows the weather and the
+  hot water, and one appliance made five or six signatures to recognise and
+  name. Existing `var-…` signatures are regrouped at the next analysis.
+- Measured on a contributor's house against the heat pump's own sub-meter
+  (6 days, 41 runs, 57 kWh): 48 blocks instead of 60, 32 runs found as one
+  block instead of 26, two signatures in the registry instead of five, and
+  44 kWh of the heat pump's energy in the blocks instead of 42. Nothing
+  changes without the option.
 
 ## 0.37.0
 

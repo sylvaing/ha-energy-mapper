@@ -275,7 +275,7 @@ test("a connected appliance learns by itself: Finish once the curve found enough
   assert.deepEqual(teachingLines(ramp, t, info, (k) => k).slice(2), [t("teach_state_unfound", { needed: "2" })]);
   // owned by another appliance: said first
   assert.equal(state({ conflict: { id: "x", appliance: HEATER.key }, evaluation: null }).blocker, "conflict");
-  // an add-on before 0.38.0 has no bar: as before
+  // an add-on before 0.39.0 has no bar: as before
   assert.equal(state({ min_found: undefined, evaluation: null }).blocker, null);
   // a plug is not concerned
   const plug = teachState(listing([status({ min_found: 2, evaluation: null })]), OVEN);

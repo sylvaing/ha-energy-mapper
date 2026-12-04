@@ -142,7 +142,7 @@ sequenceDiagram
   read from 3 hours before midnight so that loads already on at midnight are seen, and (add-on
   0.32.0+, #131) up to 4 h 20 after the end of the day, as far as the recorder has them
   (`CycleConfig.lookahead_s`): those hours are read **for the multi-phase cycles only** (§ 4.9,
-  point 7; and, add-on 0.38.0+, to measure whole the runs of an appliance that learns from its
+  point 7; and, add-on 0.39.0+, to measure whole the runs of an appliance that learns from its
   operation state, § 8.6), split from the day's history before anything else reads it (`split_histories`).
   The report keeps how long was read (`ahead_s`). A day analysed before those hours exist (a
   restart just after midnight, an `analysis_time` before 04:20) is analysed with what there
@@ -1400,7 +1400,7 @@ self-test (§ 8.7) uses the same functions on a measured device it hides from th
 **Connected appliances** (#79, `state_runs`). An operation state (`run` / `stop`) is a ground
 truth of *when* without any power sensor; the curve says *how much*. A run is a period in one
 of `on_states` (pauses in another state shorter than `max_gap_s` stay inside), of at least
-`min_run_s`. Without `until` it is clipped to the day; with it (add-on 0.38.0+, #142: the end
+`min_run_s`. Without `until` it is clipped to the day; with it (add-on 0.39.0+, #142: the end
 of the hours read after the day, § 3 *What a day is*) a run **belongs to the day it starts in**
 and is measured whole on the curve continued after midnight, the run that started the day
 before being left to that day; `cut` marks the one still running at `until` (kept in the
@@ -2621,8 +2621,14 @@ threshold, the cold appliances and the small uses:
    resolution a 30 to 70 s ramp is one or two minutes, a 4-minute ramp four.
 3. **Run**: it lasts while what is left, as a median of three minutes, stays at least half
    the threshold above the level before (`hold_share`); a dip of up to 2 minutes
-   (`max_dip_s`) does not end it. The power may do anything meanwhile; the end may be one
-   step, stages or a ramp down. A run that is not kept is passed over as a whole.
+   (`max_dip_s`) does not end it, nor (add-on 0.38.0+, #133) a **stop** of up to 5 minutes
+   (`max_stop_s`) when what is left is then above the level again for 5 minutes at least
+   (`resume_s`): a heat pump stops three or four minutes to defrost or to go from heating to
+   hot water, and each stop used to end the block and start another one, with its own level
+   before and often its own signature. The 5 minutes after the stop keep a kettle switched
+   on after the end of a block from carrying it on. The power may do anything meanwhile; the
+   end may be one step, stages or a ramp down. A run that is not kept is passed over as a
+   whole.
 4. **Kept** when it lasts 15 minutes to 12 hours (`min_s`, `max_s`) and its mean excess is
    at least the step threshold (`mean_share`).
 5. **One use**: a `VariableActivation`, whose `profile` is its excess over the level
@@ -2632,9 +2638,13 @@ threshold, the cold appliances and the small uses:
    wherever a mean power is used (the registry, `Activation.mean_power_w`). The report gives
    it `variable: true`, `level_w` (what was left before it) and `max_w` (its highest minute).
 6. **Signatures** of kind `variable`, band `variable`, id `var-<high level>w`, clustered
-   on the high level within **30 %** (`VariableConfig.power_tol`; `RegistryConfig.variable_tol`
+   on the high level within **50 %** (`VariableConfig.power_tol`; `RegistryConfig.variable_tol`
    in the registry, stored as `variable_tol`, which the `Matcher` uses for this group): a
-   heat pump's blocks modulate, and at 12 % each night would make several signatures. The
+   heat pump's blocks modulate, and at 12 % each night would make several signatures. It was
+   30 % until add-on 0.38.0 (#133): the high level follows the weather and the hot water
+   (0.45 to 2.1 kW over nine days on the installation of the issue), and one heat pump made
+   five signatures in the registry, two at 50 %. The clusters are still centred (the nearest
+   centre within the tolerance), so a range wider than 1 to 2 makes two signatures. The
    registry, the review and the appliances treat them like any other group (an appliance can
    name one, `SOURCE_GROUPS`); the panel calls one "up to 1.3 kW, varying, ~1 h 30, at night".
 
@@ -2649,7 +2659,7 @@ appliance's modulation makes can still be paired into short uses next to its blo
 (`registry.variable_models`: `{id, power_w}`, the rule of the validated cycle templates,
 § 4.9: nothing moves before the user agreed). With any, the blocks are looked for even
 without `variable_blocks` (then only those of a named power, `of_model`: the nearest
-within the 30 % tolerance). A block of a named power **absorbs** the activations within
+within the tolerance of the signatures). A block of a named power **absorbs** the activations within
 it (5 minutes on each side, `absorb_margin_s`) that are simple uses or cycling ones (not a
 recognised cycle, a small use nor a block) and not above 1.25 × the highest of the named
 power and of the block's highest minute (`absorb_share`: a kettle during a heat pump's block
@@ -2681,6 +2691,50 @@ just ended, a load on since before the context) is measured from that level; an 
 steady load of a quarter of an hour or more is a block too, so on an installation without a
 variable appliance the `var-` signatures are cooking sessions and the like, which the review
 lets the user ignore; a block crossing midnight is two.
+
+**Against a heat pump's own sub-meter** (#133, add-on 0.38.0). A contributor's house meter
+replayed day by day as the service does (the registry carried from day to day; the heat pump's
+sub-meters are not declared, they are only the truth): 6 days, 41 runs of the outdoor unit
+(above 150 W, stops under 5 minutes merged, 10 minutes or more), 57.4 kWh with the hot-water
+backup heater. Per day, the blocks' energy that the sub-meter confirms minute by minute (the
+lower of the two) and the blocks' whole energy:
+
+| | Runs found (half covered) | … by one block (80 %) | Blocks | Confirmed / blocks' energy | Registry signatures |
+|---|---|---|---|---|---|
+| add-on 0.37.0 | 36 / 41 | 26 | 60 | 42.3 / 50.9 kWh | 5 |
+| short stops, 50 % | 38 / 41 | 32 | 48 | 43.7 / 53.5 kWh | 2 |
+| the same with `pulse_trains` (§ 4.18), before → after | 37 → 37 | 29 → 33 | 52 → 47 | 43.3 / 50.7 → 44.8 / 52.9 kWh | 5 → 2 |
+| the `var-` signatures named (#16), before → after | 37 → 38 | 29 → 33 | 54 → 47 | 44.7 / 57.4 → 46.0 / 59.9 kWh | 5 → 4 |
+
+A night's run cut by two stops of three minutes (23:10 → 04:31, 4.1 kWh) was three blocks
+of two signatures and is one. On the reference installation (15 days, no heat pump) the same
+change gives 27 blocks before and after, 13.9 kWh in them instead of 11.9 (cooking sessions
+that a pause of three or four minutes cut in two), and the scores of the hidden devices
+through the registry are equal (benchmark with `--variable`, and with `--variable --pulses`).
+
+**What was tried and left out** (same data), so that it is not tried again blind:
+
+- **The low stage.** This heat pump idles at about 280 W, under the step threshold. Seen
+  from the house, that is 120 to 240 W above the level before: around the half threshold
+  that keeps a block alive, so a block ends there. Keeping the block while what is left
+  stays a quarter of the threshold above the level (a margin "from the noise") follows the
+  low stage, and as well every evening whose own load is above the afternoon's: on the
+  reference installation the blocks went from 11.9 to 20.8 kWh, with blocks of five hours
+  that are an evening and no appliance. Nothing in the house curve tells the two apart: a
+  low stage and an evening's base are both flat to a few watts (median absolute deviation
+  of 1 to 18 W for the former, 1 to 25 W for nearly all of the latter). Restricted to a named appliance,
+  or to a low stage the block comes back from by the whole threshold, the blocks grew by 1.4
+  to 3.4 kWh for each kWh of heat pump gained, mostly by joining two runs across a pause and
+  keeping the first one's level through the evening. The low stage is
+  not followed; what would tell it is the appliance's own state (a declared variable load,
+  § 4.3) or its low level learned from clean nights.
+- **A lower mean** to keep a block (¾ of the threshold): one more run found of 41, three
+  more blocks on the reference installation.
+- **A named appliance claiming before the pairing**: the pairs take a hot-water run first
+  (5.6 kWh, 0.8 in blocks), and a named appliance only absorbs them inside a block that
+  exists. Not done here: what a named block absorbs already counts the appliances that run
+  with it (59.9 kWh of blocks for 57.4 measured, 46 of them confirmed), and claiming first
+  would add to it. It needs a way to leave the other appliances' pairs alone first.
 
 ### 4.18 Pulse trains (`pulses.py`, #134)
 
@@ -2947,7 +3001,7 @@ powers that do not compress, is 37 KB a day (3.3 MB over 90 days). A summary kee
 | `cycles` | Candidate multi-phase cycles (add-on 0.10.0+): `{start, end, power_w (heating), energy_kwh, phases: [{kind: heat\|motor, offset_s, duration_s, power_w}], members, template, distance}`; a cycle a validated template found from its heatings alone (add-on 0.27.0+, § 4.9) adds `skeleton: true` |
 | `signatures` | Daily signatures: `{id, kind, band, power_w, count, duration_s, energy_kwh, hours, on_s, period_s, duty, examples, registry_id}`, and `phases` for kind `multiphase`; a cold appliance (add-on 0.18.0+) is one of kind `cold` with `estimated_kwh`; the long small uses of a known signature (add-on 0.19.0+) make one of kind `small`; the blocks of variable power (add-on 0.25.0+) make some of kind and band `variable`, with `duty` |
 | `quality` | `{samples, steps, submeters, pv_unknown_s, max_gap_s, compute_s}`; `steps` leaves out those the sub-meters' reports made, and `submeters` (add-on 0.16.0+, § 4.12) lists, per sub-meter that measures and has something to say, `{entity_id, name, explained_steps, changes, located, lag_s, lag_min_s, lag_max_s}`; with a PV meter (add-on 0.16.0+, § 4.2) `solar_held` (samples set aside by the solar doubt) and `solar_interval_s` (how long the solar meter takes to tell a change, `null` when not measured); `meters` (add-on 0.17.0+, § 4.2 and 8.11): `{grid: {median_s, p90_s}, solar: {median_s, p90_s} \| null, window_s, noise_w: {no_solar, solar}, visible_w}`, the meters' reporting intervals, the detector's window, the noise of the residual load apart from and during the solar hours, and the smallest step the curve can show; with the noise-adaptive threshold, `low_steps` (the steps kept under the fixed thresholds) |
-| `ground_truth` | Only while an appliance learns from a sensor (add-on 0.11.0+, § 8.6): `[{key, entity_id, runs: [{start, end, energy_kwh, power_w, max_w, kind, duty, on_s?, period_s?, phases?}], covered: [[start, end]], covered_s, energy_kwh}]`; from a connected appliance (0.14.0+) also `mode: "state"`, `program_recorded?`, `until?` (0.38.0+: runs measured whole up to there, § 8.6) and per run `cut?`, `source: "state"`, `baseline_w`, `program?`, `counter_kwh?`, `named_phases?` For a small appliance (add-on 0.22.0+, § 4.16), each run also has `house` (`{start, end, plug_w, on_w?, off_w?, on_var?, off_var?, rise_w?, fall_w?}`: what the house curve showed of it), and the entry has `detections` (`[{start, end, power_w, on_w, off_w, how, on, off, reactive_var?}]`) once a template learned from the days before was rehearsed on that day. |
+| `ground_truth` | Only while an appliance learns from a sensor (add-on 0.11.0+, § 8.6): `[{key, entity_id, runs: [{start, end, energy_kwh, power_w, max_w, kind, duty, on_s?, period_s?, phases?}], covered: [[start, end]], covered_s, energy_kwh}]`; from a connected appliance (0.14.0+) also `mode: "state"`, `program_recorded?`, `until?` (0.39.0+: runs measured whole up to there, § 8.6) and per run `cut?`, `source: "state"`, `baseline_w`, `program?`, `counter_kwh?`, `named_phases?` For a small appliance (add-on 0.22.0+, § 4.16), each run also has `house` (`{start, end, plug_w, on_w?, off_w?, on_var?, off_var?, rise_w?, fall_w?}`: what the house curve showed of it), and the entry has `detections` (`[{start, end, power_w, on_w, off_w, how, on, off, reactive_var?}]`) once a template learned from the days before was rehearsed on that day. |
 | `config` | Sensors used: `grid_entity`, `extra_grid_entities`, `grid_export_entity`, `pv_entity`, `extra_pv_entities`, `battery_entity`, `tracked` (`{name, energy_entity, power_entity, role, source_entity}`), `findings` |
 | `findings` | `{kind, entity_id, detail, params}` (derive findings and tracking gaps); `params` (add-on 0.11.0+) per kind in § 5 *Findings*, `detail` the English fallback |
 
@@ -3879,7 +3933,7 @@ in the registry, or expected signatures labelled with the appliance); the integr
 them as sources too and validates them. A connected appliance's *Finish* keeps its sources
 (its state stays its switched load; only a plug's sub-meter source is removed).
 
-**Learning without a button** (#142, add-on 0.38.0, integration 0.31.0). An appliance followed
+**Learning without a button** (#142, add-on 0.39.0, integration 0.31.0). An appliance followed
 by an operation state has everything a state teacher needs, and nothing changes in what is
 measured while it learns: asking for a press on *Learn from its state* only delayed the
 signature. `Appliance.learns_from_state` gives the source to learn from: a non-variable

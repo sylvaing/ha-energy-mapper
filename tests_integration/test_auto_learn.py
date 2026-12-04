@@ -22,7 +22,7 @@ from .test_appliances import pushed, subentries
 from .test_connected import COUNTER, JOB, KEY, POWER, PROGRAM, STATE, _call, _prepare, _states
 from .test_statistics import settle
 
-NEW = "0.38.0"  # the first add-on that measures whole the runs that end after midnight
+NEW = "0.39.0"  # the first add-on that measures whole the runs that end after midnight
 TEACHER = {
     "entity_id": STATE,
     "mode": "state",
@@ -127,7 +127,7 @@ async def test_starts_after_an_upgrade_of_the_addon(
     entry: MockConfigEntry,
 ) -> None:
     # an older add-on cuts the runs at midnight: nothing is started with it
-    await _prepare(hass, aioclient_mock, entry, version="0.37.0")
+    await _prepare(hass, aioclient_mock, entry, version="0.38.0")
     coordinator = entry.runtime_data.coordinator
     coordinator.async_add_appliance("Dryer", [_source()])
     await settle(hass)

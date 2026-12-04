@@ -93,7 +93,7 @@ export interface TeachingStatus {
   program_entity?: string | null;
   /** false: its programme state is not recorded (null: no programme, or not known yet) */
   program_recorded?: boolean | null;
-  /** a connected appliance (#142): Finish needs that many of its uses found from the curve (absent before add-on 0.38.0) */
+  /** a connected appliance (#142): Finish needs that many of its uses found from the curve (absent before add-on 0.39.0) */
   min_found?: number;
   signature: { id: string; in_registry: boolean; linked: boolean } | null;
   conflict: { id: string; appliance: string } | null;
