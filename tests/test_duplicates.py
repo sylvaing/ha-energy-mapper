@@ -54,7 +54,7 @@ def kettle_day(
     signature), ``B`` both, ``p`` the plug measured a part of the day and
     the signature is found, ``-`` neither (not used, no plug), ``0`` the
     plug measures and the kettle is not used. ``listed``: the report says
-    how much of the day each sub-meter measured (add-on 0.38.0+)."""
+    how much of the day each sub-meter measured (add-on 0.40.0+)."""
     d = day_of(i)
     uses = [act(d, 7 + 5 * k, 2000, 150) for k in range(2)] if code in "SBp" else []
     out = base_summary(d, [{**a, "signature": "d1"} for a in uses])

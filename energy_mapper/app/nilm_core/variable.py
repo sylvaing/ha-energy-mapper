@@ -11,7 +11,8 @@ This module looks at what the rest of the analysis left, minute by minute
 appliances and the known small uses), and finds the periods where it rises
 above its level before by at least the step threshold within a few minutes
 (a step or a ramp) and stays above that level by at least half the threshold
-for a quarter of an hour or more. Each one is one use: a
+for a quarter of an hour or more; a stop of a few minutes it comes back from
+(a defrost, #133) does not end it. Each one is one use: a
 :class:`VariableActivation` whose power, minute by minute, is the area above
 the level before (its exact energy), whatever the shape of its start, of its
 plateau and of its end.
@@ -52,6 +53,10 @@ class VariableConfig:
     # not end it
     hold_share: float = 0.5
     max_dip_s: float = 120.0
+    # nor does a stop of up to ``max_stop_s`` (a defrost, a changeover from
+    # heating to hot water) when it then runs again for ``resume_s`` at least
+    max_stop_s: float = 300.0
+    resume_s: float = 300.0
     # kept when it lasts this long, with a mean excess of at least
     # ``mean_share`` x the threshold
     min_s: float = 900.0
@@ -65,7 +70,7 @@ class VariableConfig:
     high_quantile: float = 0.9
     # the registry clusters the blocks on their high level within this
     # relative tolerance (a heat pump modulates)
-    power_tol: float = 0.3
+    power_tol: float = 0.5
 
 
 VARIABLE = VariableConfig()
@@ -272,11 +277,31 @@ def find_blocks(
     before = max(int(cfg.before_s // res), 1)
     rise = max(int(math.ceil(cfg.rise_s / res)), 1)
     dip = int(cfg.max_dip_s // res)
+    stop = max(int(cfg.max_stop_s // res), dip)
+    resume = max(int(math.ceil(cfg.resume_s / res)), 1)
     hold = cfg.hold_share * threshold_w
 
     def smooth(k: int) -> float | None:
         vals = [free[j] for j in (k - 1, k, k + 1) if 0 <= j < n and free[j] is not None]
         return statistics.median(vals) if vals else None
+
+    def run_end(i: int, floor: float) -> int:
+        """The bucket after the run from ``i``: while what is left (smoothed)
+        is at least ``floor``. A short dip does not end it, nor a longer
+        stop it comes back from for good."""
+
+        def up(k: int) -> bool:
+            s = smooth(k)
+            return s is not None and s >= floor
+
+        last = i
+        k = i + 1
+        while k < n and k - last <= stop + 1:
+            # after more than a dip, only a run that lasts carries the block on
+            if up(k) and (k - last <= dip + 1 or all(up(m) for m in range(k + 1, min(k + resume, n)))):
+                last = k
+            k += 1
+        return last + 1
 
     out: list[VariableActivation] = []
     i = before
@@ -295,15 +320,8 @@ def find_blocks(
         if max((x for x in top if x is not None), default=-math.inf) < level + threshold_w:
             i += 1
             continue
-        # the run: above the level by ``hold`` (smoothed), short dips allowed
-        last = i
-        k = i + 1
-        while k < n and k - last <= dip + 1:
-            s = smooth(k)
-            if s is not None and s >= level + hold:
-                last = k
-            k += 1
-        j = last + 1  # [i, j) buckets
+        # the run: above the level by ``hold`` (smoothed), dips and short stops allowed
+        j = run_end(i, level + hold)  # [i, j) buckets
         b0, b1 = t0 + i * res, t0 + j * res
         profile = [max((free[k] if free[k] is not None else level) - level, 0.0) for k in range(i, j)]
         mean = sum(profile) / len(profile)

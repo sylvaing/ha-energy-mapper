@@ -30,7 +30,7 @@ sub-meter describe the same load when:
 
 The days on which the sub-meter measured a part of the day only are left
 out (its ``coverage``, in the report's ``config.submeters`` since add-on
-0.38.0; for older reports, a day next to one without the sub-meter counts
+0.40.0; for older reports, a day next to one without the sub-meter counts
 as such when the signature is found on it).
 
 A pair found once **stays** (``previous``) while nothing contradicts it:
@@ -103,7 +103,7 @@ def _coverage(share: float, config: DuplicateConfig) -> str:
 def meters(summaries: Mapping[str, Mapping], config: DuplicateConfig | None = None) -> dict[str, _Meter]:
     """The measured (not estimated) sub-meters of the stored days, with how
     much of each day they measured. A report says it itself since add-on
-    0.38.0 (``config.submeters``); before, a sub-meter measured the day when
+    0.40.0 (``config.submeters``); before, a sub-meter measured the day when
     it drew something (``submeters``) or was a measured device of the Energy
     dashboard that day (``config.tracked``)."""
     config = config or DuplicateConfig()

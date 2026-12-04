@@ -2615,8 +2615,14 @@ threshold, the cold appliances and the small uses:
    resolution a 30 to 70 s ramp is one or two minutes, a 4-minute ramp four.
 3. **Run**: it lasts while what is left, as a median of three minutes, stays at least half
    the threshold above the level before (`hold_share`); a dip of up to 2 minutes
-   (`max_dip_s`) does not end it. The power may do anything meanwhile; the end may be one
-   step, stages or a ramp down. A run that is not kept is passed over as a whole.
+   (`max_dip_s`) does not end it, nor (add-on 0.38.0+, #133) a **stop** of up to 5 minutes
+   (`max_stop_s`) when what is left is then above the level again for 5 minutes at least
+   (`resume_s`): a heat pump stops three or four minutes to defrost or to go from heating to
+   hot water, and each stop used to end the block and start another one, with its own level
+   before and often its own signature. The 5 minutes after the stop keep a kettle switched
+   on after the end of a block from carrying it on. The power may do anything meanwhile; the
+   end may be one step, stages or a ramp down. A run that is not kept is passed over as a
+   whole.
 4. **Kept** when it lasts 15 minutes to 12 hours (`min_s`, `max_s`) and its mean excess is
    at least the step threshold (`mean_share`).
 5. **One use**: a `VariableActivation`, whose `profile` is its excess over the level
@@ -2626,9 +2632,13 @@ threshold, the cold appliances and the small uses:
    wherever a mean power is used (the registry, `Activation.mean_power_w`). The report gives
    it `variable: true`, `level_w` (what was left before it) and `max_w` (its highest minute).
 6. **Signatures** of kind `variable`, band `variable`, id `var-<high level>w`, clustered
-   on the high level within **30 %** (`VariableConfig.power_tol`; `RegistryConfig.variable_tol`
+   on the high level within **50 %** (`VariableConfig.power_tol`; `RegistryConfig.variable_tol`
    in the registry, stored as `variable_tol`, which the `Matcher` uses for this group): a
-   heat pump's blocks modulate, and at 12 % each night would make several signatures. The
+   heat pump's blocks modulate, and at 12 % each night would make several signatures. It was
+   30 % until add-on 0.38.0 (#133): the high level follows the weather and the hot water
+   (0.45 to 2.1 kW over nine days on the installation of the issue), and one heat pump made
+   five signatures in the registry, two at 50 %. The clusters are still centred (the nearest
+   centre within the tolerance), so a range wider than 1 to 2 makes two signatures. The
    registry, the review and the appliances treat them like any other group (an appliance can
    name one, `SOURCE_GROUPS`); the panel calls one "up to 1.3 kW, varying, ~1 h 30, at night".
 
@@ -2643,7 +2653,7 @@ appliance's modulation makes can still be paired into short uses next to its blo
 (`registry.variable_models`: `{id, power_w}`, the rule of the validated cycle templates,
 § 4.9: nothing moves before the user agreed). With any, the blocks are looked for even
 without `variable_blocks` (then only those of a named power, `of_model`: the nearest
-within the 30 % tolerance). A block of a named power **absorbs** the activations within
+within the tolerance of the signatures). A block of a named power **absorbs** the activations within
 it (5 minutes on each side, `absorb_margin_s`) that are simple uses or cycling ones (not a
 recognised cycle, a small use nor a block) and not above 1.25 × the highest of the named
 power and of the block's highest minute (`absorb_share`: a kettle during a heat pump's block
@@ -2675,6 +2685,50 @@ just ended, a load on since before the context) is measured from that level; an 
 steady load of a quarter of an hour or more is a block too, so on an installation without a
 variable appliance the `var-` signatures are cooking sessions and the like, which the review
 lets the user ignore; a block crossing midnight is two.
+
+**Against a heat pump's own sub-meter** (#133, add-on 0.38.0). A contributor's house meter
+replayed day by day as the service does (the registry carried from day to day; the heat pump's
+sub-meters are not declared, they are only the truth): 6 days, 41 runs of the outdoor unit
+(above 150 W, stops under 5 minutes merged, 10 minutes or more), 57.4 kWh with the hot-water
+backup heater. Per day, the blocks' energy that the sub-meter confirms minute by minute (the
+lower of the two) and the blocks' whole energy:
+
+| | Runs found (half covered) | … by one block (80 %) | Blocks | Confirmed / blocks' energy | Registry signatures |
+|---|---|---|---|---|---|
+| add-on 0.37.0 | 36 / 41 | 26 | 60 | 42.3 / 50.9 kWh | 5 |
+| short stops, 50 % | 38 / 41 | 32 | 48 | 43.7 / 53.5 kWh | 2 |
+| the same with `pulse_trains` (§ 4.18), before → after | 37 → 37 | 29 → 33 | 52 → 47 | 43.3 / 50.7 → 44.8 / 52.9 kWh | 5 → 2 |
+| the `var-` signatures named (#16), before → after | 37 → 38 | 29 → 33 | 54 → 47 | 44.7 / 57.4 → 46.0 / 59.9 kWh | 5 → 4 |
+
+A night's run cut by two stops of three minutes (23:10 → 04:31, 4.1 kWh) was three blocks
+of two signatures and is one. On the reference installation (15 days, no heat pump) the same
+change gives 27 blocks before and after, 13.9 kWh in them instead of 11.9 (cooking sessions
+that a pause of three or four minutes cut in two), and the scores of the hidden devices
+through the registry are equal (benchmark with `--variable`, and with `--variable --pulses`).
+
+**What was tried and left out** (same data), so that it is not tried again blind:
+
+- **The low stage.** This heat pump idles at about 280 W, under the step threshold. Seen
+  from the house, that is 120 to 240 W above the level before: around the half threshold
+  that keeps a block alive, so a block ends there. Keeping the block while what is left
+  stays a quarter of the threshold above the level (a margin "from the noise") follows the
+  low stage, and as well every evening whose own load is above the afternoon's: on the
+  reference installation the blocks went from 11.9 to 20.8 kWh, with blocks of five hours
+  that are an evening and no appliance. Nothing in the house curve tells the two apart: a
+  low stage and an evening's base are both flat to a few watts (median absolute deviation
+  of 1 to 18 W for the former, 1 to 25 W for nearly all of the latter). Restricted to a named appliance,
+  or to a low stage the block comes back from by the whole threshold, the blocks grew by 1.4
+  to 3.4 kWh for each kWh of heat pump gained, mostly by joining two runs across a pause and
+  keeping the first one's level through the evening. The low stage is
+  not followed; what would tell it is the appliance's own state (a declared variable load,
+  § 4.3) or its low level learned from clean nights.
+- **A lower mean** to keep a block (¾ of the threshold): one more run found of 41, three
+  more blocks on the reference installation.
+- **A named appliance claiming before the pairing**: the pairs take a hot-water run first
+  (5.6 kWh, 0.8 in blocks), and a named appliance only absorbs them inside a block that
+  exists. Not done here: what a named block absorbs already counts the appliances that run
+  with it (59.9 kWh of blocks for 57.4 measured, 46 of them confirmed), and claiming first
+  would add to it. It needs a way to leave the other appliances' pairs alone first.
 
 ### 4.18 Pulse trains (`pulses.py`, #134)
 
@@ -2942,7 +2996,7 @@ powers that do not compress, is 37 KB a day (3.3 MB over 90 days). A summary kee
 | `signatures` | Daily signatures: `{id, kind, band, power_w, count, duration_s, energy_kwh, hours, on_s, period_s, duty, examples, registry_id}`, and `phases` for kind `multiphase`; a cold appliance (add-on 0.18.0+) is one of kind `cold` with `estimated_kwh`; the long small uses of a known signature (add-on 0.19.0+) make one of kind `small`; the blocks of variable power (add-on 0.25.0+) make some of kind and band `variable`, with `duty` |
 | `quality` | `{samples, steps, submeters, pv_unknown_s, max_gap_s, compute_s}`; `steps` leaves out those the sub-meters' reports made, and `submeters` (add-on 0.16.0+, § 4.12) lists, per sub-meter that measures and has something to say, `{entity_id, name, explained_steps, changes, located, lag_s, lag_min_s, lag_max_s}`; with a PV meter (add-on 0.16.0+, § 4.2) `solar_held` (samples set aside by the solar doubt) and `solar_interval_s` (how long the solar meter takes to tell a change, `null` when not measured); `meters` (add-on 0.17.0+, § 4.2 and 8.11): `{grid: {median_s, p90_s}, solar: {median_s, p90_s} \| null, window_s, noise_w: {no_solar, solar}, visible_w}`, the meters' reporting intervals, the detector's window, the noise of the residual load apart from and during the solar hours, and the smallest step the curve can show; with the noise-adaptive threshold, `low_steps` (the steps kept under the fixed thresholds) |
 | `ground_truth` | Only while an appliance learns from a sensor (add-on 0.11.0+, § 8.6): `[{key, entity_id, runs: [{start, end, energy_kwh, power_w, max_w, kind, duty, on_s?, period_s?, phases?}], covered: [[start, end]], covered_s, energy_kwh}]`; from a connected appliance (0.14.0+) also `mode: "state"`, `program_recorded?`, and per run `source: "state"`, `baseline_w`, `program?`, `counter_kwh?`, `named_phases?` For a small appliance (add-on 0.22.0+, § 4.16), each run also has `house` (`{start, end, plug_w, on_w?, off_w?, on_var?, off_var?, rise_w?, fall_w?}`: what the house curve showed of it), and the entry has `detections` (`[{start, end, power_w, on_w, off_w, how, on, off, reactive_var?}]`) once a template learned from the days before was rehearsed on that day. |
-| `config` | Sensors used: `grid_entity`, `extra_grid_entities`, `grid_export_entity`, `pv_entity`, `extra_pv_entities`, `battery_entity`, `tracked` (`{name, energy_entity, power_entity, role, source_entity}`), `findings`, `submeters` (add-on 0.38.0+, § 8.12: `[{entity_id, name, estimated, coverage}]`, the sub-meters subtracted that day and the share of the day each one had a reading) |
+| `config` | Sensors used: `grid_entity`, `extra_grid_entities`, `grid_export_entity`, `pv_entity`, `extra_pv_entities`, `battery_entity`, `tracked` (`{name, energy_entity, power_entity, role, source_entity}`), `findings`, `submeters` (add-on 0.40.0+, § 8.12: `[{entity_id, name, estimated, coverage}]`, the sub-meters subtracted that day and the share of the day each one had a reading) |
 | `findings` | `{kind, entity_id, detail, params}` (derive findings and tracking gaps); `params` (add-on 0.11.0+) per kind in § 5 *Findings*, `detail` the English fallback |
 
 ## 7. Add-on HTTP API
@@ -2963,7 +3017,7 @@ JSON in and out; request bodies are limited to 64 KB (413 above).
 | `PUT /api/settings` | Replaces the settings: `200 {"settings": <as stored>}`; `400 {"error": "invalid_settings" \| "invalid_json", "message"}` |
 | `GET /api/appliances` | `200 {"appliances": [...]}`: the user's appliances (§ 8.2) |
 | `PUT /api/appliances` | Replaces them: `200 {"appliances": <as stored>}`; `400 {"error": "invalid_appliances" \| "invalid_json", "message"}` |
-| `GET /api/review` | `200 {"criteria": {min_uses, min_days, wait_days, wait_factor}, "now", "counts": {proposed, waiting, ignored, validated, measured (0.38.0+, § 8.12)}, "signatures": [...], "suggest": {computed_at, days, candidates, attribute_candidates, min_score, unrecorded_domains, unrecorded_entities}}`: the registry signatures `proposed` (most weighted energy first), `waiting` and `ignored`, each with its `review_state` (§ 8.3) and, when some entity matches, its `suggestions` (§ 8.4) |
+| `GET /api/review` | `200 {"criteria": {min_uses, min_days, wait_days, wait_factor}, "now", "counts": {proposed, waiting, ignored, validated, measured (0.40.0+, § 8.12)}, "signatures": [...], "suggest": {computed_at, days, candidates, attribute_candidates, min_score, unrecorded_domains, unrecorded_entities}}`: the registry signatures `proposed` (most weighted energy first), `waiting` and `ignored`, each with its `review_state` (§ 8.3) and, when some entity matches, its `suggestions` (§ 8.4) |
 | `POST /api/review` | `{"id", "action": "validate" \| "wait" \| "ignore" \| "restore" \| "reopen" (0.29.0+, back to review, § 8.3), "appliance"?}`: `200 {"signature"}` with its `review_state`; `404 not_found`; `400 invalid_review` (`validate` needs `appliance`) |
 | `POST /api/signatures` | `{"kind", "band", "power_w", "label"}`: the signature of an appliance not seen yet: `200 {"signature", "created"}` (an existing unnamed signature at that power is returned, `created: false`); `409 {"error": "conflict", "message", "id"}` when that signature belongs to another appliance; `400 invalid_signature` |
 | `GET /api/teaching` | `200 {"teachers": [...]}`: per appliance with a teacher, `{key, name, entity_id, since, days, first_day, last_day, uses, energy_kwh, learned, signature: {id, kind, band, power_w, label, in_registry, linked}, conflict: {id, appliance} \| null, evaluation, per_day}` (§ 8.6) A small appliance (add-on 0.22.0+, § 8.6) adds `small`: `{state: learning / ready / unreliable / unseen, template, observed, seen, evaluated_days, evaluation, bar: {min_uses, recall, precision}}`, and its `evaluation` (also `covered`, `inside_kwh`, `outside_kwh`, `inside_ratio`, `outside_ratio`) is that of the rehearsals. |
@@ -3004,8 +3058,8 @@ administrator. Except `status`, `day_stats`, `appliances`, `tracking`, `take_ove
 | `energy_mapper/validate` | `signature_id`, `name`, `entity_id`?, `on_states`? (at most 20) | Creates the appliance (§ 8.3, § 8.4): `{"appliance": {"key", "name", "sources"}}`; admin only |
 | `energy_mapper/merge_signature` | `signature_id`, `appliance` (its key) | Adds the signature as a source of that appliance (§ 8.4): `{"appliance": {"key", "name", "sources"}}`; admin only |
 | `energy_mapper/wait`, `energy_mapper/ignore`, `energy_mapper/restore` | `signature_id` | `POST /api/review`: `{"signature"}`; admin only |
-| `energy_mapper/merge_measured` | `appliance` (its key) | An appliance a real sensor measures while a signature tracks it (§ 8.12, `measured_by` in `energy_mapper/appliances`): one appliance of the two. `{"key", "name", "entity_id", "merged_into"}`; `not_found` when it is not such a duplicate; admin only. Integration 0.31.0+ |
-| `energy_mapper/delete_duplicate` | `appliance` (its key) | The same appliance: its signature is ignored and leaves it, the appliance is removed when it has nothing else. `{"key", "name", "signature_id", "removed"}`; admin only. Integration 0.31.0+ |
+| `energy_mapper/merge_measured` | `appliance` (its key) | An appliance a real sensor measures while a signature tracks it (§ 8.12, `measured_by` in `energy_mapper/appliances`): one appliance of the two. `{"key", "name", "entity_id", "merged_into"}`; `not_found` when it is not such a duplicate; admin only. Integration 0.32.0+ |
+| `energy_mapper/delete_duplicate` | `appliance` (its key) | The same appliance: its signature is ignored and leaves it, the appliance is removed when it has nothing else. `{"key", "name", "signature_id", "removed"}`; admin only. Integration 0.32.0+ |
 | `energy_mapper/back_to_review` | `appliance` (its key), `signature_id`? (needed when it has several signatures) | Un-names that signature and proposes it again (§ 8.3, *Back to review*): `{"signature_id", "key", "name", "removed"}`; `not_found` (no such appliance or signature source); admin only |
 | `energy_mapper/tracking` | – | `{"devices": [{"stat_consumption", "name", "included_in_stat"}], "appliances": [{"key", "statistic_id", "in_dashboard", "taken_over": {"stat_consumption", "name"} \| null, "suggested": [{"stat_consumption", "reason"}], "addable", "added"}]}` (§ 8.5; `addable`/`added` integration 0.21.0+); answered by the integration alone; admin only. Integration 0.8.0+ |
 | `energy_mapper/take_over` | `appliance` (key), `stat_consumption` | Replaces that individual device of the Energy dashboard by the appliance's statistic (§ 8.5): `{"key", "statistic_id", "replaced"}`; admin only |
@@ -4509,7 +4563,7 @@ summaries, the registry, a loader of the full reports, the marks of the night be
 sub-meters each signature's own appliance declares.
 
 1. *The sub-meters* (`meters`): the measured ones (never an estimate), with how much of each
-   day they measured: `FULL`, `PARTIAL` or nothing. A report says it since add-on 0.38.0
+   day they measured: `FULL`, `PARTIAL` or nothing. A report says it since add-on 0.40.0
    (`config.submeters[].coverage`, computed in `service._run_day` with
    `energy_config.covered_s` on the day's histories; full from 90 %, nothing under 10 %).
    Older reports: full when the sub-meter is in the day's `submeters` (it drew something) or

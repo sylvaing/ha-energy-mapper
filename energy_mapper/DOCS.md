@@ -310,12 +310,15 @@ the analysis with a look at what is left unexplained, minute by minute:
 - **A block** starts where what is left rises by at least the step
   threshold above its level of the 10 minutes before, within 5 minutes (one
   step or a ramp), and lasts while it stays at least half the threshold
-  above that level (a dip of up to 2 minutes does not end it). It is kept
-  when it lasts 15 minutes to 12 hours with a mean of at least the
-  threshold above the level.
+  above that level. A dip of up to 2 minutes does not end it, nor (add-on
+  0.38.0+) a stop of up to 5 minutes followed by at least 5 minutes above
+  it again: a heat pump that defrosts, or goes from heating to hot water.
+  It is kept when it lasts 15 minutes to 12 hours with a mean of at least
+  the threshold above the level.
 - **One use**, measured by its energy above the level before it, minute by
   minute; its power is its high level (`power_w`, the 90th percentile) and
-  `duty` its mean over it. Blocks of similar power (30 % apart) make a
+  `duty` its mean over it. Blocks of similar power (50 % apart; 30 % before
+  add-on 0.38.0, which gave a heat pump a signature per weather) make a
   signature of kind `variable` (`var-1300w`, "up to 1.3 kW, varying"),
   proposed for review like the others.
 - **Nothing else changes**: the uses found from the steps are taken out
@@ -541,7 +544,7 @@ Each report is a JSON document with:
   "state"`, `baseline_w`, `program`, `counter_kwh` and `named_phases`
   (`state`, `offset_s`, `duration_s`, `power_w`);
 - `config`: the sensors used, derived from the Energy dashboard; `tracked`
-  gives each device's role that day, and `submeters` (add-on 0.38.0+) the
+  gives each device's role that day, and `submeters` (add-on 0.40.0+) the
   sub-meters subtracted that day with the share of the day each one had a
   reading (`entity_id`, `name`, `estimated`, `coverage`). A device of the Energy dashboard whose
   sensor is unavailable when a past day is analysed (again) is a sub-meter of
@@ -586,7 +589,7 @@ Each signature keeps:
 | `created_at` | When the id was given (unix time). |
 | `expected` | `true` for a signature declared by the user before it is seen ("Kettle, 2000 W"): no use yet; the first cluster of its group within 12 % of its power takes its id and name. |
 | `review` | The user's decision in the review of the panel, when there is one (see [Review](#review)). |
-| `measured_by` | Only when a measured sub-meter measures this signature's appliance (add-on 0.38.0+, see [Measured by a sub-meter](#measured-by-a-sub-meter)): `entity_id`, `name`, `state` (`measured` or `unavailable`), `since` (first day of that state), `found_days`, `measured_days`, `power_w` (the sub-meter's power while it runs, `null` when not known) and `energy_ratio`. |
+| `measured_by` | Only when a measured sub-meter measures this signature's appliance (add-on 0.40.0+, see [Measured by a sub-meter](#measured-by-a-sub-meter)): `entity_id`, `name`, `state` (`measured` or `unavailable`), `since` (first day of that state), `found_days`, `measured_days`, `power_w` (the sub-meter's power while it runs, `null` when not known) and `energy_ratio`. |
 
 The id stays the same from one night to the next as long as the cluster is
 still there: the clusters of the night are matched to the signatures of the
@@ -1166,7 +1169,7 @@ days). Each signature of the registry is in one review state:
 | `ignored` | Never proposed again, until restored. Also a signature validated for an appliance that was deleted since |
 | `validated` | Named (a signature source of an appliance), or validated by linking it to a switch or a power sensor of an appliance that still exists |
 | `immature` | Not seen enough yet |
-| `measured` | A measured sub-meter measures its appliance (add-on 0.38.0+, below): nothing to name, so it is not listed, whatever was decided before except *ignored*. Counted in `counts.measured` |
+| `measured` | A measured sub-meter measures its appliance (add-on 0.40.0+, below): nothing to name, so it is not listed, whatever was decided before except *ignored*. Counted in `counts.measured` |
 
 The decision is stored in the registry signature as `review`
 (`{"state": "waiting", "at", "count", "until_count", "until"}`,
@@ -1225,7 +1228,7 @@ week, or bought after the appliance was recognised): on those days the
 appliance is in the whole-house curve, gets a signature, and you may name
 it. Once the plug measures again, that signature is a duplicate of the plug.
 
-After each night's registry update (add-on 0.38.0+), the add-on compares
+After each night's registry update (add-on 0.40.0+), the add-on compares
 every signature that is not ignored with every measured (not estimated)
 sub-meter over the stored days. They are the same load when:
 
@@ -1262,7 +1265,7 @@ signature.
 
 What it changes: the signature is not proposed in the review while the
 sub-meter measures (`review_state` `measured`), and is proposed again, with
-`measured_by`, when the sub-meter is unavailable; the integration (0.31.0+)
+`measured_by`, when the sub-meter is unavailable; the integration (0.32.0+)
 shows it on the appliance's card with *Merge* and *Delete* and keeps the
 appliance out of the Energy dashboard. The analysis itself does not read it.
 

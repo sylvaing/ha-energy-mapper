@@ -232,7 +232,7 @@ export interface RegistrySignature {
   occurrences?: Occurrence[];
   appliance?: string | null;
   /** the measured sub-meter that measures its appliance (#141, add-on
-   * 0.38.0+): found while that sensor was missing, gone since it measures */
+   * 0.40.0+): found while that sensor was missing, gone since it measures */
   measured_by?: { entity_id: string; name: string; state: string; since: string | null } | null;
 }
 

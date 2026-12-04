@@ -100,7 +100,7 @@ def test_duplicates_from_the_registry() -> None:
     heater = Appliance(HEATER_KEY, "Heater", "s2", (Source(KIND_LOAD, "switch.water_heater"),))
     assert duplicates([kettle, heater], reg()) == {KEY: RECORD}
     assert duplicates([kettle, heater], reg(measured=False)) == {}
-    # an add-on before 0.38.0, or a broken mark
+    # an add-on before 0.40.0, or a broken mark
     broken = reg()
     broken["signatures"][0]["measured_by"] = {"name": "x"}
     assert duplicates([kettle], broken) == {}

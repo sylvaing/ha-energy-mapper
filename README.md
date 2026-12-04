@@ -590,8 +590,8 @@ takes that entry out again, and deleting the appliance raises a Repairs issue th
 to.
 
 **An appliance a plug now measures**
-([#141](https://github.com/sylvaing/ha-energy-mapper/issues/141), add-on 0.38.0+ and
-integration 0.31.0+). When a smart plug is missing for a while (unavailable for a week, or
+([#141](https://github.com/sylvaing/ha-energy-mapper/issues/141), add-on 0.40.0+ and
+integration 0.32.0+). When a smart plug is missing for a while (unavailable for a week, or
 bought after the appliance was recognised), its appliance is in the whole-house curve and
 Energy Mapper finds it; you may have named it. Once the plug measures again there is
 nothing left to estimate, and the appliance is a duplicate of the plug. The add-on sees it
@@ -659,8 +659,9 @@ on/off states come with real-time detection
   the fan and the lamp are not counted, and the live view does not show it.
 - **Variable loads**: with the experimental *blocks of variable power* option (add-on 0.25.0,
   off by default), a block that only shows as unexplained energy (a heat pump's ramp, its
-  modulation, its end in stages) becomes one use; two variable appliances running at once are
-  one block, an unpaired steady load of a quarter of an hour or more becomes a block too, and
+  modulation, its end in stages) becomes one use, a stop of up to 5 minutes (a defrost)
+  included since add-on 0.38.0; a low stage close to the house's own load ends the block, two
+  variable appliances running at once are one block, an unpaired steady load of a quarter of an hour or more becomes a block too, and
   the live view does not show them.
 - The **meter rate** sets the shortest visible use: an appliance must last at least two meter
   readings. When the meter stays silent for a while (no reading for more than three of its
@@ -1414,8 +1415,8 @@ lui mesure (fusionné avec une prise) : il n'y a rien à estimer. *Retirer* enl�
 entrée, et supprimer l'appareil ouvre un problème dans Réparations qui le propose.
 
 **Un appareil qu'une prise mesure désormais**
-([#141](https://github.com/sylvaing/ha-energy-mapper/issues/141), add-on 0.38.0+ et
-intégration 0.31.0+). Quand une prise connectée manque un temps (indisponible une semaine,
+([#141](https://github.com/sylvaing/ha-energy-mapper/issues/141), add-on 0.40.0+ et
+intégration 0.32.0+). Quand une prise connectée manque un temps (indisponible une semaine,
 ou achetée après la reconnaissance de l'appareil), son appareil est dans la courbe de la
 maison et Energy Mapper le trouve ; vous l'avez peut-être nommé. Quand la prise mesure à
 nouveau, il n'y a plus rien à estimer, et l'appareil fait doublon avec la prise. L'add-on
@@ -1486,8 +1487,10 @@ La puissance et l'état de marche en direct viendront avec la détection en temp
   sont pas comptées, et la vue en direct ne la montre pas.
 - **Charges variables** : avec l'option expérimentale *blocs de puissance variable* (add-on
   0.25.0, désactivée par défaut), un bloc qui n'apparaît que comme énergie inexpliquée (la
-  rampe d'une pompe à chaleur, sa modulation, sa fin par paliers) devient un usage ; deux
-  appareils variables en même temps font un seul bloc, une charge constante non appariée d'un
+  rampe d'une pompe à chaleur, sa modulation, sa fin par paliers) devient un usage, arrêt de
+  5 minutes au plus (un dégivrage) compris depuis l'add-on 0.38.0 ; un palier bas proche de la
+  consommation propre de la maison termine le bloc, deux appareils variables en même temps font
+  un seul bloc, une charge constante non appariée d'un
   quart d'heure ou plus devient aussi un bloc, et la vue en direct ne les montre pas.
 - Le **rythme du compteur** fixe l'utilisation la plus courte visible : un appareil doit
   durer au moins deux mesures. Quand le compteur reste silencieux un moment (aucune mesure

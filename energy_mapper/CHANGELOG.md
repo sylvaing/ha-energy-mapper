@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.38.0
+## 0.40.0
 
 - An appliance found in the curve that a real plug or sub-meter measures is
   detected (#141). When a plug is missing for a while (unavailable for a
@@ -23,10 +23,30 @@
 - Reports: `config.submeters` lists the sub-meters used on the day with the
   share of the day each one had a reading (`coverage`), so that a day a plug
   measured only in part is not read as a day it measured.
-- With integration 0.31.0, the appliance's card says "Now measured by …"
+- With integration 0.32.0, the appliance's card says "Now measured by …"
   and offers *Merge with …* or *Delete this duplicate* instead of *Add to
   the Energy dashboard* and *Replace*.
 - The analysis itself is unchanged.
+
+## 0.38.0
+
+- Blocks of variable power (experimental option): a short stop no longer
+  cuts a block (#133). An inverter heat pump stops for three or four minutes
+  to defrost, or between heating and hot water, and runs again: each stop
+  ended the block and started another, so a night's run was three or four
+  uses, each with its own level before and often its own signature. A stop
+  of up to 5 minutes is now part of the block when what follows it lasts at
+  least 5 minutes (a kettle switched on after the end does not carry the
+  block on); a dip of up to 2 minutes is passed as before.
+- The blocks are grouped into signatures on their high level within 50 %
+  instead of 30 %: the high level of a heat pump follows the weather and the
+  hot water, and one appliance made five or six signatures to recognise and
+  name. Existing `var-…` signatures are regrouped at the next analysis.
+- Measured on a contributor's house against the heat pump's own sub-meter
+  (6 days, 41 runs, 57 kWh): 48 blocks instead of 60, 32 runs found as one
+  block instead of 26, two signatures in the registry instead of five, and
+  44 kWh of the heat pump's energy in the blocks instead of 42. Nothing
+  changes without the option.
 
 ## 0.37.0
 

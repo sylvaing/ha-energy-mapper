@@ -41,7 +41,7 @@ export interface ApplianceInfo {
   /** what the analysed days found of its labelled examples (#17), null without any */
   examples_status?: ExamplesStatus | null;
   /** the real sensor that measures it while a signature tracks it (#141,
-   * integration 0.31.0+): a duplicate to merge or delete; null: none */
+   * integration 0.32.0+): a duplicate to merge or delete; null: none */
   measured_by?: MeasuredBy | null;
 }
 

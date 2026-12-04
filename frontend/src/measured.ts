@@ -8,7 +8,7 @@ import type { ApplianceInfo } from "./appliances.ts";
 import type { Translate } from "./i18n.ts";
 
 /** The sensor that measures an appliance tracked by a signature
- * (energy_mapper/appliances, integration 0.31.0+). */
+ * (energy_mapper/appliances, integration 0.32.0+). */
 export interface MeasuredBy {
   /** the signature the sensor measures */
   signature_id: string;
@@ -24,7 +24,7 @@ export interface MeasuredBy {
   target: string | null;
 }
 
-/** The same, on a signature of the registry or of the review (add-on 0.38.0+). */
+/** The same, on a signature of the registry or of the review (add-on 0.40.0+). */
 export type SignatureMeasuredBy = Pick<MeasuredBy, "entity_id" | "name" | "state" | "since">;
 
 /** The line of the card: which sensor measures it, since when. */
