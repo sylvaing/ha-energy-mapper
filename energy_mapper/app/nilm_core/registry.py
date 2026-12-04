@@ -1269,12 +1269,13 @@ def match(registry: Mapping | None, activation: Mapping) -> str | None:
     return Matcher(registry).match(activation)
 
 
-def annotate_report(report: dict, registry: Mapping | None) -> dict:
+def annotate_report(report: dict, registry: Mapping | None, matcher: Matcher | None = None) -> dict:
     """Add ``registry_id`` to the activations, the daily signatures (the
     registry id most of its activations have), the cold appliances (#89:
     the cold signature with the same steps) and the signature parts of the
-    peaks. Modifies and returns ``report``; the daily ids are kept."""
-    m = Matcher(registry)
+    peaks. Modifies and returns ``report``; the daily ids are kept.
+    ``matcher``: the registry's, when the caller annotates many days."""
+    m = matcher or Matcher(registry)
     by_start: dict[float, str | None] = {}
     votes: dict[str, dict[str, int]] = {}
     for a in report.get("activations") or []:

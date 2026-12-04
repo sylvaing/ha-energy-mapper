@@ -53,6 +53,7 @@ from .const import (
     SWITCH_DOMAINS,
     UPDATE_INTERVAL,
 )
+from .duplicates import duplicates as measured_duplicates
 from .live import LiveHub
 from .statistics import (
     async_clear,
@@ -63,6 +64,7 @@ from .statistics import (
 )
 from .statistics import async_merge as async_merge_statistics
 from .takeover import (
+    BLOCKED_DUPLICATE,
     BLOCKED_MEASURED,
     WRAPPING_PLATFORMS,
     TakeoverError,
@@ -210,6 +212,10 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # "examples", "at", "reopen"? (the add-on does not know yet)}; given
         # back when the same signature is validated again
         self.parked: dict[str, dict[str, Any]] = {}
+        # appliance key -> the real sensor that measures it while it is
+        # tracked by a signature (#141, ``duplicates.duplicates``): from the
+        # add-on's registry at each synchronisation
+        self.duplicates: dict[str, dict[str, Any]] = {}
         self._energy_lock = asyncio.Lock()
         # appliance key -> its labelled examples found again by the add-on
         # (GET /api/examples, #17); empty without examples or an older add-on
@@ -241,6 +247,11 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
         self._known = self.appliances_by_subentry()
         self.appliances = {a.key: a for a in self._known.values()}
+        self.duplicates = {
+            k: v
+            for k, v in (data.get("duplicates") or {}).items()
+            if isinstance(v, dict) and v.get("entity_id") and k in self.appliances
+        }
         # the Repairs issues of deleted appliances are not persistent
         keys = {a.key for a in self._known.values()}
         for key in self.takeovers:
@@ -262,6 +273,7 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "takeovers": self.takeovers,
                 "added": self.added,
                 "parked": self.parked,
+                "duplicates": self.duplicates,
             }
         )
 
@@ -757,6 +769,107 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.info("Signature %s: what was kept for its next validation is dropped", sid)
                 self._async_drop_parked(sid)
 
+    # -- duplicates of a real measurement (#141) ---------------------------------
+    def _duplicate(self, key: str) -> dict[str, Any]:
+        record = self.duplicates.get(key)
+        if record is None or self.appliance_of_key(key) is None:
+            raise ReviewError("not_found", f"{key} is not a duplicate of a real measurement")
+        return record
+
+    async def async_merge_measured(self, key: str) -> dict[str, Any]:
+        """The appliance ``key`` is tracked by a signature that a real sensor
+        now measures (:attr:`duplicates`): make one appliance of the two.
+
+        - Another appliance already has the sensor as a source: this one is
+          merged into it (:meth:`async_merge`: its signature becomes a source
+          of that appliance, its hourly history is added to that appliance's
+          statistic, and it is removed).
+        - No appliance has the sensor: it becomes a source of this appliance,
+          which keeps its name, key, statistic and history.
+
+        Either way the sensor counts the appliance and the signature the
+        days the sensor was missing (it is not found while the sensor
+        measures), and the result, measured by a sensor of its own, is no
+        longer offered to the Energy dashboard (#140). Returns ``{"key",
+        "name", "entity_id", "merged_into"}``."""
+        record = self._duplicate(key)
+        source = Source(KIND_SUBMETER, record["entity_id"])
+        current = self.appliances_by_subentry()
+        target_id = next(i for i, a in current.items() if a.key == key)
+        owner_id = next((i for i, a in current.items() if a.has(source) and a.key != key), None)
+        if owner_id is not None:
+            merged = await self.async_merge(owner_id, target_id)
+            if merged.estimated:
+                # its statistic now also has the signature's days to come
+                self._reimport.add(merged.key)
+        else:
+            self.check_teacher_free(source.id)
+            entry = self.config_entry
+            async with self._sync_lock:
+                target = self.appliance(target_id)
+                if target is None:
+                    raise ReviewError("not_found", f"no appliance {key}")
+                merged = replace(target, sources=(*target.sources, source))
+                self.hass.config_entries.async_update_subentry(
+                    entry, appliance_subentries(entry)[target_id], data=merged.subentry_data()
+                )
+        self.duplicates.pop(key, None)
+        await self._async_save()
+        _LOGGER.info("%s merged with the sensor that measures it (%s)", current[target_id].name, source.id)
+        await self._async_push(self.appliances_by_subentry().values())
+        return {
+            "key": merged.key,
+            "name": merged.name,
+            "entity_id": source.id,
+            "merged_into": merged.key if owner_id is not None else None,
+        }
+
+    async def async_delete_duplicate(self, key: str) -> dict[str, Any]:
+        """The appliance ``key`` is tracked by a signature that a real sensor
+        now measures: the sensor is enough. The signature is **ignored**
+        (recorded by the add-on first: never proposed again) and leaves the
+        appliance, which is deleted when it has nothing else (its device,
+        entities and statistic, as for any deleted appliance; the Repairs
+        issues of #13 and #108 follow when it was in the Energy dashboard).
+        Returns ``{"key", "name", "signature_id", "removed"}``."""
+        record = self._duplicate(key)
+        sid = record["signature_id"]
+        try:
+            await self.client.review_decision(sid, "ignore")
+        except EnergyMapperApiError as err:
+            if err.code != "not_found":  # gone from the registry: nothing to ignore
+                raise
+        entry = self.config_entry
+        async with self._sync_lock:
+            target_id, target = self._target(key)
+            rest = tuple(s for s in target.sources if not (s.type == KIND_SIGNATURE and s.id == sid))
+            removed = not rest and target.teacher is None
+            self.duplicates.pop(key, None)
+            if sid in self.parked:
+                self._async_drop_parked(sid)
+            if removed:
+                await self._async_save()
+                self.hass.config_entries.async_remove_subentry(entry, target_id)
+            else:
+                kept = replace(
+                    target,
+                    sources=rest,
+                    examples=tuple(e for e in target.examples if e.get("signature_id") != sid),
+                )
+                if target.estimated:
+                    self._reimport.add(target.key)
+                await self._async_save()
+                self.hass.config_entries.async_update_subentry(
+                    entry, appliance_subentries(entry)[target_id], data=kept.subentry_data()
+                )
+        _LOGGER.info("Signature %s of %s ignored: %s measures it", sid, target.name, record["entity_id"])
+        try:
+            await self._async_push(self.appliances_by_subentry().values())
+            await self.async_update_review()
+        except EnergyMapperError as err:
+            _LOGGER.warning("The add-on is not told yet that %s is gone: %s", target.name, err)
+        return {"key": target.key, "name": target.name, "signature_id": sid, "removed": removed}
+
     # -- labelled examples (#17) -------------------------------------------------
     async def async_update_appliance(self, key: str, change: Callable[[Appliance], Appliance]) -> Appliance:
         """Change one appliance (its subentry) and push the appliances."""
@@ -1116,14 +1229,16 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             todo.extend(e for e in (source_of[entity_id], wrapped_of[entity_id]) if e)
         return source_of, device_of, platform_of, wrapped_of
 
-    @staticmethod
-    def dashboard_blocker(appliance: Appliance) -> str | None:
+    def dashboard_blocker(self, appliance: Appliance) -> str | None:
         """Why the appliance may neither be added to the Energy dashboard nor
-        replace one of its devices (:data:`BLOCKED_MEASURED`: a real sensor
-        of its own measures it, #140), or None. The duplicates of a real
-        measurement (#141) will add their own reason here."""
+        replace one of its devices, or None: a real sensor of its own
+        measures it (:data:`BLOCKED_MEASURED`, #140), or a real sensor
+        measures the appliance its signature found while that sensor was
+        missing (:data:`BLOCKED_DUPLICATE`, #141): it would be counted twice."""
         if appliance.measured:
             return BLOCKED_MEASURED
+        if appliance.key in self.duplicates:
+            return BLOCKED_DUPLICATE
         return None
 
     def _names(self, devices: Iterable[dict[str, Any]]) -> dict[str, str]:
@@ -1156,7 +1271,9 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         not in the dashboard, and no device is probably it, which would be
         counted twice) and whether the panel added it (``added``).
         ``blocked``: why it may neither be added nor replace a device
-        (``measured``: a real sensor of its own measures it), else null."""
+        (``measured``: a real sensor of its own measures it; ``duplicate``:
+        a real sensor measures the appliance its signature found, #141),
+        else null."""
         manager, devices, estimates = await self._async_dashboard()
         candidates = pickable(devices, estimates)
         appliances = [a for a in self.appliances_by_subentry().values() if a.estimated]
@@ -1215,6 +1332,11 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if blocked == BLOCKED_MEASURED:
             raise TakeoverError(
                 blocked, f"{appliance.name} is measured by a sensor of its own: nothing to estimate"
+            )
+        if blocked == BLOCKED_DUPLICATE:
+            sensor = self.duplicates[appliance.key]["name"]
+            raise TakeoverError(
+                blocked, f"{appliance.name} is measured by {sensor}: it would be counted twice"
             )
         if blocked is not None:
             raise TakeoverError(blocked, f"{appliance.name} cannot be tracked in the Energy dashboard")
@@ -1544,6 +1666,8 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._known = self.appliances_by_subentry()
         current = {a.key: a for a in self._known.values()}
         self.appliances = current
+        # the appliances a real sensor measures (#141)
+        self.duplicates = measured_duplicates(current.values(), registry)
 
         stored_ids = await async_statistic_ids(self.hass)
         new = {k for k, a in current.items() if a.estimated and a.statistic_id not in stored_ids}

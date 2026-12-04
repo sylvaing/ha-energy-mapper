@@ -20,6 +20,12 @@ A signature of the registry is in one of these review states:
   a signature the user sent **back to review** (#128, the ``reopen``
   decision: it was named by mistake), whatever its number of uses, until
   another decision;
+- ``measured``: a real sub-meter measures its appliance (#141, the
+  ``measured_by`` the nightly run gives it, ``duplicates.py``): there is
+  nothing to name, so it is not proposed, whatever was decided before
+  except ignoring it. When the sub-meter stops measuring (``measured_by``
+  says ``unavailable``) the signature is found again and follows the
+  ordinary rules, ``measured_by`` telling the panel since when;
 - ``immature``: not seen enough yet.
 
 The decision is stored in the registry signature as ``review``:
@@ -78,6 +84,8 @@ def state(sig: Mapping, now: float, criteria: Criteria, appliances: Iterable[str
         return "validated" if review.get("appliance") in set(appliances) else "ignored"
     if decided == "ignored":
         return "ignored"
+    if (sig.get("measured_by") or {}).get("state") == "measured":
+        return "measured"  # a sub-meter measures it (#141): nothing to name
     if decided == "proposed":
         return "proposed"  # sent back to review (#128), mature or not
     if decided == "waiting":
@@ -133,5 +141,7 @@ def listing(registry: Mapping | None, now: float, criteria: Criteria, appliances
             -(s.get("weight") or 0),
         )
     )
-    counts = {name: sum(1 for s in sigs if s["review_state"] == name) for name in (*LISTED, "validated")}
+    counts = {
+        name: sum(1 for s in sigs if s["review_state"] == name) for name in (*LISTED, "validated", "measured")
+    }
     return {"criteria": criteria.as_dict(), "now": now, "counts": counts, "signatures": listed}

@@ -65,6 +65,8 @@ def async_register_commands(hass: HomeAssistant) -> None:
         ws_validate,
         ws_merge_signature,
         ws_back_to_review,
+        ws_merge_measured,
+        ws_delete_duplicate,
         ws_wait,
         ws_ignore,
         ws_restore,
@@ -285,6 +287,9 @@ def ws_appliances(
                     # labelled examples (#17), and what the analysed days found of them
                     "examples": [dict(e) for e in a.examples],
                     "examples_status": coordinator.examples_status.get(a.key),
+                    # the real sensor that measures it while a signature
+                    # tracks it (#141): a duplicate to merge or delete
+                    "measured_by": coordinator.duplicates.get(a.key),
                 }
                 for a in appliances
             ],
@@ -305,6 +310,7 @@ async def ws_settings(
 # review of the signatures (#10): administrators only
 # ---------------------------------------------------------------------------
 SIGNATURE_ID = vol.All(str, vol.Length(min=1, max=64))
+APPLIANCE_KEY = vol.All(str, vol.Length(min=1, max=200))
 
 
 async def _review(
@@ -441,6 +447,40 @@ async def ws_back_to_review(
     )
 
 
+@websocket_api.websocket_command(
+    {vol.Required("type"): "energy_mapper/merge_measured", vol.Required("appliance"): APPLIANCE_KEY}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_merge_measured(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """An appliance tracked by a signature that a real sensor now measures
+    (#141, ``measured_by`` in ``energy_mapper/appliances``): one appliance
+    of the two, the sensor as a source, the signature for the days without
+    it. ``{"key", "name", "entity_id", "merged_into"}``; ``not_found`` when
+    the appliance is not such a duplicate."""
+    await _review(
+        hass, connection, msg, lambda coordinator: coordinator.async_merge_measured(msg["appliance"])
+    )
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "energy_mapper/delete_duplicate", vol.Required("appliance"): APPLIANCE_KEY}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_delete_duplicate(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """An appliance tracked by a signature that a real sensor now measures
+    (#141): the signature is ignored and leaves the appliance, deleted when
+    it has nothing else. ``{"key", "name", "signature_id", "removed"}``."""
+    await _review(
+        hass, connection, msg, lambda coordinator: coordinator.async_delete_duplicate(msg["appliance"])
+    )
+
+
 def _decision(action: str):
     @websocket_api.websocket_command(
         {vol.Required("type"): f"energy_mapper/{action}", vol.Required("signature_id"): SIGNATURE_ID}
@@ -472,7 +512,6 @@ ws_restore = _decision("restore")
 # ---------------------------------------------------------------------------
 # take over tracking in the Energy dashboard (#13): administrators only
 # ---------------------------------------------------------------------------
-APPLIANCE_KEY = vol.All(str, vol.Length(min=1, max=200))
 
 
 async def _energy(

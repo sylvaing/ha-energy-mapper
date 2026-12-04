@@ -12,9 +12,13 @@ from dataclasses import dataclass, field, replace
 import selftest
 from appliances import analysis_options, apply_to_registry, examples_of, teacher_entities, teachers
 from const import VERSION
+from duplicates import apply as apply_measured
+from duplicates import detect as detect_measured
+from duplicates import forget_own, own_meters
 from energy_config import (
     DerivedConfig,
     constant_power,
+    covered_s,
     derive,
     flat_power_sensors,
     slow_solar_meter,
@@ -283,8 +287,12 @@ class Analyzer:
             self.store.save_appliances(appliances)
             self.appliances = appliances
             registry = self.store.load_registry()
-            if registry is not None and apply_to_registry(registry, appliances, self.clock()):
-                self.store.save_registry(registry)
+            if registry is not None:
+                changed = apply_to_registry(registry, appliances, self.clock())
+                # a signature merged with the sub-meter that measures it (#141)
+                changed = forget_own(registry, appliances) or changed
+                if changed:
+                    self.store.save_registry(registry)
         _LOGGER.info("appliances updated: %d", len(appliances))
 
     def expect_signature(self, kind: str, band: str, power_w: float, label: str) -> tuple[dict, bool]:
@@ -591,7 +599,23 @@ class Analyzer:
                 "addon_version": VERSION,
                 # how long after the day the cycles could read (#131)
                 "ahead_s": round(until - end),
-                "config": ctx.derived.to_dict(),
+                "config": {
+                    **ctx.derived.to_dict(),
+                    # how much of the day each sub-meter measured (#141)
+                    "submeters": [
+                        {
+                            "entity_id": m.entity_id,
+                            "name": m.name,
+                            "estimated": bool(m.estimated),
+                            "coverage": round(
+                                covered_s(histories.get(m.entity_id) or [], start, end)
+                                / max(end - start, 1.0),
+                                3,
+                            ),
+                        }
+                        for m in cfg.submeters
+                    ],
+                },
                 "findings": [f.to_dict() for f in findings],
             }
         )
@@ -1042,6 +1066,7 @@ class Analyzer:
                         sig.pop("review", None)
             # the appliances may have changed during the update
             apply_to_registry(registry, self.appliances, now)
+            self._mark_measured(registry, stored, summaries)
             self.store.save_registry(registry)
         self.store.set_state(last_maintenance=today.isoformat())
         _LOGGER.info(
@@ -1054,6 +1079,28 @@ class Analyzer:
             len(removed["summaries"]),
         )
         return {"registry": registry, "removed": removed}
+
+    def _mark_measured(self, registry: dict, stored: dict | None, summaries: dict) -> None:
+        """The signatures a real sub-meter measures (#141, ``duplicates.py``):
+        ``measured_by`` in the registry. A failure only costs that mark."""
+        t0 = time.perf_counter()
+        previous = {
+            s["id"]: s["measured_by"]
+            for s in (stored or {}).get("signatures") or []
+            if s.get("id") and isinstance(s.get("measured_by"), dict)
+        }
+        try:
+            result = detect_measured(
+                summaries, registry, self.store.load, previous, own_meters(self.appliances)
+            )
+        except Exception:
+            _LOGGER.exception("detection of the signatures a sub-meter measures failed")
+            result = previous
+        apply_measured(registry, result)
+        for sid, entry in result.items():
+            if previous.get(sid, {}).get("entity_id") != entry["entity_id"]:
+                _LOGGER.info("signature %s is measured by %s (%s)", sid, entry["entity_id"], entry["state"])
+        _LOGGER.debug("signatures a sub-meter measures: %d in %.2f s", len(result), time.perf_counter() - t0)
 
     def _maintain_safely(self) -> None:
         """Maintenance after an analysis: its failure must not lose the reports."""

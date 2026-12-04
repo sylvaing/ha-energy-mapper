@@ -40,9 +40,11 @@ ESTIMATING_PLATFORMS = frozenset({"powercalc"})
 # integrations whose energy sensor only accumulates another sensor (its
 # ``source`` attribute): an estimate when what it accumulates is one
 WRAPPING_PLATFORMS = frozenset({"integration", "utility_meter"})
-# why an appliance may neither be added nor replace a device (#140; the
-# duplicates of #141 will add their own reason)
+# why an appliance may neither be added nor replace a device (#140, #141)
 BLOCKED_MEASURED = "measured"  # a real sensor of its own measures it: nothing to estimate
+# a real sensor of the dashboard or of the settings measures it (#141): its
+# signature duplicates that measurement
+BLOCKED_DUPLICATE = "duplicate"
 
 
 class TakeoverError(Exception):

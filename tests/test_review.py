@@ -128,7 +128,9 @@ class StateTests(unittest.TestCase):
                 ("c", "ignored"),
             ],
         )
-        self.assertEqual(got["counts"], {"proposed": 2, "waiting": 1, "ignored": 1, "validated": 1})
+        self.assertEqual(
+            got["counts"], {"proposed": 2, "waiting": 1, "ignored": 1, "validated": 1, "measured": 0}
+        )
         self.assertEqual(got["criteria"]["min_uses"], 5)
         self.assertEqual(listing(None, 0, C, ())["signatures"], [])
 
