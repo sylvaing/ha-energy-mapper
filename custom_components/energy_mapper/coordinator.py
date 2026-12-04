@@ -63,10 +63,14 @@ from .statistics import (
 )
 from .statistics import async_merge as async_merge_statistics
 from .takeover import (
+    BLOCKED_MEASURED,
+    WRAPPING_PLATFORMS,
     TakeoverError,
     add,
     in_dashboard,
+    is_estimate,
     label,
+    others,
     pickable,
     remove,
     restore,
@@ -1013,6 +1017,13 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         s.id == entity_id for s in other.sources
                     ):
                         raise ReviewError("already_linked", f"{entity_id} is already linked to {other.name}")
+                own = {s.id for s in target.sources if s.type == KIND_SUBMETER}
+                if not teacher.is_state and (target.relays or (own and entity_id not in own)):
+                    # its relay or its own sensor already measures it (#140);
+                    # its own plug may teach it, to be unplugged afterwards (#14)
+                    raise ReviewError(
+                        "measured", f"{target.name} is already measured: another plug teaches it nothing"
+                    )
                 taught = replace(target, teacher=teacher)
                 self.hass.config_entries.async_update_subentry(
                     entry, appliance_subentries(entry)[target_id], data=taught.subentry_data()
@@ -1076,11 +1087,17 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         return await async_get_manager(self.hass)
 
-    def _entity_maps(self, entity_ids: Iterable[str]) -> tuple[dict[str, str | None], dict[str, str | None]]:
-        """(source_entity, device id) of these entities and of their sources."""
+    def _entity_maps(
+        self, entity_ids: Iterable[str]
+    ) -> tuple[dict[str, str | None], dict[str, str | None], dict[str, str | None], dict[str, str | None]]:
+        """(source_entity, device id, integration, accumulated sensor) of
+        these entities and of the entities they are estimated from or
+        accumulate (#140: the ``source`` of a Riemann sum or utility meter)."""
         ent_reg = er.async_get(self.hass)
         source_of: dict[str, str | None] = {}
         device_of: dict[str, str | None] = {}
+        platform_of: dict[str, str | None] = {}
+        wrapped_of: dict[str, str | None] = {}
         todo = list(entity_ids)
         while todo:
             entity_id = todo.pop()
@@ -1088,12 +1105,26 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 continue
             entity = ent_reg.async_get(entity_id)
             device_of[entity_id] = entity.device_id if entity else None
+            platform_of[entity_id] = entity.platform if entity else None
             state = self.hass.states.get(entity_id)
             source = state.attributes.get("source_entity") if state else None
             source_of[entity_id] = source if isinstance(source, str) else None
-            if source_of[entity_id]:
-                todo.append(source_of[entity_id])
-        return source_of, device_of
+            wrapped = state.attributes.get("source") if state else None
+            wrapped_of[entity_id] = (
+                wrapped if isinstance(wrapped, str) and platform_of[entity_id] in WRAPPING_PLATFORMS else None
+            )
+            todo.extend(e for e in (source_of[entity_id], wrapped_of[entity_id]) if e)
+        return source_of, device_of, platform_of, wrapped_of
+
+    @staticmethod
+    def dashboard_blocker(appliance: Appliance) -> str | None:
+        """Why the appliance may neither be added to the Energy dashboard nor
+        replace one of its devices (:data:`BLOCKED_MEASURED`: a real sensor
+        of its own measures it, #140), or None. The duplicates of a real
+        measurement (#141) will add their own reason here."""
+        if appliance.measured:
+            return BLOCKED_MEASURED
+        return None
 
     def _names(self, devices: Iterable[dict[str, Any]]) -> dict[str, str]:
         out: dict[str, str] = {}
@@ -1104,20 +1135,33 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 out[stat] = state.name
         return out
 
-    async def async_tracking(self) -> dict[str, Any]:
-        """For the panel: the individual devices of the Energy dashboard that
-        an appliance may take over, and for each appliance with a statistic
-        of its own whether that statistic is in the dashboard, which device
-        it took over, and the devices that are probably it; whether it can
-        be added as a new device (``addable``, #108: its statistic is
-        imported, not in the dashboard, and no device is probably it, which
-        would be counted twice) and whether the panel added it (``added``)."""
+    async def _async_dashboard(self) -> tuple[Any, list[dict[str, Any]], set[str]]:
+        """The energy manager, its individual devices and the statistics of
+        those that are estimates (the only ones an appliance may replace,
+        #140)."""
         manager = await self._async_energy_manager()
         devices = [dict(d) for d in (manager.data or {}).get("device_consumption") or []]
-        candidates = pickable(devices)
+        stats = [d["stat_consumption"] for d in others(devices)]
+        source_of, _, platform_of, wrapped_of = self._entity_maps(stats)
+        estimates = {stat for stat in stats if is_estimate(stat, source_of, platform_of, wrapped_of)}
+        return manager, devices, estimates
+
+    async def async_tracking(self) -> dict[str, Any]:
+        """For the panel: the individual devices of the Energy dashboard
+        (``estimate``: the only ones an appliance may replace, never a real
+        measurement, #140), and for each appliance with a statistic of its
+        own whether that statistic is in the dashboard, which device it took
+        over, and the estimates that are probably it; whether it can be
+        added as a new device (``addable``, #108: its statistic is imported,
+        not in the dashboard, and no device is probably it, which would be
+        counted twice) and whether the panel added it (``added``).
+        ``blocked``: why it may neither be added nor replace a device
+        (``measured``: a real sensor of its own measures it), else null."""
+        manager, devices, estimates = await self._async_dashboard()
+        candidates = pickable(devices, estimates)
         appliances = [a for a in self.appliances_by_subentry().values() if a.estimated]
         relays = {a.key: [s.id for s in a.sources if s.type == KIND_LOAD] for a in appliances}
-        source_of, device_of = self._entity_maps(
+        source_of, device_of, _, _ = self._entity_maps(
             [*(d["stat_consumption"] for d in candidates), *(r for rs in relays.values() for r in rs)]
         )
         names = self._names(devices)
@@ -1126,8 +1170,10 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for a in sorted(appliances, key=lambda a: (a.name.casefold(), a.key)):
             tracked = in_dashboard(devices, a.statistic_id)
             record = self.takeovers.get(a.key)
+            blocked = self.dashboard_blocker(a)
             suggested = []
-            if not tracked:
+            free = not tracked and blocked is None
+            if free:
                 for d in candidates:
                     reason = suggestion(d, relays[a.key], source_of, device_of)
                     if reason:
@@ -1146,8 +1192,9 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         else None
                     ),
                     "suggested": suggested,
-                    "addable": not tracked and not suggested and a.statistic_id in imported,
+                    "addable": free and not suggested and a.statistic_id in imported,
                     "added": bool(tracked and a.key in self.added),
+                    "blocked": blocked,
                 }
             )
         return {
@@ -1156,11 +1203,21 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "stat_consumption": d["stat_consumption"],
                     "name": label(d, names),
                     "included_in_stat": d.get("included_in_stat"),
+                    "estimate": d["stat_consumption"] in estimates,
                 }
-                for d in candidates
+                for d in others(devices)
             ],
             "appliances": out,
         }
+
+    def _check_dashboard_blocker(self, appliance: Appliance) -> None:
+        blocked = self.dashboard_blocker(appliance)
+        if blocked == BLOCKED_MEASURED:
+            raise TakeoverError(
+                blocked, f"{appliance.name} is measured by a sensor of its own: nothing to estimate"
+            )
+        if blocked is not None:
+            raise TakeoverError(blocked, f"{appliance.name} cannot be tracked in the Energy dashboard")
 
     async def async_take_over(self, key: str, stat_consumption: str) -> dict[str, Any]:
         """Replace the Energy dashboard device ``stat_consumption`` by the
@@ -1173,11 +1230,12 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 raise TakeoverError("not_found", f"no appliance {key}")
             if not appliance.estimated:
                 raise TakeoverError("no_statistic", f"{appliance.name} has no statistic of its own")
+            self._check_dashboard_blocker(appliance)
             if appliance.statistic_id not in await async_statistic_ids(self.hass):
                 raise TakeoverError("no_statistic", f"{appliance.name}: no hourly energy imported yet")
-            manager = await self._async_energy_manager()
-            devices = list((manager.data or {}).get("device_consumption") or [])
-            new_devices, record = take_over(devices, stat_consumption, appliance.statistic_id)
+            manager, devices, estimates = await self._async_dashboard()
+            # never a real measurement (#140): only an estimate is replaced
+            new_devices, record = take_over(devices, stat_consumption, appliance.statistic_id, estimates)
             record.update(name=appliance.name, at=dt.datetime.now(dt.UTC).isoformat())
             await manager.async_update({"device_consumption": new_devices})
             self.takeovers[key] = record
@@ -1217,6 +1275,7 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 raise TakeoverError("not_found", f"no appliance {key}")
             if not appliance.estimated:
                 raise TakeoverError("no_statistic", f"{appliance.name} has no statistic of its own")
+            self._check_dashboard_blocker(appliance)
             if appliance.statistic_id not in await async_statistic_ids(self.hass):
                 raise TakeoverError("no_statistic", f"{appliance.name}: no hourly energy imported yet")
             manager = await self._async_energy_manager()

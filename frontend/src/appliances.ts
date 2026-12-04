@@ -5,6 +5,7 @@
 import { addDays, dayOf, startOfDay } from "./format.ts";
 import type { UsageRow } from "./data.ts";
 import type { ExamplesStatus } from "./examples.ts";
+import type { StringKey, Translate } from "./i18n.ts";
 import type { Registry, Report } from "./types.ts";
 
 /** One source of an appliance (energy_mapper/appliances). */
@@ -45,22 +46,72 @@ export interface ApplianceListing {
   appliances: ApplianceInfo[];
 }
 
-/** How an appliance is tracked: recognised in the curve, a switch whose
- * on-time gives its energy, a power sensor that measures it. */
-export type Tracking = "curve" | "switch" | "sensor";
+/** How an appliance is tracked: recognised in the curve, a relay whose
+ * switching gives its energy, an operation state (a connected appliance's
+ * running state, #79) measured over each run, a power sensor that measures it. */
+export type Tracking = "curve" | "switch" | "state" | "sensor";
 
-const TRACKING: Record<string, Tracking> = { signature: "curve", switched_load: "switch", submeter: "sensor" };
-
-/** The ways an appliance is tracked, one each, in a stable order (several:
- * merged sources). */
-export function trackingOf(appliance: Pick<ApplianceInfo, "sources">): Tracking[] {
-  const kinds = new Set(appliance.sources.map((s) => TRACKING[s.type]).filter(Boolean));
-  return (["curve", "switch", "sensor"] as const).filter((k) => kinds.has(k));
+/** A switched load driven by an operation state (a sensor) rather than a
+ * relay (the integration's ``Source.is_state``). */
+export function isStateSource(s: ApplianceSource): boolean {
+  return s.type === "switched_load" && Boolean(s.entity_id?.startsWith("sensor."));
 }
 
-/** Whether its energy is estimated (curve, switch) rather than measured. */
+function kindOf(s: ApplianceSource): Tracking | null {
+  if (s.type === "signature") return "curve";
+  if (s.type === "switched_load") return isStateSource(s) ? "state" : "switch";
+  if (s.type === "submeter") return "sensor";
+  return null;
+}
+
+const ORDER: readonly Tracking[] = ["curve", "switch", "state", "sensor"];
+
+/** The ways an appliance is tracked, one each, in a stable order (several:
+ * merged sources). The power sensor that teaches it (#14) is not one: it is
+ * there only while it teaches. */
+export function trackingOf(appliance: Pick<ApplianceInfo, "sources"> & Partial<Pick<ApplianceInfo, "teacher">>): Tracking[] {
+  const teacher = appliance.teacher && appliance.teacher.mode !== "state" ? appliance.teacher.entity_id : null;
+  const kinds = new Set(
+    appliance.sources.filter((s) => !(s.type === "submeter" && s.entity_id === teacher)).map(kindOf),
+  );
+  return ORDER.filter((k) => kinds.has(k));
+}
+
+/** Whether its energy is estimated (curve, switch, state) rather than
+ * measured by its own sensor: it has a statistic of its own. */
 export function isEstimated(appliance: Pick<ApplianceInfo, "sources">): boolean {
-  return trackingOf(appliance).some((k) => k !== "sensor");
+  return appliance.sources.some((s) => {
+    const k = kindOf(s);
+    return k !== null && k !== "sensor";
+  });
+}
+
+/** The description line of a card (#140): how it is tracked and whether its
+ * energy is measured or estimated, in words that say what it is:
+ * "Recognised in the curve · estimated", "Switch · measured", "Running state
+ * · measured over each run", "Measured by its sensor", "Being taught by a
+ * plug"; merged sources are listed ("Merged: switch + recognised in the
+ * curve · estimated"). */
+export function trackingText(
+  tracking: Tracking[],
+  teacher: "power" | "state" | null,
+  t: Translate,
+  language?: string,
+): string {
+  const taught = teacher ? t(teacher === "state" ? "tracked_teaching_state" : "tracked_teaching_power") : "";
+  let how = "";
+  if (tracking.length === 1) {
+    how = {
+      curve: `${t("tracked_curve")} · ${t("tracked_estimated")}`,
+      switch: `${t("tracked_switch")} · ${t("tracked_measured")}`,
+      state: `${t("tracked_state")} · ${t("tracked_measured_runs")}`,
+      sensor: t("tracked_sensor_alone"),
+    }[tracking[0]];
+  } else if (tracking.length > 1) {
+    const list = tracking.map((k) => t(`tracked_${k}` as StringKey).toLocaleLowerCase(language)).join(" + ");
+    how = `${t("tracked_merged", { list })} · ${tracking.includes("curve") ? t("tracked_estimated") : t("tracked_measured")}`;
+  }
+  return [taught, how].filter(Boolean).join(" · ");
 }
 
 /** Ids of the chart series of the day that belong to the appliance: its
@@ -178,6 +229,8 @@ export interface ApplianceCard {
   subentry_id: string | null;
   tracking: Tracking[];
   estimated: boolean;
+  /** what teaches it (#14, #79), null when nothing does */
+  teacher: "power" | "state" | null;
   /** energy of the period, null when unknown */
   energy_kwh: number | null;
   /** runs of the day (period "day" only), null when unknown */
@@ -237,6 +290,7 @@ export function applianceCards(appliances: ApplianceInfo[], input: CardInputs): 
       subentry_id: a.subentry_id,
       tracking: trackingOf(a),
       estimated: isEstimated(a),
+      teacher: a.teacher ? (a.teacher.mode === "state" ? "state" : "power") : null,
       energy_kwh: energy,
       runs,
       used_days: usedDays,

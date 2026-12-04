@@ -4,6 +4,7 @@ Undo, and the Repairs issue of a deleted appliance."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -17,13 +18,17 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant_custom_component.typing import ClientSessionGenerator, WebSocketGenerator
 
+from custom_components.energy_mapper.appliances import KIND_SUBMETER, Source
 from custom_components.energy_mapper.const import DOMAIN
 from custom_components.energy_mapper.coordinator import ISSUE_ADDED_PREFIX, ISSUE_TAKEOVER_PREFIX
 from custom_components.energy_mapper.takeover import (
+    BLOCKED_MEASURED,
     REASON_DEVICE,
     REASON_ESTIMATE,
     TakeoverError,
     add,
+    is_estimate,
+    others,
     pickable,
     remove,
     restore,
@@ -80,11 +85,54 @@ def test_take_over_refusals() -> None:
     with pytest.raises(TakeoverError) as err:
         take_over([*devices, {"stat_consumption": KETTLE}], KETTLE, HEATER)
     assert err.value.code == "invalid_format"
-    assert [d["stat_consumption"] for d in pickable([*devices, {"stat_consumption": KETTLE}])] == [
-        FRIDGE,
-        ESTIMATE,
-        LAMP,
-    ]
+    mixed = [*devices, {"stat_consumption": KETTLE}]
+    assert [d["stat_consumption"] for d in others(mixed)] == [FRIDGE, ESTIMATE, LAMP]
+    # only an estimate may be replaced, never a real measurement nor one of ours (#140)
+    assert [d["stat_consumption"] for d in pickable(mixed, {ESTIMATE, KETTLE})] == [ESTIMATE]
+    with pytest.raises(TakeoverError) as err:
+        take_over(devices, FRIDGE, HEATER, {ESTIMATE})
+    assert err.value.code == BLOCKED_MEASURED
+    assert take_over(devices, ESTIMATE, HEATER, {ESTIMATE})[1]["replaced"] == devices[1]
+
+
+def test_is_estimate() -> None:
+    """Estimated: a source_entity, an estimating integration, or a Riemann sum
+    / utility meter of one. Anything else is a real measurement (#140)."""
+    source_of = {ESTIMATE: "switch.water_heater"}
+    platform_of = {
+        ESTIMATE: "powercalc",
+        "sensor.lamp_fixed_energy": "powercalc",
+        FRIDGE: "shelly",
+        "sensor.clamp_energy": "integration",
+        "sensor.est_power_energy": "integration",
+        "sensor.est_monthly": "utility_meter",
+        "sensor.est_power": "powercalc",
+        "sensor.template_energy": "template",
+        "sensor.clamp_power": "mqtt",
+        "sensor.loop_a": "integration",
+        "sensor.loop_b": "integration",
+    }
+    wrapped_of = {
+        "sensor.clamp_energy": "sensor.clamp_power",
+        "sensor.est_power_energy": "sensor.est_power",
+        "sensor.est_monthly": "sensor.est_power_energy",
+        "sensor.loop_a": "sensor.loop_b",
+        "sensor.loop_b": "sensor.loop_a",
+    }
+
+    def estimate(entity_id: str | None) -> bool:
+        return is_estimate(entity_id, source_of, platform_of, wrapped_of)
+
+    assert estimate(ESTIMATE)
+    assert estimate("sensor.lamp_fixed_energy")
+    assert estimate("sensor.est_power_energy")
+    assert estimate("sensor.est_monthly")
+    assert not estimate(FRIDGE)  # a smart plug
+    assert not estimate("sensor.clamp_energy")  # the Riemann sum of a CT clamp
+    assert not estimate("sensor.template_energy")
+    assert not estimate("sensor.unknown_energy")
+    assert not estimate("sensor.loop_a")
+    assert not estimate(None)
 
 
 def test_restore_never_leaves_both() -> None:
@@ -179,14 +227,14 @@ async def test_take_over_and_undo(
     manager = await _prepare(hass, aioclient_mock, entry)
     client = await hass_ws_client(hass)
 
-    # the estimate of the heater's relay is suggested; any other device can be picked
+    # the estimate of the heater's relay is suggested; only an estimate can be replaced
     answer = await _call(client, type="energy_mapper/tracking")
     assert answer["success"], answer
     result = answer["result"]
     assert result["devices"] == [
-        {"stat_consumption": FRIDGE, "name": "Fridge", "included_in_stat": None},
-        {"stat_consumption": ESTIMATE, "name": "Boiler", "included_in_stat": None},
-        {"stat_consumption": LAMP, "name": "Lamp", "included_in_stat": ESTIMATE},
+        {"stat_consumption": FRIDGE, "name": "Fridge", "included_in_stat": None, "estimate": False},
+        {"stat_consumption": ESTIMATE, "name": "Boiler", "included_in_stat": None, "estimate": True},
+        {"stat_consumption": LAMP, "name": "Lamp", "included_in_stat": ESTIMATE, "estimate": False},
     ]
     by_key = {a["key"]: a for a in result["appliances"]}
     heater = by_key["load:switch.water_heater"]
@@ -198,8 +246,16 @@ async def test_take_over_and_undo(
         "suggested": [{"stat_consumption": ESTIMATE, "reason": REASON_ESTIMATE}],
         "addable": False,
         "added": False,
+        "blocked": None,
     }
     assert by_key["signature:short-2000w"]["suggested"] == []
+
+    # a real measurement (the fridge's plug) is never replaced (#140)
+    answer = await _call(
+        client, type="energy_mapper/take_over", appliance="load:switch.water_heater", stat_consumption=FRIDGE
+    )
+    assert answer["error"]["code"] == BLOCKED_MEASURED
+    assert manager.data["device_consumption"] == prefs_devices()
 
     # take over: one update, in place, nothing else touched
     answer = await _call(
@@ -274,11 +330,16 @@ async def test_suggested_by_device(
     aioclient_mock: AiohttpClientMocker,
     entry: MockConfigEntry,
 ) -> None:
-    """An energy sensor of the relay's own device (a smart plug) is suggested."""
+    """An estimate of the relay's own device is suggested; the energy sensor
+    of that device (a smart plug measuring it) is a real measurement: never
+    suggested, never replaced (#140)."""
     manager = await _prepare(hass, aioclient_mock, entry)
-    await manager.async_update(
-        {"device_consumption": [*prefs_devices(), {"stat_consumption": "sensor.plug_energy"}]}
-    )
+    devices = [
+        *prefs_devices(),
+        {"stat_consumption": "sensor.plug_energy"},
+        {"stat_consumption": "sensor.heater_estimate_energy"},
+    ]
+    await manager.async_update({"device_consumption": devices})
     other = MockConfigEntry(domain="test")
     other.add_to_hass(hass)
     dev = dr.async_get(hass).async_get_or_create(
@@ -292,14 +353,61 @@ async def test_suggested_by_device(
         "sensor", "test", "plug", suggested_object_id="plug_energy", device_id=dev.id
     )
     assert plug.entity_id == "sensor.plug_energy"
+    estimate = ent_reg.async_get_or_create(
+        "sensor", "powercalc", "heater", suggested_object_id="heater_estimate_energy", device_id=dev.id
+    )
+    assert estimate.entity_id == "sensor.heater_estimate_energy"
+    client = await hass_ws_client(hass)
+    result = (await _call(client, type="energy_mapper/tracking"))["result"]
+    heater = {a["key"]: a for a in result["appliances"]}["load:switch.water_heater"]
+    assert heater["suggested"] == [
+        {"stat_consumption": ESTIMATE, "reason": REASON_ESTIMATE},
+        {"stat_consumption": "sensor.heater_estimate_energy", "reason": REASON_DEVICE},
+    ]
+    flags = {d["stat_consumption"]: d["estimate"] for d in result["devices"]}
+    assert flags["sensor.plug_energy"] is False
+    assert flags["sensor.heater_estimate_energy"] is True
+    answer = await _call(
+        client,
+        type="energy_mapper/take_over",
+        appliance="load:switch.water_heater",
+        stat_consumption="sensor.plug_energy",
+    )
+    assert answer["error"]["code"] == BLOCKED_MEASURED
+    assert manager.data["device_consumption"] == devices
+
+
+async def test_measured_appliance_is_never_added_nor_replaces(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    entry: MockConfigEntry,
+) -> None:
+    """An appliance a sensor of its own measures (merged with a sub-meter)
+    has nothing to estimate: no Add, no Replace, refused by the websocket
+    too (#140)."""
+    manager = await _prepare(hass, aioclient_mock, entry)
+    coordinator = entry.runtime_data.coordinator
+    _, target = coordinator._target("load:switch.water_heater")
+    measured = replace(target, sources=(*target.sources, Source(KIND_SUBMETER, "sensor.heater_power")))
+    hass.config_entries.async_update_subentry(
+        entry, subentries(entry)["load:switch.water_heater"], data=measured.subentry_data()
+    )
+    await settle(hass)
     client = await hass_ws_client(hass)
     heater = {
         a["key"]: a for a in (await _call(client, type="energy_mapper/tracking"))["result"]["appliances"]
     }["load:switch.water_heater"]
-    assert heater["suggested"] == [
-        {"stat_consumption": ESTIMATE, "reason": REASON_ESTIMATE},
-        {"stat_consumption": "sensor.plug_energy", "reason": REASON_DEVICE},
-    ]
+    assert heater["blocked"] == BLOCKED_MEASURED
+    assert heater["suggested"] == []
+    assert heater["addable"] is False
+    for msg in (
+        {"type": "energy_mapper/take_over", "stat_consumption": ESTIMATE},
+        {"type": "energy_mapper/add_to_dashboard"},
+    ):
+        answer = await _call(client, appliance="load:switch.water_heater", **msg)
+        assert answer["error"]["code"] == BLOCKED_MEASURED, msg
+    assert manager.data["device_consumption"] == prefs_devices()
 
 
 async def test_deleted_appliance_offers_a_restore(

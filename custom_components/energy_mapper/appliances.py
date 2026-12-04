@@ -82,6 +82,12 @@ class Source:
     power_w: float | None = None
 
     @property
+    def is_state(self) -> bool:
+        """A switched load driven by an operation state (a connected
+        appliance's running state, #79: a sensor) rather than a relay."""
+        return self.type == KIND_LOAD and self.id.split(".", 1)[0] == "sensor"
+
+    @property
     def section(self) -> str | None:
         """Its section in the add-on's hourly answer (None: not estimated here)."""
         return HOURLY_SECTION.get(self.type)
@@ -212,6 +218,18 @@ class Appliance:
     def estimated(self) -> tuple[Source, ...]:
         """The sources whose energy the add-on estimates (statistics, sensors)."""
         return tuple(s for s in self.sources if s.section)
+
+    @property
+    def measured(self) -> bool:
+        """A real sensor of its own (a sub-meter) measures it (#140): there
+        is nothing to estimate, so nothing to add to the Energy dashboard."""
+        return any(s.type == KIND_SUBMETER for s in self.sources)
+
+    @property
+    def relays(self) -> tuple[Source, ...]:
+        """Its relays (switched loads that are not an operation state): its
+        energy is measured at each switching, a plug teaches it nothing."""
+        return tuple(s for s in self.sources if s.type == KIND_LOAD and not s.is_state)
 
     def has(self, source: Source) -> bool:
         return any((s.type, s.id) == (source.type, source.id) for s in self.sources)

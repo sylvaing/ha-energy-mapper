@@ -8,6 +8,7 @@ import {
   mdiChevronRight,
   mdiCogOutline,
   mdiFormatListChecks,
+  mdiHelpCircleOutline,
   mdiLightbulbOutline,
   mdiMenu,
   mdiRefresh,
@@ -27,8 +28,9 @@ import {
   type StatRow,
   statisticIds,
   statsRequest,
-  type Tracking,
+  trackingText,
 } from "./appliances.ts";
+import { actionHelp, actionLabel, cardActions, teachSensors, type CardAction } from "./card-actions.ts";
 import { energyState, parentList, pickList, preselected, type TrackingListing } from "./takeover.ts";
 import { backEffect, type BackResult, backSignatures, undoMessage } from "./back-to-review.ts";
 import { exampleLines } from "./examples.ts";
@@ -253,6 +255,7 @@ export class EnergyMapperPanel extends LitElement {
     _teaching: { state: true },
     _teach: { state: true },
     _back: { state: true },
+    _help: { state: true },
     _backDone: { state: true },
     _connected: { state: true },
     _connectedForm: { state: true },
@@ -344,6 +347,8 @@ export class EnergyMapperPanel extends LitElement {
   /** the confirmation open on an appliance card: send one of its signatures
    * back to review (#128) */
   declare _back: { key: string; sid: string; busy: boolean; error: string | null } | null;
+  /** the appliance card whose action help is open (#140) */
+  declare _help: string | null;
   /** the last "Back to review" of this session, while it can be undone */
   declare _backDone: (BackResult & { busy: boolean; error: string | null }) | null;
 
@@ -397,6 +402,7 @@ export class EnergyMapperPanel extends LitElement {
     this._teaching = null;
     this._teach = null;
     this._back = null;
+    this._help = null;
     this._backDone = null;
     this._connected = null;
     this._connectedForm = null;
@@ -458,6 +464,7 @@ export class EnergyMapperPanel extends LitElement {
     const e = (err ?? {}) as WsError;
     if (e.code === "not_loaded") return this.t("not_loaded");
     if (e.code === "addon_unavailable") return `${this.t("unavailable")}: ${e.message ?? ""}`;
+    if (e.code === "measured") return this.t("error_measured");
     return e.message || String(err);
   }
 
@@ -1258,17 +1265,6 @@ export class EnergyMapperPanel extends LitElement {
     return this._applianceStats?.energy ? this._period : "day";
   }
 
-  private trackingText(tracking: Tracking[], estimated: boolean, t: Translate): string {
-    const label = (k: Tracking) => t(`tracked_${k}` as StringKey);
-    const how =
-      tracking.length > 1
-        ? t("tracked_merged", { list: tracking.map((k) => label(k).toLocaleLowerCase(this.info.language)).join(" + ") })
-        : tracking.length
-          ? label(tracking[0])
-          : "";
-    return [how, estimated ? t("tracked_estimated") : t("tracked_measured")].filter(Boolean).join(" · ");
-  }
-
   /** Go to the appliance's settings: the integration page, where its
    * subentry is reconfigured (Home Assistant's own navigation). */
   private openSettings = (ev: MouseEvent) => {
@@ -1365,7 +1361,7 @@ export class EnergyMapperPanel extends LitElement {
         <span class="dot" style="background:${color}"></span>
         <span class="appliance-name">${c.name}</span>
       </span>
-      <span class="appliance-tracking">${this.trackingText(c.tracking, c.estimated, t)}</span>
+      <span class="appliance-tracking">${trackingText(c.tracking, c.teacher, t, info.language)}</span>
       <span class="appliance-figures">${energy}${facts.length ? html`<span class="appliance-facts">${facts.join(" · ")}</span>` : nothing}</span>
       ${c.bars.length ? this.renderApplianceBars(c, period, t, info) : nothing}
       ${c.last_use ? html`<span class="appliance-last">${t("appliance_last_use", { day: formatDay(c.last_use, info, "brief") })}</span>` : nothing}
@@ -1385,6 +1381,7 @@ export class EnergyMapperPanel extends LitElement {
       ${this.isAdmin
         ? html`<div class="appliance-actions">
             ${this.backAction(c, t)} ${this.teachAction(c)}
+            ${this.helpToggle(c, t)}
             <a
               class="appliance-settings"
               href=${SETTINGS_PATH}
@@ -1395,14 +1392,47 @@ export class EnergyMapperPanel extends LitElement {
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d=${mdiCogOutline}></path></svg>
               <span>${t("appliance_settings")}</span>
             </a>
-          </div>`
+          </div>
+          ${this.renderActionHelp(c, t)}`
         : nothing}
     </li>`;
   }
 
+  /** The actions this card offers (#140), for its help. */
+  private cardActionsOf(c: ApplianceCard): CardAction[] {
+    const appliance = this._appliances?.appliances.find((a) => a.key === c.key);
+    return cardActions(appliance, energyState(this._tracking, c.key), teachState(this._teaching, appliance));
+  }
+
+  /** The help icon of a card's actions: one line each, what it does and
+   * when to use it (#140; the buttons' tooltips say the same). */
+  private helpToggle(c: ApplianceCard, t: Translate): TemplateResult {
+    const open = this._help === c.key;
+    return html`<button
+      type="button"
+      class="icon-button appliance-help-toggle"
+      title=${t("help_toggle")}
+      aria-label=${t("help_toggle")}
+      aria-expanded=${open ? "true" : "false"}
+      aria-controls=${`help-${c.key}`}
+      @click=${() => (this._help = open ? null : c.key)}
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d=${mdiHelpCircleOutline}></path></svg>
+    </button>`;
+  }
+
+  private renderActionHelp(c: ApplianceCard, t: Translate): TemplateResult | typeof nothing {
+    if (this._help !== c.key) return nothing;
+    return html`<ul class="appliance-help" id=${`help-${c.key}`}>
+      ${this.cardActionsOf(c).map(
+        (a) => html`<li><span class="appliance-help-label">${actionLabel(a, t)}</span> ${actionHelp(a, t)}</li>`,
+      )}
+    </ul>`;
+  }
+
   /** The Energy dashboard line of an appliance card (#13, administrators):
-   * what it took over (Undo), or the device it probably is (Take over
-   * tracking), and the confirmation step before anything changes. */
+   * what it took over (Undo), the estimate it probably is (Replace), or Add,
+   * and the confirmation step before anything changes. */
   private renderTakeover(c: ApplianceCard, t: Translate): TemplateResult | typeof nothing {
     const state = energyState(this._tracking, c.key);
     if (state.kind === "none") return nothing;
@@ -1413,22 +1443,23 @@ export class EnergyMapperPanel extends LitElement {
     let line: TemplateResult;
     if (state.kind === "taken_over") {
       line = html`<span>${t("takeover_replaces", { device: state.device })}</span>
-        ${form ? nothing : this.textButton(t("takeover_undo"), () => open("undo"))}`;
+        ${form
+          ? nothing
+          : this.textButton(t("takeover_undo"), () => open("undo"), false, "plain", actionHelp({ id: "undo", device: state.device }, t))}`;
     } else if (state.kind === "added") {
       line = html`<span>${t("takeover_tracked")}</span>
-        ${form ? nothing : this.textButton(t("add_remove"), () => open("remove"))}`;
+        ${form ? nothing : this.textButton(t("add_remove"), () => open("remove"), false, "plain", actionHelp({ id: "remove" }, t))}`;
     } else if (state.kind === "tracked") {
       line = html`<span>${t("takeover_tracked")}</span>`;
     } else if (state.kind === "available") {
-      // nothing is probably it: Add first (#108), taking over a device stays possible
+      // nothing in the dashboard is probably it: Add (#108); a device is
+      // replaced only when it is an estimate suggested for it (#140)
       line = html`<span>${t("takeover_available")}</span>
-        ${form
-          ? nothing
-          : html`${state.addable ? this.textButton(t("add_action"), () => open("add"), false, "accent") : nothing}
-            ${state.pickable ? this.textButton(t("takeover_action"), () => open("take")) : nothing}`}`;
+        ${form ? nothing : this.textButton(t("add_action"), () => open("add"), false, "accent", actionHelp({ id: "add" }, t))}`;
     } else {
+      const action = { id: "replace", device: state.device.name } as const;
       line = html`<span>${t("takeover_suggested", { device: state.device.name })}</span>
-        ${form ? nothing : this.textButton(t("takeover_action"), () => open("take"))}`;
+        ${form ? nothing : this.textButton(actionLabel(action, t), () => open("take"), false, "plain", actionHelp(action, t))}`;
     }
     let confirm: TemplateResult | typeof nothing = nothing;
     if (form?.mode === "undo" && state.kind === "taken_over") {
@@ -1481,30 +1512,29 @@ export class EnergyMapperPanel extends LitElement {
         </div>
       </div>`;
     } else if (form?.mode === "take") {
+      // only the estimates suggested for it (#140): a choice when several
       const choices = pickList(this._tracking, c.key);
-      const picked = choices.find((x) => x.device.stat_consumption === form.stat)?.device;
+      const picked = choices.find((d) => d.stat_consumption === form.stat);
       const selectId = `takeover-${c.key}`;
-      confirm = html`<div class="takeover-confirm" role="group" aria-label=${t("takeover_action")}>
-        <label class="field" for=${selectId}>
-          <span>${t("takeover_device")}</span>
-          <select
-            id=${selectId}
-            class="text-input"
-            .value=${form.stat}
-            ?disabled=${form.busy}
-            @change=${(ev: Event) => {
-              if (this._takeover) this._takeover = { ...this._takeover, stat: (ev.target as HTMLSelectElement).value, error: null };
-            }}
-          >
-            <option value="" ?selected=${!form.stat}></option>
-            ${choices.map(
-              (x) =>
-                html`<option value=${x.device.stat_consumption} ?selected=${x.device.stat_consumption === form.stat}>
-                  ${x.suggested ? t("takeover_suggestion", { name: x.device.name }) : x.device.name}
-                </option>`,
-            )}
-          </select>
-        </label>
+      confirm = html`<div class="takeover-confirm" role="group" aria-label=${t("takeover_replace")}>
+        ${choices.length > 1
+          ? html`<label class="field" for=${selectId}>
+              <span>${t("takeover_device")}</span>
+              <select
+                id=${selectId}
+                class="text-input"
+                .value=${form.stat}
+                ?disabled=${form.busy}
+                @change=${(ev: Event) => {
+                  if (this._takeover) this._takeover = { ...this._takeover, stat: (ev.target as HTMLSelectElement).value, error: null };
+                }}
+              >
+                ${choices.map(
+                  (d) => html`<option value=${d.stat_consumption} ?selected=${d.stat_consumption === form.stat}>${d.name}</option>`,
+                )}
+              </select>
+            </label>`
+          : nothing}
         <p>${picked ? t("takeover_confirm", { device: picked.name, name: c.name }) : t("takeover_confirm_pick")}</p>
         ${form.error ? html`<p class="takeover-error" role="alert">${form.error}</p>` : nothing}
         <div class="takeover-buttons">
@@ -1529,7 +1559,7 @@ export class EnergyMapperPanel extends LitElement {
       () => (this._back = { key: c.key, sid: ids.length === 1 ? ids[0] : "", busy: false, error: null }),
       false,
       "plain",
-      t("back_action_hint"),
+      actionHelp({ id: "back" }, t),
     );
   }
 
@@ -1603,28 +1633,27 @@ export class EnergyMapperPanel extends LitElement {
   /** "Learn from a plug" next to Settings (administrators), while the card
    * is not learning and its form is closed. */
   private teachAction(c: ApplianceCard): TemplateResult | typeof nothing {
+    if (this._teach?.key === c.key || this._connectedForm?.key === c.key) return nothing;
     const appliances = this._appliances?.appliances ?? [];
-    const state = teachState(this._teaching, appliances.find((a) => a.key === c.key));
-    if (state.kind !== "idle" || this._teach?.key === c.key || this._connectedForm?.key === c.key) return nothing;
+    const appliance = appliances.find((a) => a.key === c.key);
+    const offered = new Set(this.cardActionsOf(c).map((a) => a.id));
     const t = this.t;
-    // an appliance tracked by an operation state (a sensor) can learn from it (#79)
-    const stateSource = appliances
-      .find((a) => a.key === c.key)
-      ?.sources.some((s) => s.type === "switched_load" && s.entity_id?.startsWith("sensor."));
-    return html`${stateSource
-      ? this.textButton(t("connected_action_card"), () => void this.openConnected(c.key), false, "plain", t("connected_action_hint"))
+    return html`${offered.has("learn_state")
+      ? this.textButton(t("connected_action_card"), () => void this.openConnected(c.key), false, "plain", actionHelp({ id: "learn_state" }, t))
       : nothing}
-    ${this.textButton(
-      t("teach_action"),
-      () => {
-        const first = sensorChoices(this.hass?.states, appliances, c.key, this.flatSensors)[0];
-        this._connectedForm = null;
-        this._teach = { key: c.key, mode: "start", entity: first?.suggested ? first.id : "", busy: false, error: null };
-      },
-      false,
-      "plain",
-      t("teach_action_hint"),
-    )}`;
+    ${offered.has("teach_plug") && appliance
+      ? this.textButton(
+          t("teach_action"),
+          () => {
+            const first = teachSensors(appliance, sensorChoices(this.hass?.states, appliances, c.key, this.flatSensors))[0];
+            this._connectedForm = null;
+            this._teach = { key: c.key, mode: "start", entity: first?.suggested ? first.id : "", busy: false, error: null };
+          },
+          false,
+          "plain",
+          actionHelp({ id: "teach_plug" }, t),
+        )
+      : nothing}`;
   }
 
   /** The labelled examples under the step threshold (#100): seen by the
@@ -1653,7 +1682,10 @@ export class EnergyMapperPanel extends LitElement {
     }
     if (state.kind === "idle") {
       if (!form) return nothing; // the action is next to Settings
-      const choices = sensorChoices(this.hass?.states, appliances, c.key, this.flatSensors);
+      // measured by a sensor of its own: only that sensor may teach it (#140)
+      const choices = appliance
+        ? teachSensors(appliance, sensorChoices(this.hass?.states, appliances, c.key, this.flatSensors))
+        : [];
       const selectId = `teach-${c.key}`;
       const picked = choices.find((x) => x.id === form.entity);
       return html`<div class="appliance-takeover appliance-teach">
