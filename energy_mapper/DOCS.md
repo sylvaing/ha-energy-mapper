@@ -617,6 +617,14 @@ switches another element on (one low reading between two levels, which the
 step detector read as one small rise) is a use that ends there, and the
 element that follows a short use of its own: such a programme's first
 heating was missing from its cycles.
+Since add-on 0.36.0 that changeover shows the appliance's second element (a
+burst under 5 minutes that starts within a minute of the end of a heating,
+at another power): the bursts of that power in the 2 h 30 after the cycle's
+last heating are in the cycle, and one of at least 2 min 30 is a heating of
+it, with its own phase (`kind: heat`, its start, length and power). A short
+burst of another power, or after a cycle that showed no second element, is
+left alone (a kettle). A candidate that low activity stretches past 4 hours
+after its last heating is cut there instead of being dropped.
 
 The registry also remembers the **switched loads** (power and polarity
 learned on the days with transitions, with the same decay; a day without

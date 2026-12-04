@@ -31,6 +31,16 @@ threshold). This module adds a light, deterministic layer on top of it:
    (its heating phase, motor bursts) are absorbed so their energy is not
    counted twice.
 
+A second element (#151). An appliance may heat with two elements of
+different powers, and run the second one for a few minutes only (a top-up
+heating): shorter than an anchor and not of the first heating's power, it
+would stay a plain use, as a kettle does. A burst of heating power that
+starts as a heating ends (or ends as it starts), at another power, shows
+that element (the changeovers of the step engine, #150); the bursts of that
+power that follow are the cycle's, and those lasting ``topup_min_s`` are
+heatings of it, each a phase of its own (:func:`_second_elements`,
+:func:`_phases`).
+
 A cycle and midnight (#131). A day's analysis reads the hours before it (the
 context) and, for the cycles, a few hours after it (``lookahead_s``): a
 cycle is found whole from either side of midnight. The day of its **start**
@@ -82,6 +92,13 @@ class CycleConfig:
     # dishwasher's circulation pump may draw less than the noise of the curve
     bridge_s: float = 2.5 * 3600.0
     bridge_tol: float = 0.15
+    # a second element (#151): a short burst of heating power that starts
+    # within ``changeover_s`` of the end of a heating (or ends that close to
+    # its start) is another element of the same appliance; the bursts of that
+    # power in the next ``bridge_s`` are the cycle's, and those lasting at
+    # least ``topup_min_s`` are heatings of it (a top-up heating)
+    changeover_s: float = 60.0
+    topup_min_s: float = 150.0
     # a cycle's own power is counted above the load around it (the lower of
     # the medians of these windows before its start and after its end), not
     # above the day's base: the evening's lights and television are not in it
@@ -306,6 +323,61 @@ def _similar(a: Activation, b: Activation, tol: float) -> bool:
     return abs(a.power_w - b.power_w) <= tol * max(a.power_w, b.power_w)
 
 
+def _is_burst(a: Activation, cfg: CycleConfig) -> bool:
+    """A steady burst of heating power shorter than a phase: a kettle, or a
+    short run of an appliance's heating element (what :func:`_may_belong`
+    leaves out of a cycle)."""
+    return (
+        not a.cycling
+        and not getattr(a, "multiphase", False)
+        and a.power_w >= cfg.heat_w
+        and a.duration_s < cfg.min_phase_s
+    )
+
+
+def _changeover(b: Activation, h: Activation, cfg: CycleConfig) -> bool:
+    """``b`` starts as ``h`` ends, or ends as it starts (within
+    ``changeover_s``), at another power: one appliance switching from one
+    heating element to another (a second load switched on by chance in that
+    minute is the rare case)."""
+    near = 0.0 <= b.start - h.end <= cfg.changeover_s or 0.0 <= h.start - b.end <= cfg.changeover_s
+    return near and not _similar(b, h, cfg.bridge_tol)
+
+
+def _second_elements(
+    chains: list[list[Activation]], activations: Sequence[Activation], cfg: CycleConfig
+) -> set[int]:
+    """Adds to each chain the bursts of its second element (#151) and returns
+    their ids: the bursts in a changeover with one of its heatings (they show
+    the element and its power), and those of that power (``bridge_tol``) that
+    start after its first heating, at most ``bridge_s`` after its last one
+    and before the next chain. A burst of another power (a kettle), or next
+    to a cycle that showed no second element, is left alone."""
+    bursts = sorted((a for a in activations if _is_burst(a, cfg)), key=lambda a: a.start)
+    added: set[int] = set()
+    if not bursts:
+        return added
+    for c, chain in enumerate(chains):
+        shown = [b for b in bursts if id(b) not in added and any(_changeover(b, h, cfg) for h in chain)]
+        if not shown:
+            continue
+        first, last = chain[0].start, chain[-1].end + cfg.bridge_s
+        before = chains[c + 1][0].start if c + 1 < len(chains) else math.inf
+        more = [
+            b
+            for b in bursts
+            if id(b) not in added
+            and not any(b is x for x in shown)
+            and first <= b.start <= last
+            and b.end <= before
+            and any(_similar(b, x, cfg.bridge_tol) for x in shown)
+        ]
+        added.update(id(b) for b in [*shown, *more])
+        chain.extend([*shown, *more])
+        chain.sort(key=lambda a: a.start)
+    return added
+
+
 def find_cycles(
     points: Sequence[tuple[float, float]],
     base_w: float,
@@ -358,6 +430,14 @@ def find_cycles(
             chains[-1].append(a)
         else:
             chains.append([a])
+    # ... and the short heatings of a second element the cycle showed (#151)
+    element = _second_elements(chains, activations, cfg)
+
+    def belongs(a: Activation) -> bool:
+        return id(a) in element or _may_belong(a, cfg)
+
+    def heating(a: Activation) -> bool:
+        return _is_anchor(a, cfg) or (id(a) in element and a.duration_s >= cfg.topup_min_s)
 
     def segment_of(ts: float) -> tuple[int, int] | None:
         k = L.index(ts)
@@ -377,7 +457,7 @@ def find_cycles(
             lo = max(lo, int(math.ceil((chains[c - 1][-1].end - t0) / res)))
         hi = min(last[1], int(math.ceil((chain[-1].end + cfg.max_after_s - t0) / res)))
         bounds.append((lo, hi))
-    windows: list[tuple[int, int]] = []
+    windows: list[tuple[int, int, list[Activation]]] = []
     for c, b in enumerate(bounds):
         if b is None:
             continue
@@ -386,16 +466,14 @@ def find_cycles(
         if nxt is not None:
             hi = min(hi, nxt[0])
         if hi > lo:
-            windows.append((lo, hi))
+            windows.append((lo, hi, chains[c]))
 
     out: list[Cycle] = []
-    for i0, i1 in windows:
+    for i0, i1, chain in windows:
         seg0, seg1 = t0 + i0 * res, t0 + i1 * res
         if seg1 - seg0 < cfg.min_cycle_s:
             continue
-        members = [
-            a for a in activations if a.start >= seg0 - res and a.end <= seg1 + res and _may_belong(a, cfg)
-        ]
+        members = [a for a in activations if a.start >= seg0 - res and a.end <= seg1 + res and belongs(a)]
         ids = {id(a) for a in members}
         others = [a for a in activations if id(a) not in ids]
         # its own power: above what the load around it draws
@@ -406,6 +484,12 @@ def find_cycles(
         if not on:
             continue
         i0, i1, raw = i0 + on[0], i0 + on[-1] + 1, raw[on[0] : on[-1] + 1]
+        # the low activity after its last heating does not make it too long
+        # (a load running on beside it): it is cut at the longest cycle
+        longest = int(cfg.max_cycle_s // res)
+        if len(raw) > longest and all(a.end <= t0 + (i0 + longest) * res for a in chain if heating(a)):
+            on = [k for k, p in enumerate(raw[:longest]) if p >= cfg.low_w]
+            i1, raw = i0 + on[-1] + 1, raw[: on[-1] + 1]
         seg0, seg1 = t0 + i0 * res, t0 + i1 * res
         if not cfg.min_cycle_s <= seg1 - seg0 <= cfg.max_cycle_s:
             continue
@@ -415,8 +499,8 @@ def find_cycles(
         if before and not (carried and seg1 > start):
             continue
         members = [a for a in members if a.start >= seg0 - res and a.end <= seg1 + res]
-        heat = [a for a in members if _is_anchor(a, cfg)]
-        if not heat:
+        heat = [a for a in members if heating(a)]
+        if not any(_is_anchor(a, cfg) for a in heat):
             continue
         low_s = 0.0
         for k, p in enumerate(raw):
@@ -427,7 +511,7 @@ def find_cycles(
         apart = max(a.start for a in heat) - min(a.end for a in heat) >= cfg.min_phase_s
         if low_s < cfg.min_low_s and not apart:
             continue
-        phases = segment(raw, res, cfg)
+        phases = _phases(raw, seg0, res, members, cfg)
         if not any(p.kind == HEAT for p in phases):
             continue
         out.append(
@@ -447,8 +531,47 @@ def find_cycles(
 # ---------------------------------------------------------------------------
 # 2. phases
 # ---------------------------------------------------------------------------
-def segment(profile: Sequence[float], res: float = 60.0, config: CycleConfig | None = None) -> list[Phase]:
-    """Phases of a per-bucket power profile (idle runs left out)."""
+def _phases(
+    profile: Sequence[float], start: float, res: float, members: Sequence[Activation], cfg: CycleConfig
+) -> list[Phase]:
+    """The phases of a cycle's profile (:func:`segment`), its short heatings
+    kept (#151). Among its members, the bursts of heating power (a second
+    element's) that last ``topup_min_s`` are heatings: their heating run is a
+    phase whatever its length. And a heating phase made of bursts alone
+    takes their start, their summed duration and their mean power: the mean
+    of a few minute buckets, their edges included, says little of a heating
+    of four minutes, and the heatings of a programme are compared on their
+    power (:func:`find_skeletons`)."""
+    bursts = [a for a in members if _is_burst(a, cfg)]
+    if not bursts:
+        return segment(profile, res, cfg)
+    keep = [
+        (int((a.start - start) // res), int(math.ceil((a.end - start) / res)))
+        for a in bursts
+        if a.duration_s >= cfg.topup_min_s
+    ]
+    long = [a for a in members if a.power_w >= cfg.heat_w and not _is_burst(a, cfg)]
+    out = []
+    for p in segment(profile, res, cfg, keep):
+        p0, p1 = start + p.offset_s, start + p.offset_s + p.duration_s
+        inside = [a for a in bursts if a.start < p1 and a.end > p0]
+        if p.kind == HEAT and inside and not any(a.start < p1 and a.end > p0 for a in long):
+            on = sum(a.duration_s for a in inside)
+            power = sum(a.power_w * a.duration_s for a in inside) / on
+            p = Phase(HEAT, max(min(a.start for a in inside) - start, 0.0), on, power)
+        out.append(p)
+    return out
+
+
+def segment(
+    profile: Sequence[float],
+    res: float = 60.0,
+    config: CycleConfig | None = None,
+    keep: Sequence[tuple[int, int]] = (),
+) -> list[Phase]:
+    """Phases of a per-bucket power profile (idle runs left out). ``keep``:
+    bucket ranges ``[i0, i1)`` where a heating run is a phase whatever its
+    length (a known short heating, #151)."""
     cfg = config or CycleConfig()
     if not profile:
         return []
@@ -471,9 +594,12 @@ def segment(profile: Sequence[float], res: float = 60.0, config: CycleConfig | N
     def mean(run) -> float:
         return sum(profile[run[1] : run[2]]) / (run[2] - run[1])
 
+    def held(run) -> bool:
+        return run[0] == 2 and any(run[1] < i1 and run[2] > i0 for i0, i1 in keep)
+
     min_len = max(int(round(cfg.min_phase_s / res)), 1)
     while len(runs) > 1:
-        short = [(r[2] - r[1], k) for k, r in enumerate(runs) if r[2] - r[1] < min_len]
+        short = [(r[2] - r[1], k) for k, r in enumerate(runs) if r[2] - r[1] < min_len and not held(r)]
         if not short:
             break
         _, k = min(short)
@@ -481,8 +607,8 @@ def segment(profile: Sequence[float], res: float = 60.0, config: CycleConfig | N
         neighbours = [j for j in (k - 1, k + 1) if 0 <= j < len(runs)]
         j = min(neighbours, key=lambda j: (abs(mean(runs[j]) - m), j))
         a, b = sorted((j, k))
-        keep = runs[j][0]
-        runs[a : b + 1] = [[keep, runs[a][1], runs[b][2]]]
+        rank_kept = runs[j][0]
+        runs[a : b + 1] = [[rank_kept, runs[a][1], runs[b][2]]]
         # neighbours of the same rank join
         merged: list[list[int]] = []
         for r in runs:
@@ -935,7 +1061,7 @@ def capped(
         end=cycle.end,
         resolution_s=res,
         profile=profile,
-        phases=segment(profile, res, cfg),
+        phases=_phases(profile, cycle.start, res, cycle.members, cfg),
         members=cycle.members,
         template=cycle.template,
         distance=cycle.distance,

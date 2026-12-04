@@ -110,7 +110,10 @@ one cycling use too, from its fourth regular burst.
   day it starts on reports it, each day counts the energy of its own hours, and that
   installation finds 7 of its 10 cycles. Since add-on 0.34.0 a heating that ends a few
   seconds before the appliance switches another element on (one low reading between two
-  levels) is a use of its own, where it never ended before. A heating mixed with
+  levels) is a use of its own, where it never ended before. Since add-on 0.36.0 the short
+  runs of that second element in the hours that follow belong to the cycle, and one of a
+  few minutes is a heating of it (a top-up heating, shorter than a heating phase and of
+  another power than the first: it was a plain use, like a kettle). A heating mixed with
   another load, and a heat-pump dryer (no heating phase: follow its state instead) are not
   recognised, and one appliance can give several such signatures (one per programme)
   ([#26](https://github.com/sylvaing/ha-energy-mapper/issues/26));
@@ -841,7 +844,11 @@ quatrième rafale régulière.
   cette installation trouve 7 de ses 10 cycles. Depuis l'add-on 0.34.0, une chauffe qui
   s'arrête quelques secondes avant que l'appareil n'enclenche une autre résistance (un seul
   relevé bas entre deux niveaux) est une utilisation à part entière, alors qu'elle ne se
-  terminait jamais. Une chauffe
+  terminait jamais. Depuis l'add-on 0.36.0, les courtes mises en marche de cette seconde
+  résistance dans les heures qui suivent font partie du cycle, et celle de quelques minutes
+  en est une chauffe (une chauffe d'appoint, plus courte qu'une phase de chauffe et d'une
+  autre puissance que la première : c'était une utilisation ordinaire, comme une bouilloire).
+  Une chauffe
   mêlée à une autre charge et un sèche-linge à pompe à chaleur (sans chauffe : suivez plutôt
   son état) ne sont pas reconnus, et un appareil peut donner plusieurs signatures de ce type
   (une par programme)

@@ -1025,7 +1025,8 @@ light version (standard library, deterministic, a few ms per day) groups them:
    either at least 10 min of activity outside its heating phases or two heatings apart (the
    activity between them may be under the noise), and at least one heating phase. A heating
    that ends seconds before another element starts is a use since add-on 0.34.0 (the
-   changeovers, § 4.2): before, it never paired and its cycle had no anchor. A burst
+   changeovers, § 4.2): before, it never paired and its cycle had no anchor; that element's
+   short heatings join the chain since add-on 0.36.0 (point 8). A burst
    series (§ 4.5) is a cycling activation, so never a member; its bursts (under 5 minutes)
    were not heating phases before either, and only its on-periods are taken out of the
    cycle's power.
@@ -1130,6 +1131,61 @@ light version (standard library, deterministic, a few ms per day) groups them:
    The same change fixes a failure: with a validated template, a cycle recognised from its
    heatings whose template ended after the last reading of the day (two heatings late in the
    evening) read the curve past its end, and the analysis of that day failed.
+8. **A second element, and its short heatings** (#151, add-on 0.36.0+). The chain of point 1
+   holds heatings of one power that last at least 5 minutes. A dishwasher of a contributor's
+   installation (issue #131) heats for 21 minutes at 1.5 kW, switches a 2.2 kW element on a
+   few seconds later for 3 minutes, runs that element for under a minute twice in the next
+   half hour, and heats a last time with it for 4 min 30, 2 h 16 after the first heating,
+   every run. That last heating is shorter than an anchor and not within `bridge_tol` of the
+   first: it was a plain use, the cycle ended 100 minutes after its first heating, and its
+   template had one heating. Nothing on the curve tells a 2.2 kW heating of 4 minutes from a
+   kettle, so neither tolerance can simply be widened: on the reference installation a kettle
+   chained to the dishwasher's cycle gives it a third heating, and the programme is no longer
+   recognised (the skeletons differ in length). What tells them apart is that **the cycle
+   itself showed the element**:
+   - **The element shown** (`_changeover`). A *burst* (steady, from `heat_w`, shorter than
+     `min_phase_s`: what point 1 leaves out as a kettle) that starts within `changeover_s`
+     (60 s, one bucket) of the end of a heating of the chain, or ends that close to its
+     start, at **another power** (outside `bridge_tol`). One appliance switching from one
+     element to the other does that; two appliances do it by chance only. The step engine
+     gives these two uses since add-on 0.34.0 (§ 4.2). A burst of the heating's own power is
+     not one (the heating going on after a short stop shows no other element, and the kettles
+     of that power stay out).
+   - **Its bursts are the cycle's** (`_second_elements`). The bursts within `bridge_tol` of
+     a shown one that start after the chain's first heating, at most `bridge_s` after its
+     last one, and end before the next chain's first heating, join the chain, with the shown
+     ones. They are members of the candidate (their energy is its own), and the window runs
+     to 100 minutes after the last of them.
+   - **A top-up heating** is one of them that lasts at least `topup_min_s` (2 min 30, half
+     the shortest phase): it counts as a heating (two heatings apart need no low activity
+     between them, as in point 1), and its heating run is a **phase whatever its length**
+     (`segment(..., keep=...)`: it is not merged into the low phase around it). A heating
+     phase made of bursts alone takes their start, their summed duration and their mean power
+     (`_phases`): the mean of a few minute buckets, their edges included, read 1.4 to 1.7 kW
+     for those 2.2 kW heatings, outside the 15 % that `find_skeletons` allows a heating, and
+     the programme's heatings are compared on their power. The shorter bursts are no heating:
+     a minute of the element a quarter of an hour after the first heating does not make "two
+     heatings apart". The recognised cycles (`capped`) keep these phases the same way, so
+     the cycles the template is learned from all carry the second heating.
+
+   The template then has two heatings (1.6 kW for 23 minutes: the first heating and the burst
+   that follows it are one heating run; 2.2 kW for 5 minutes, 2 h 16 later), the skeleton
+   distance applies (point 3), and `find_skeletons` finds the programme from them: it already
+   took heatings of any length (`_heat_like`), only the candidates did not.
+
+   **A tail too long.** With its last heating later, a candidate's window (100 minutes after
+   it, within the activity) can pass `max_cycle_s` (4 h) when a load runs on beside the cycle;
+   such a candidate was dropped. It is now cut at 4 h when all the heatings of its chain end
+   before that (and still dropped otherwise).
+
+   **Evidence considered and not used.** *The same offset on other days*: the strongest
+   sign (that heating comes 2 h 16 after the first, every run), but a day's candidates are
+   found by that day's analysis, without the other days; it would be a rule of the registry
+   (a burst that recurs at one delay in the days of a cluster becomes a heating of its
+   template, then found by `find_skeletons`), and the way to chain a short heating of the
+   first heating's own power, or of an element no changeover showed. *Low activity between
+   the two*: any load running beside the cycle gives it (a heat pump did, on those nights),
+   so it tells nothing of a kettle.
 
 **Evaluation** on synthetic cycles (`tests/test_cycles.py`, `--eval`: a dishwasher, a washing
 machine and a tumble dryer on about half of the days each, random phase durations and powers,
@@ -1185,6 +1241,25 @@ then a use, 2.26 kW from 00:33 to 00:37, and so is the burst); the first heating
 burst at 2.2 kW, three steps that are no pair; and the second heating lasts 4 min 30 (under
 `heat_min_s`) at 2.25 kW, half as much again as the first (over `bridge_tol`). That run is a
 candidate neither before nor after this change.
+
+With those three fixed (add-ons 0.34.0 to 0.36.0, point 8), the same replay (9 days, the heat
+pump, the oven, the hob and the car declared as sub-meters; the dishwasher ran 5 times, from
+22:00 to 03:10 on four nights and once on a morning): the nights of 27/11 and 01/12 are one
+candidate each with both heatings, from 21:57 and 22:06 to 00:40 (1.20 and 0.98 kWh; they
+stopped at 23:12 and 00:06 before, with one heating), at a distance of 0.14 from each other
+(1.31 before); the night of 24/11 (no reading of the sub-meters yet: the heat pump is in it)
+has both heatings too, at 0.69 and 0.57 of the others (2.0 and 2.4 before); the morning run
+is a candidate (it was dropped as too long), with a third heating that is another load; the
+night of 29/11 still has none (a car charging and a water heater cycling over the first
+heating, which is not a use). Three cycles within the distance are needed for a signature:
+these 9 days give a cluster of two, so the programme is not proposed yet on them. With the
+template of that cluster given as validated, the three nights are recognised (the cycle ends
+at 00:38–00:40, the heating after midnight is absorbed on both days) and the morning run is
+found from its heatings alone. Without the sub-meters, the heat pump (0.3 to 1.4 kW) is in
+every candidate, now up to 4 h long: the nights of 24/11 and 27/11 are at 0.15 of each other,
+that of 01/12 has a third "heating" that is the heat pump (§ 4.17 is the way to take it
+out). On the reference installation nothing moves (`tools/benchmark.py`, both
+configurations, byte for byte): no cycle there shows a second element that is then chained.
 
 Learned from the first 8 days only (3 eco cycles), the template finds the same runs on the 7
 days after. The detection that is not the dishwasher (a pair of 2 kW heatings 86 minutes apart

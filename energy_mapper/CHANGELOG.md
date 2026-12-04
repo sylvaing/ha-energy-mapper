@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.36.0
+
+- Multi-phase cycles: a short heating of a second element is a heating of
+  the cycle (#151). A dishwasher heats for 21 minutes at 1.5 kW, switches a
+  2.2 kW element on a few seconds later for three minutes, and heats a last
+  time with that element for four and a half minutes two hours later. That
+  last heating is shorter than a heating phase (5 minutes) and not of the
+  first one's power: it stayed a plain use, as a kettle would, and the
+  programme was a cycle with one heating that ended long before its end.
+  The changeover now shows the appliance's second element: a short burst
+  of heating power that starts within a minute of the end of a heating (or
+  ends that close to its start), at another power. The bursts of that power
+  that follow, up to 2 h 30 after the cycle's last heating and before
+  another cycle's heating, are the cycle's (their energy is in it), and
+  those lasting at least 2 min 30 are heatings of it: the cycle runs to
+  them, and such a heating is a phase with its own start, length and power,
+  so that the programme is learned and recognised with its two heatings.
+- A short burst is still left alone when nothing shows it is the
+  appliance's: one of another power (a kettle, a toaster), one of the
+  heating's own power, one next to a cycle that showed no second element.
+- A candidate cycle that low activity stretches past the longest cycle (4 h)
+  after its last heating (a load that runs on beside it) is cut there
+  instead of being dropped.
+
 ## 0.35.0
 
 - Steps: a level change during a silence of the meter is a step (#149).
