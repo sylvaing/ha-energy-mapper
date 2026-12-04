@@ -93,6 +93,8 @@ export interface TeachingStatus {
   program_entity?: string | null;
   /** false: its programme state is not recorded (null: no programme, or not known yet) */
   program_recorded?: boolean | null;
+  /** a connected appliance (#142): Finish needs that many of its uses found from the curve (absent before add-on 0.39.0) */
+  min_found?: number;
   signature: { id: string; in_registry: boolean; linked: boolean } | null;
   conflict: { id: string; appliance: string } | null;
   evaluation: TeachingEvaluation | null;
@@ -118,7 +120,15 @@ export type TeachState =
       kind: "learning";
       teacher: TeacherInfo;
       status: TeachingStatus | null;
-      blocker: "no_use" | "too_small" | "conflict" | "small_learning" | "small_unreliable" | "small_unseen" | null;
+      blocker:
+        | "no_use"
+        | "too_small"
+        | "conflict"
+        | "small_learning"
+        | "small_unreliable"
+        | "small_unseen"
+        | "state_unfound"
+        | null;
     };
 
 export function teachState(listing: TeachingListing | null, appliance: ApplianceInfo | undefined): TeachState {
@@ -134,6 +144,9 @@ export function teachState(listing: TeachingListing | null, appliance: Appliance
   else if (small && small.state !== "ready") blocker = `small_${small.state}`;
   else if (!small && !learned.recognisable) blocker = "too_small";
   else if (status?.conflict) blocker = "conflict";
+  // a connected appliance (#142): Finish once the curve found enough of its uses
+  else if (status?.mode === "state" && status.min_found != null && (status.evaluation?.found ?? 0) < status.min_found)
+    blocker = "state_unfound";
   return { kind: "learning", teacher, status, blocker };
 }
 
@@ -246,7 +259,11 @@ export function teachingLines(
     if (state.blocker === "conflict" && st.conflict) lines.push(t("teach_conflict", { name: applianceName(st.conflict.appliance) }));
     return lines;
   }
-  if (state.blocker === "too_small" && st.learned) {
+  // a connected appliance the curve does not find (yet): it stays measured by its state (#142)
+  const unfound = st.mode === "state" && st.min_found != null && (state.blocker === "too_small" || state.blocker === "state_unfound");
+  if (unfound) {
+    // said after the figures, below
+  } else if (state.blocker === "too_small" && st.learned) {
     // too low for the curve's noise, or seen by it but under what is tracked
     const key = st.learned.visible ? "teach_small_untracked" : "teach_too_small";
     lines.push(t(key, { power: roundedPower(st.learned.power_w, info) }));
@@ -266,5 +283,6 @@ export function teachingLines(
       }),
     );
   }
+  if (unfound) lines.push(t("teach_state_unfound", { needed: formatNumber(st.min_found ?? 0, info) }));
   return lines;
 }

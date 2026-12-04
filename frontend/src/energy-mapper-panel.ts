@@ -1748,14 +1748,27 @@ export class EnergyMapperPanel extends LitElement {
     const appliances = this._appliances?.appliances ?? [];
     const appliance = appliances.find((a) => a.key === c.key);
     const state = teachState(this._teaching, appliance);
-    if (state.kind === "none" || (state.kind === "idle" && !this.isAdmin)) return nothing;
+    // followed by an operation state the recorder does not keep (#142): it cannot learn by itself, said to every user
+    const unrecorded =
+      state.kind === "idle" && appliance?.learning_off === "not_recorded"
+        ? html`<div class="appliance-takeover">
+            <div class="teach-status">
+              <span class="teach-line"
+                >${t("teach_state_not_recorded", {
+                  sensor: this.sensorName(appliance.sources.find((s) => s.type === "switched_load" && s.entity_id?.startsWith("sensor."))?.entity_id ?? ""),
+                })}</span
+              >
+            </div>
+          </div>`
+        : nothing;
+    if (state.kind === "none" || (state.kind === "idle" && !this.isAdmin)) return unrecorded;
     const form = this._teach?.key === c.key ? this._teach : null;
     const cancel = () => (this._teach = null);
     if (state.kind === "idle" && this._connectedForm?.key === c.key) {
       return html`<div class="appliance-takeover appliance-teach">${this.renderConnectedForm(t)}</div>`;
     }
     if (state.kind === "idle") {
-      if (!form) return nothing; // the action is next to Settings
+      if (!form) return unrecorded; // the action is next to Settings
       // measured by a sensor of its own: only that sensor may teach it (#140)
       const choices = appliance
         ? teachSensors(appliance, sensorChoices(this.hass?.states, appliances, c.key, this.flatSensors))

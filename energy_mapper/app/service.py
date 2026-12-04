@@ -77,7 +77,17 @@ from suggest import (
     public_candidates,
     unrecorded,
 )
-from teaching import GROUND_TRUTH_KEY, STATE, day_state_truth, day_truth, program_signatures, watch_of
+from teaching import (
+    GROUND_TRUTH_KEY,
+    STATE,
+    ahead_curve,
+    backfill_tag,
+    day_state_truth,
+    day_truth,
+    program_signatures,
+    residual_curve,
+    watch_of,
+)
 from teaching import apply as apply_teaching
 from teaching import attach as attach_taught
 from teaching import status as teaching_status
@@ -95,6 +105,9 @@ VISIBLE_DAYS = 14  # the noise of the curve: the median of the last days' report
 MAX_START_GAP_S = 3600
 # consecutive days without data after which the backfill stops
 MAX_EMPTY_DAYS = 3
+# state key: the connected appliances whose stored days were read again for
+# their operation state when they started to teach (#142)
+STATE_TRUTH_KEY = "state_truth_backfilled"
 # entity suggestions (#41): signatures compared per night, at most
 MAX_SUGGESTED_SIGNATURES = 50
 SUGGESTED_STATES = ("proposed", "waiting")
@@ -570,6 +583,9 @@ class Analyzer:
         cfg.variable_models = variable_models(registry)
         # the small appliances a plug is teaching (#80): observed on the house curve
         cfg.taught_watch = self._taught_watch(cfg, histories, start, end, day, ctx)
+        # the connected appliances that teach (#79): their runs that end after
+        # midnight are measured on the hours read after the day (#142)
+        cfg.keep_ahead = any(t.get("mode") == STATE for _, t in teachers(self.appliances))
         try:
             report = analyze(
                 histories,
@@ -581,14 +597,18 @@ class Analyzer:
             )
         finally:
             cfg.taught_watch = []  # the self-test's hidden analyses do not observe
+            cfg.keep_ahead = False
         watched = report.pop("taught", None)
+        after = report.pop("ahead", None)  # not stored: the next day's curve has it
         findings = (
             ctx.derived.findings
             + tracking_gaps(report, ctx.derived.tracked, histories)
             # a slow solar meter only matters while the PV is in the house value (#97)
             + (slow_solar_meter(report, cfg.pv_entity) if not cfg.house_entity else [])
         )
-        truth = self._ground_truth(cfg, histories, start, end, set(ctx.derived.teachers), report, ctx)
+        truth = self._ground_truth(
+            cfg, histories, start, end, set(ctx.derived.teachers), report, ctx, (ahead, after, until)
+        )
         if truth:
             attach_taught(truth, watched)
             report[GROUND_TRUTH_KEY] = truth
@@ -658,10 +678,22 @@ class Analyzer:
         return replace(ctx, derived=without_flat(ctx.derived, found))
 
     def _ground_truth(
-        self, cfg, histories, start: float, end: float, read: set[str], report: dict, ctx: Context
+        self,
+        cfg,
+        histories,
+        start: float,
+        end: float,
+        read: set[str],
+        report: dict,
+        ctx: Context,
+        beyond: tuple[dict, list | None, float] | None = None,
     ) -> list[dict]:
         """The runs of each teaching sensor (#14) or connected appliance (#79)
-        on the day."""
+        on the day. ``beyond``: the histories read after the day, the
+        residual load of those hours (``report["ahead"]``) and how far they
+        go: a connected appliance's run that ends after midnight is measured
+        whole (#142)."""
+        ahead, after, until = beyond or ({}, None, end)
         out = []
         for appliance, teacher in teachers(self.appliances):
             entity = teacher["entity_id"]
@@ -669,7 +701,20 @@ class Analyzer:
                 if entity not in ctx.entities:
                     continue  # declared after this analysis was prepared
                 scale = ctx.energy_scales.get(teacher.get("energy_entity") or "", 1.0)
-                out.append(day_state_truth(appliance["key"], teacher, histories, report, start, end, scale))
+                own = {e: [*histories.get(e, ()), *ahead.get(e, ())] for e in teacher_entities([appliance])}
+                out.append(
+                    day_state_truth(
+                        appliance["key"],
+                        teacher,
+                        own,
+                        report,
+                        start,
+                        end,
+                        scale,
+                        after=ahead_curve(after, report, entity),
+                        until=until,
+                    )
+                )
                 continue
             if entity not in read:
                 continue  # declared after this analysis was prepared
@@ -679,6 +724,77 @@ class Analyzer:
             ]
             out.append(day_truth(appliance["key"], entity, points, start, end))
         return out
+
+    def _backfill_state_truth(self, ctx: Context) -> int:
+        """The stored days of the connected appliances that just started to
+        teach (#142): a connected appliance learns from its operation state
+        without being asked, so the days analysed before it was declared (an
+        upgrade, a new appliance) are read again for that state, once. Cheap:
+        nothing is analysed again; each day's curve is in its stored report,
+        the hours after midnight in the next day's, and only the teacher's
+        entities are read (one request per day), newest first until the
+        recorder has no state of them. Returns the number of days completed.
+        Raises ``HAError`` (tried again at the next pass)."""
+        current = {backfill_tag(a, t): (a, t) for a, t in teachers(self.appliances) if t.get("mode") == STATE}
+        done = set(self.store.state().get(STATE_TRUTH_KEY) or [])
+        wanted = {
+            tag: at for tag, at in current.items() if tag not in done and at[1]["entity_id"] in ctx.entities
+        }
+        if not wanted:
+            if done - set(current):
+                self.store.set_state(**{STATE_TRUTH_KEY: sorted(done & set(current))})
+            return 0
+        today, cfg = self.today(), ctx.derived.config
+        lookahead = cfg.cycles.lookahead_s
+        filled = 0
+        for day in sorted(self.store.days(), reverse=True):
+            if not 0 < (today - dt.date.fromisoformat(day)).days <= max(1, self.backfill_days):
+                continue
+            report = self.store.load(day)
+            if not report or not report.get("curve"):
+                continue
+            have = {(g.get("key"), g.get("entity_id")) for g in report.get(GROUND_TRUTH_KEY) or []}
+            missing = [(a, t) for a, t in wanted.values() if (a["key"], t["entity_id"]) not in have]
+            if not missing:
+                continue
+            start, end = float(report["start"]), float(report["end"])
+            following = self.store.load((dt.date.fromisoformat(day) + dt.timedelta(days=1)).isoformat())
+            # without the next day's curve, a run still going on at midnight is cut
+            until = min(end + lookahead, self.clock()) if following and following.get("curve") else end
+            histories = self.client.history(
+                teacher_entities([a for a, _ in missing]), start - cfg.context_s, max(until, end)
+            )
+            truths = []
+            for appliance, teacher in missing:
+                entity = teacher["entity_id"]
+                after = [p for p in residual_curve(following or {}, entity) if p[0] < until]
+                scale = ctx.energy_scales.get(teacher.get("energy_entity") or "", 1.0)
+                gt = day_state_truth(
+                    appliance["key"], teacher, histories, report, start, end, scale, after=after, until=until
+                )
+                if gt["covered_s"]:
+                    truths.append(gt)
+            if not truths:
+                break  # the recorder has nothing of them that far back
+            report[GROUND_TRUTH_KEY] = [*(report.get(GROUND_TRUTH_KEY) or []), *truths]
+            self.store.save(day, report)
+            filled += 1
+        self.store.set_state(**{STATE_TRUTH_KEY: sorted((done & set(current)) | set(wanted))})
+        _LOGGER.info(
+            "operation state of %s read again on %d stored day(s)",
+            ", ".join(a["name"] for a, _ in wanted.values()),
+            filled,
+        )
+        return filled
+
+    def _backfill_state_truth_safely(self, ctx: Context) -> None:
+        """Never costs the analyses of the pass."""
+        try:
+            self._backfill_state_truth(ctx)
+        except HAError as err:
+            _LOGGER.warning("operation states of the stored days not read: %s", err)
+        except Exception:
+            _LOGGER.exception("reading the operation states of the stored days failed")
 
     def _taught_watch(self, cfg, histories, start: float, end: float, day: dt.date, ctx: Context) -> list:
         """What the analysis must observe for the plugs that teach a small
@@ -1177,6 +1293,7 @@ class Analyzer:
                 except Exception:
                     _LOGGER.exception("analysis of %s failed", day)
                     failed.append(day.isoformat())
+            self._backfill_state_truth_safely(ctx)
             if done or self._needs_maintenance():
                 self._maintain_safely()
             if done or self._needs_suggestions():

@@ -28,6 +28,41 @@
   the Energy dashboard* and *Replace*.
 - The analysis itself is unchanged.
 
+## 0.39.0
+
+- An appliance followed by its operation state learns its signature by
+  itself (#142). A dishwasher or a dryer declared with its `run` / `stop`
+  state had its energy from the first day, but its signature was learned
+  only after *Learn from its state* was pressed on its card, which few
+  people find. With integration 0.31.0 the learning starts when the
+  appliance is created, and at the first synchronisation after the update
+  for those that exist, with the entities of its device (phase, counter,
+  programme) that no other appliance uses. Nothing changes in what is
+  measured while it learns. Not for a relay (its steps are its own
+  already), an appliance with a power sensor or a signature, nor one whose
+  learning the user stopped or finished.
+- The days already stored count: at its first catch-up the add-on reads the
+  state's history over the stored days once (one request a day, the
+  analysis is not run again) and keeps their runs, so the card shows what
+  the past weeks hold instead of starting from nothing.
+- A run that ends after midnight is one run. It was cut at midnight into
+  two partial uses (a first half without its end, a tail without its
+  start), which a dishwasher started in the evening did every time: half
+  its uses were of no use to learn from, and its signature could not be
+  recognised. The run now belongs to the day it starts in and is measured
+  whole, on the hours the analysis already reads after the day (#131); one
+  still running at the end of those hours is kept out of the learning.
+- *Finish* for a state: offered once the curve found at least two of the
+  appliance's uses with the learned signature (`min_found` in the status;
+  `POST /api/teaching` answers `422 not_validated` before that). An
+  appliance the curve cannot tell apart (a heat-pump dryer's slow 500 W)
+  stays measured by its state, and its card says so.
+- `tools/benchmark.py --learn-state ENTITY[=STATE]` replays that learning
+  on recorded days.
+- Integration 0.31.0: the card says when the recorder does not keep the
+  state (nothing can be learned from it); *Stop learning* is remembered, so
+  the learning does not start again by itself.
+
 ## 0.38.0
 
 - Blocks of variable power (experimental option): a short stop no longer

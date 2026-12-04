@@ -550,8 +550,10 @@ class AnalyzerConnectedTests(unittest.TestCase):
         status_code, body = self.call(
             "POST", "/api/teaching", json.dumps({"appliance": DRYER["key"]}).encode()
         )
-        self.assertEqual(status_code, 200, body)
-        self.assertEqual(body["programs"], [])
+        # the curve never finds a load that ramps up without a step: it is not
+        # tracked from it, and stays measured by its state (#142)
+        self.assertEqual((st["min_found"], st["evaluation"]["found"]), (2, 0))
+        self.assertEqual((status_code, body["error"]), (422, "not_validated"))
 
     def test_residual_curve_keeps_its_own_load(self):
         report = {

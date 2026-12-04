@@ -104,6 +104,17 @@ every use of its power the analysis has. The hidden analyses of the
 measured devices are made with the taught signature too, so that what it
 takes from the others shows.
 
+``--learn-state ENTITY[=STATE]`` replays what the add-on does for an
+appliance followed by its operation state (#142; default state ``run``):
+the appliance stays declared as the installation has it (keep it in
+``--switch``, or take it from ``--from-report``), and its state **teaches**
+without anything being asked. Each day keeps its runs measured on the house
+curve, whole: one that ends after midnight is read on the next day's curve,
+as when the add-on reads its stored days again. The result gives the runs,
+the learned signature (its heatings for a multi-phase one), the registry
+signature it is, how many of the runs the curve found with it, and whether
+*Finish* would be offered.
+
 **Measure what the service does.** The figures only mean something for an
 installation when the analysis is the one its add-on makes:
 
@@ -841,6 +852,62 @@ def truth_reactive(hist: Mapping, config: AnalysisConfig, runs: Sequence) -> flo
 CYCLE_MIN_RUN_S = 600.0  # a shorter run of a connected appliance is not a cycle
 
 
+def state_learning(
+    entity: str,
+    on_state: str,
+    hist: Mapping[str, Sequence[tuple[float, str]]],
+    days,
+    reports: Mapping[str, Mapping],
+    registry: Mapping,
+    config: AnalysisConfig,
+) -> dict:
+    """An appliance followed by its operation state, learning from it as in
+    the add-on (#142): the ground truth of each day (its whole runs on the
+    curve, the hours after midnight from the next day's report, as the
+    add-on reads its stored days again), then the add-on's own learning
+    status over the days, and whether *Finish* would be offered."""
+    teacher = {"entity_id": entity, "mode": teaching.STATE, "on_states": [on_state]}
+    appliance = {"key": entity, "name": entity, "sources": [], "teacher": teacher}
+    summaries = {}
+    for i, (day, start, end) in enumerate(days):
+        following = reports.get(days[i + 1][0]) if i + 1 < len(days) else None
+        until = end + config.cycles.lookahead_s if following else end
+        after = [p for p in teaching.residual_curve(following or {}, entity) if p[0] < until]
+        states = window({entity: hist.get(entity, ())}, start - config.context_s, until)
+        truth = teaching.day_state_truth(
+            entity, teacher, states, reports[day], start, end, after=after, until=until
+        )
+        summary = {k: v for k, v in reports[day].items() if k != "curve"}
+        summaries[day] = {**summary, teaching.GROUND_TRUTH_KEY: [truth]}
+    status = teaching.status(
+        appliance,
+        summaries,
+        registry,
+        days[-1][2] if days else 0.0,
+        config.smallest_step_w(),
+        visible_w=visible_w(list(summaries.values())),
+        adaptive=config.adaptive_threshold,
+    )
+    learned, found = status.get("learned") or {}, (status.get("evaluation") or {}).get("found", 0)
+    runs = [r for s in summaries.values() for r in s[teaching.GROUND_TRUTH_KEY][0]["runs"]]
+    return {
+        "entity_id": entity,
+        "state": on_state,
+        "days": status["days"],
+        "runs": [
+            {k: r.get(k) for k in ("start", "end", "kind", "power_w", "energy_kwh", "cut") if k in r}
+            for r in runs
+        ],
+        "learned": status.get("learned"),
+        "signature": status.get("signature"),
+        "conflict": status.get("conflict"),
+        "evaluation": status.get("evaluation"),
+        "finish": bool(
+            learned.get("recognisable") and not status.get("conflict") and found >= teaching.STATE_MIN_FOUND
+        ),
+    }
+
+
 def _halves(a0: float, a1: float, b0: float, b1: float) -> bool:
     """Whether two spans overlap by half of the shorter."""
     return min(a1, b1) - max(a0, b0) > 0.5 * min(a1 - a0, b1 - b0)
@@ -1045,6 +1112,7 @@ def run(
     teach: Sequence[tuple[str, str]] = (),
     teach_days: int = 4,
     cycles: Sequence[tuple[str, str]] = (),
+    learners: Sequence[tuple[str, str]] = (),
 ) -> dict:
     """Analyse every whole day of ``hist``, then hide each measured device
     of ``config`` (``devices``: only those) on each day and score it.
@@ -1054,7 +1122,9 @@ def run(
     for their first ``teach_days`` days, then go away (#80). ``cycles``:
     ``(entity, state)`` of the connected multi-phase appliances whose
     operation state is only the truth (#26, :func:`cycle_score`); leave them
-    out of ``config``'s switched loads."""
+    out of ``config``'s switched loads. ``learners``: ``(entity, state)`` of
+    the appliances followed by their operation state that learn from it
+    (#142, :func:`state_learning`)."""
     log = log or (lambda *_: None)
 
     def hour(ts: float) -> int:
@@ -1269,6 +1339,15 @@ def run(
             else {}
         ),
         **({"taught": [taught_score(t, taught.get(t.entity), days, reports) for t in plan]} if plan else {}),
+        **(
+            {
+                "state_learning": [
+                    state_learning(e, st, hist, days, reports, registry, config) for e, st in learners
+                ]
+            }
+            if learners
+            else {}
+        ),
         "steps_per_day": round(statistics.mean(r["quality"]["steps"] for r in reports.values()), 1)
         if reports
         else None,
@@ -1474,6 +1553,8 @@ def table(result: Mapping) -> str:
                 )
     for t in result.get("taught") or []:
         lines += ["", *_taught_lines(t)]
+    for g in result.get("state_learning") or []:
+        lines += ["", *_state_learning_lines(g)]
     for c in result.get("cycles") or []:
         lines += [
             "",
@@ -1500,6 +1581,48 @@ def table(result: Mapping) -> str:
         if not c["signatures"]:
             lines.append("  no multi-phase signature in the registry")
     return "\n".join(lines)
+
+
+def _state_learning_lines(g: Mapping) -> list[str]:
+    """An appliance learning from its operation state (#142) as text."""
+    runs = g["runs"]
+    kinds: dict[str, int] = {}
+    for r in runs:
+        kinds[r["kind"]] = kinds.get(r["kind"], 0) + 1
+    lines = [
+        f"appliance learning from its state {g['entity_id']}={g['state']}:",
+        f"  {len(runs)} run(s) on {g['days']} day(s)"
+        + (f" ({', '.join(f'{n} {k}' for k, n in sorted(kinds.items()))})" if runs else "")
+        + (f", {sum(1 for r in runs if r.get('cut'))} cut" if any(r.get("cut") for r in runs) else ""),
+    ]
+    learned = g.get("learned")
+    if not learned:
+        return [*lines, "  nothing learned"]
+    heat = ", ".join(
+        f"{_num(p['power_w'], ' W')} {round(p['duration_s'] / 60)} min at +{round(p['offset_s'] / 60)}"
+        for p in learned.get("phases") or []
+        if p.get("kind") == "heat"
+    )
+    lines.append(
+        f"  learned: {learned['kind']} {_num(learned['power_w'], ' W')},"
+        f" {round(learned['duration_s'] / 60)} min,"
+        f" {learned['energy_kwh']:.2f} kWh a use, from {learned['uses']} of {learned['runs']} run(s)"
+        + (f"; heatings {heat}" if heat else "")
+        + ("" if learned.get("recognisable") else "; the curve cannot show it")
+    )
+    sig, ev = g.get("signature"), g.get("evaluation")
+    if sig:
+        lines.append(
+            f"  signature: {sig['id']}" + ("" if sig.get("in_registry") else " (not in the registry yet)")
+        )
+    if ev:
+        lines.append(
+            f"  found from the curve: {ev['found']}/{ev['uses']} ({_pct(ev['recall'])}),"
+            f" {ev['correct']} right of {ev['detections']} ({_pct(ev['precision'])}),"
+            f" energy {_pct(ev['energy_ratio'])} of the runs'"
+        )
+    lines.append("  Finish " + ("offered" if g.get("finish") else "not offered"))
+    return lines
 
 
 def _clock(ts: float) -> str:
@@ -1796,6 +1919,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="operation state of a multi-phase appliance (default state: run), left in the curve: only the "
         "truth of its cycles, never declared (#26)",
     )
+    ap.add_argument(
+        "--learn-state",
+        action="append",
+        default=[],
+        metavar="ENTITY[=STATE]",
+        help="operation state of an appliance that learns from it as in the add-on (default state: run), "
+        "left declared as the installation has it (#142)",
+    )
     ap.add_argument("--device", action="append", metavar="ENTITY", help="hide only these measured devices")
     ap.add_argument("--tz", help="time zone of the days (default: this machine's)")
     ap.add_argument("--json", help="write the result to this file")
@@ -1836,6 +1967,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         teach=teach,
         teach_days=args.teach_days,
         cycles=cycles,
+        learners=[_pair(s, "run") for s in args.learn_state],
     )
     print(table(result))
     if args.compare:

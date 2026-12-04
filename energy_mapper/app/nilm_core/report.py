@@ -139,6 +139,10 @@ class AnalysisConfig:
     # so far would have found (a rehearsal: the analysis is not changed)
     taught: TaughtConfig = TAUGHT
     taught_watch: list[dict] = field(default_factory=list)
+    # the residual load of the hours read after the day (``ahead``), given
+    # back as ``report["ahead"]``: the runs of a connected appliance that end
+    # after midnight are measured on it (#142). Only when asked
+    keep_ahead: bool = False
     # the reactive power (#112, with the adaptive threshold): the power factor
     # of the grid meter (derived with the grid power of the same reading; a
     # single grid meter), or its reactive power itself (var, one sensor per
@@ -664,6 +668,28 @@ def _ahead_view(
     return points, [own.get((a.start, a.end, a.cycling), a) for a in found], known
 
 
+def _ahead_rows(points, known: list[KnownLoad], end: float, res: float) -> list[dict]:
+    """The residual load after ``end`` in buckets of ``res`` seconds, with
+    what the switched loads draw in each: ``[{"t", "residual", "known":
+    {name: W}}]`` (#142)."""
+    buckets: dict[int, list[float]] = {}
+    for t, v in points:
+        if t >= end:
+            buckets.setdefault(int((t - end) // res), []).append(v)
+    rows = []
+    for k in sorted(buckets):
+        b0 = end + k * res
+        drawn = {kl.name: kl.energy_ws(b0, b0 + res) / res for kl in known}
+        rows.append(
+            {
+                "t": b0,
+                "residual": round(_mean(buckets[k])),
+                "known": {name: round(w) for name, w in drawn.items() if w > 0},
+            }
+        )
+    return rows
+
+
 def analyze(
     histories: dict[str, list[tuple[float, str]]],
     config: AnalysisConfig,
@@ -695,6 +721,7 @@ def analyze(
         except (KeyError, TypeError, ValueError):
             continue
     templates = {k: v for k, v in templates.items() if v}
+    after: list[dict] = []  # the residual load after the day (``keep_ahead``, #142)
     analysed = samples  # what the step engine reads: the samples, without the pulse trains (#134)
     taken: dict[float, float] = {}  # the watts of those trains, by reading
 
@@ -725,6 +752,8 @@ def analyze(
             view, seen, switched = _ahead_view(
                 histories, ahead, config, base_est, uses, end, interval, taken, kept
             )
+            if config.keep_ahead:
+                after[:] = _ahead_rows(view, switched, end, config.curve_resolution_s)
         candidates = find_cycles(view, base_est, seen, switched, start, end, config.cycles, carried=True)
         every = attribute(candidates, seen, templates, config.cycles)
         # then the cycles whose low phases the curve does not show, from their heatings
@@ -921,6 +950,7 @@ def analyze(
         ],
         "activations": [_activation(a) for a in acts],
         **adaptive,
+        **({"ahead": after} if config.keep_ahead else {}),
         "cycles": [c.to_dict() for c in candidates],
         "quality": {
             "samples": len(in_period),

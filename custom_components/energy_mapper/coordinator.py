@@ -40,7 +40,9 @@ from .appliances import (
     signature,
     signature_group,
 )
+from .connected import hass_devices, recorder_filter, state_teacher
 from .const import (
+    AUTO_LEARN_MIN_ADDON,
     CONNECTED_MIN_ADDON,
     DOMAIN,
     HOURLY_CONCURRENCY,
@@ -222,6 +224,9 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.examples_status: dict[str, dict[str, Any]] = {}
         # open examples being completed from the live view: (session, event id)
         self._completing: set[tuple[int, int]] = set()
+        # appliance key -> why it does not learn from its operation state by
+        # itself (#142): "not_recorded" (the recorder does not keep the state)
+        self.learning_off: dict[str, str] = {}
 
     # -- persistence ----------------------------------------------------------
     async def async_load(self) -> None:
@@ -1178,7 +1183,10 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if not any((s.type, s.id) == (source.type, source.id) for s in sources):
                         sources = (*sources, source)
                 self._reimport.add(key)
-            done = replace(target, sources=sources, teacher=None)
+            # stopped or finished by the user: the learning from its state does
+            # not start again by itself (#142)
+            auto = target.auto_learn and not (target.teacher is not None and target.teacher.is_state)
+            done = replace(target, sources=sources, teacher=None, auto_learn=auto)
             self.hass.config_entries.async_update_subentry(
                 entry, appliance_subentries(entry)[target_id], data=done.subentry_data()
             )
@@ -1598,6 +1606,63 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             taken.add(a.key)
             covered.update((s.type, s.id) for s in a.sources)
 
+    @callback
+    def _async_auto_learn(self) -> None:
+        """Every appliance followed by an operation state learns from it
+        without being asked (#142): it gets a state teacher, with the phase
+        state, energy counter and programme of the same device (what the
+        form "Learn from a connected appliance" proposes). Learning only
+        observes, and nothing changes before *Finish*.
+
+        Here at every synchronisation, so an appliance just created or found
+        by the add-on, and those that existed before an upgrade, all start
+        the same way. Not started: once the user stopped or finished it
+        (``auto_learn``), for an appliance a power sensor measures or that
+        has a signature already, with an add-on that would cut the runs at
+        midnight, and for a state the recorder does not keep
+        (``learning_off``: the panel says so)."""
+        current = self.appliances_by_subentry()
+        self.learning_off = {}
+        wanted = {sid: a for sid, a in current.items() if a.learns_from_state is not None}
+        if not wanted or self.appliances_api is False or not self.addon_at_least(AUTO_LEARN_MIN_ADDON):
+            return
+        recorded = recorder_filter(self.hass)
+        listing: list[dict[str, Any]] | None = None
+        entry = self.config_entry
+        for sid, a in wanted.items():
+            source = a.learns_from_state
+            if source is None or self.hass.states.get(source.id) is None:
+                continue  # an entity that is gone: nothing to read
+            if recorded(source.id) is False:
+                self.learning_off[a.key] = "not_recorded"
+                continue
+            if listing is None:
+                listing = hass_devices(self.hass, current.values(), DOMAIN)
+            taken = {
+                e
+                for other in current.values()
+                if other.key != a.key
+                for e in (*(s.id for s in other.sources), *(other.teacher.entities if other.teacher else ()))
+            }
+            found = state_teacher(listing, source.id, source.on_states, taken)
+            if found is None:
+                continue  # nothing says in which states it runs
+            teacher = Teacher(
+                source.id,
+                None,
+                TEACHER_STATE,
+                tuple(found["on_states"]),
+                found["phase_entity"],
+                found["energy_entity"] if (found["energy_entity"] or "").startswith("sensor.") else None,
+                found["program_entity"],
+            )
+            taught = replace(a, teacher=teacher)
+            current[sid] = taught
+            self.hass.config_entries.async_update_subentry(
+                entry, appliance_subentries(entry)[sid], data=taught.subentry_data()
+            )
+            _LOGGER.info("%s learns from its operation state %s by itself", a.name, source.id)
+
     def _discover(self, registry: dict[str, Any], names: dict[str, str]) -> None:
         """A subentry for each appliance the add-on found that none covers."""
         settings = self.config_entry.options.get(OPT_SETTINGS) or {}
@@ -1661,6 +1726,7 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not self.declared and self.appliances_api is not False:
             await self._async_adopt()
         self._discover(registry, names)
+        self._async_auto_learn()
         self._async_check_parked(registry)
         self.powers.update(powers(registry))
         self._known = self.appliances_by_subentry()

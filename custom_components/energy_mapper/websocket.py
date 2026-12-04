@@ -18,13 +18,10 @@ from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers import entity_registry as er
 
 from .api import EnergyMapperApiError, EnergyMapperClient, EnergyMapperConnectionError, EnergyMapperError
 from .appliances import TEACHER_POWER, TEACHER_STATE
-from .connected import devices as connected_devices
-from .connected import recorder_filter
+from .connected import hass_devices
 from .const import (
     CONF_URL,
     CONNECTED_MIN_ADDON,
@@ -284,6 +281,9 @@ def ws_appliances(
                     "power_w": a.power_w,
                     "sources": [s.as_dict() for s in a.sources],
                     "teacher": a.teacher.as_dict() if a.teacher else None,
+                    # why it does not learn from its operation state by itself
+                    # (#142): "not_recorded" (the recorder does not keep the state)
+                    "learning_off": coordinator.learning_off.get(a.key),
                     # labelled examples (#17), and what the analysed days found of them
                     "examples": [dict(e) for e in a.examples],
                     "examples_status": coordinator.examples_status.get(a.key),
@@ -699,26 +699,7 @@ async def ws_connected_devices(
         connection.send_error(msg["id"], ERR_NOT_LOADED, "Energy Mapper is not set up")
         return
     coordinator = entry.runtime_data.coordinator
-    ent_reg = er.async_get(hass)
-    dev_reg = dr.async_get(hass)
-    registry = [
-        {
-            "entity_id": e.entity_id,
-            "device_id": e.device_id,
-            "entity_category": e.entity_category.value if e.entity_category else None,
-            "disabled_by": e.disabled_by,
-        }
-        for e in ent_reg.entities.values()
-        if e.device_id and e.platform != DOMAIN
-    ]
-    states = {
-        s.entity_id: {"state": s.state, "attributes": dict(s.attributes)}
-        for s in hass.states.async_all(["sensor", "select"])
-    }
-    names = {d.id: d.name_by_user or d.name or d.id for d in dev_reg.devices.values()}
-    result = connected_devices(
-        registry, states, names, recorder_filter(hass), coordinator.appliances_by_subentry().values()
-    )
+    result = hass_devices(hass, coordinator.appliances_by_subentry().values(), DOMAIN)
     connection.send_result(
         msg["id"], {"supported": coordinator.addon_at_least(CONNECTED_MIN_ADDON), "devices": result}
     )

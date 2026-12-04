@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import benchmark  # noqa: E402
-from nilm_core import AnalysisConfig, SubmeterConfig  # noqa: E402
+from nilm_core import AnalysisConfig, SubmeterConfig, SwitchedLoadConfig  # noqa: E402
 from synth import DAY0, HOUR, Cycling, House, Steady  # noqa: E402
 
 DAY = 86400.0
@@ -265,6 +265,15 @@ class CycleTruthTest(unittest.TestCase):
         states += [(DAY0 + 5 * DAY, "unavailable"), (DAY0 + 6 * DAY, "ready")]
         hist[STATE] = states
         cls.result = benchmark.run(hist, AnalysisConfig(grid_entity=GRID), TZ, cycles=[(STATE, "run")])
+        # the same appliance declared by its state, learning from it (#142)
+        cls.learning = benchmark.run(
+            hist,
+            AnalysisConfig(
+                grid_entity=GRID, switched_loads=[SwitchedLoadConfig(STATE, "Dishwasher", ("run",))]
+            ),
+            TZ,
+            learners=[(STATE, "run")],
+        )
 
     def test_learned_and_scored(self):
         (c,) = self.result["cycles"]
@@ -277,6 +286,19 @@ class CycleTruthTest(unittest.TestCase):
         self.assertEqual(g["unverified"], 1)
         self.assertLess(abs(g["energy_ratio"] - 1.0), 0.25)
         self.assertIn("multi-phase appliance left in the curve", benchmark.table(self.result))
+
+    def test_learning_from_the_state(self):
+        (g,) = self.learning["state_learning"]
+        self.assertEqual((g["entity_id"], g["state"], len(g["runs"])), (STATE, "run", 5))
+        self.assertEqual({r["kind"] for r in g["runs"]}, {"multiphase"})
+        self.assertEqual(g["learned"]["kind"], "multiphase")
+        self.assertTrue(g["signature"]["in_registry"])
+        self.assertGreaterEqual(g["evaluation"]["found"], 4)
+        self.assertTrue(g["finish"])
+        text = benchmark.table(self.learning)
+        self.assertIn("appliance learning from its state", text)
+        self.assertIn("Finish offered", text)
+        self.assertNotIn("state_learning", self.result)
 
     def test_state_runs(self):
         states = [(0.0, "ready"), (100.0, "run"), (400.0, "ready"), (1000.0, "run"), (5000.0, "ready")]

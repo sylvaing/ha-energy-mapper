@@ -48,6 +48,7 @@ Pure Python, standard library only, no clock, no I/O.
 
 from __future__ import annotations
 
+import math
 import statistics
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -103,6 +104,8 @@ class Run:
     counter_kwh: float | None = None  # the energy counter's delta over the run
     # the phase state's phases: [{state, offset_s, duration_s, power_w}]
     named_phases: list[dict] = field(default_factory=list)
+    # still running where the readings stop (#142): measured so far, not a whole use
+    cut: bool = False
 
     @property
     def duration_s(self) -> float:
@@ -132,6 +135,8 @@ class Run:
                 out["counter_kwh"] = round(self.counter_kwh, 3)
             if self.named_phases:
                 out["named_phases"] = [dict(p) for p in self.named_phases]
+            if self.cut:
+                out["cut"] = True
         return out
 
     @classmethod
@@ -152,6 +157,7 @@ class Run:
             program=None if d.get("program") is None else str(d["program"]),
             counter_kwh=_num(d.get("counter_kwh")),
             named_phases=[dict(p) for p in d.get("named_phases") or [] if isinstance(p, Mapping)],
+            cut=bool(d.get("cut")),
         )
 
 
@@ -355,6 +361,21 @@ def _program(programs: Sequence[StateSegment], a: float, b: float) -> str | None
     return max(held, key=lambda k: (held[k], k)) if held else None
 
 
+def _spans(segs: Sequence[StateSegment], on: set[str], cfg: GroundTruthConfig) -> list[tuple[float, float]]:
+    """The runs of the state segments: the periods in one of the ``on``
+    states (pauses shorter than ``max_gap_s`` inside), of at least
+    ``min_run_s``."""
+    spans: list[list[float]] = []
+    for a, b, v in segs:
+        if v not in on:
+            continue
+        if spans and a - spans[-1][1] < cfg.max_gap_s:
+            spans[-1][1] = b
+        else:
+            spans.append([a, b])
+    return [(a, b) for a, b in spans if b - a >= cfg.min_run_s]
+
+
 def state_runs(
     states: Sequence[tuple[float, str | None]],
     on_states: Sequence[str],
@@ -365,6 +386,7 @@ def state_runs(
     phases: Sequence[tuple[float, str | None]] | None = None,
     programs: Sequence[tuple[float, str | None]] | None = None,
     counter: Sequence[tuple[float, float]] | None = None,
+    until: float | None = None,
 ) -> tuple[list[Run], list[tuple[float, float]]]:
     """The runs of a connected appliance within ``[start, end)`` and the
     periods its operation state reported.
@@ -379,38 +401,54 @@ def state_runs(
     phase state) names its phases with their power, ``programs`` (the
     programme state) gives its programme, ``counter`` (sorted ``(t, kWh)``
     of a cumulative energy counter) its counted energy, read
-    ``counter_lag_s`` after its end (a coarse counter reports late)."""
+    ``counter_lag_s`` after its end (a coarse counter reports late).
+
+    ``until`` (#142): the states and the curve are known up to there, past
+    the end of the day. **A run then belongs to the day it starts in** and
+    is measured whole: one that goes on after ``end`` (a dishwasher started
+    in the evening) is read to its end, and one that started before
+    ``start`` is left to the day before (the states before ``start`` tell).
+    A run still going on at ``until`` is measured so far and marked ``cut``.
+    The covered periods are those of the day, and the end of a run that
+    outlasts it. Without ``until`` the runs are clipped to the day, as
+    before."""
     cfg = config or GroundTruthConfig()
     on = set(on_states)
-    segs = state_segments(states, start, end)
-    spans: list[list[float]] = []
-    for a, b, v in segs:
-        if v not in on:
-            continue
-        if spans and a - spans[-1][1] < cfg.max_gap_s:
-            spans[-1][1] = b
-        else:
-            spans.append([a, b])
-    spans = [s for s in spans if s[1] - s[0] >= cfg.min_run_s]
+    whole = until is not None
+    limit = max(until, end) if until is not None else end
+    day_segs = state_segments(states, start, end)
+    if whole:
+        every = _spans(state_segments(states, -math.inf, limit), on, cfg)
+        spans = [(a, b) for a, b in every if start <= a < end]
+    else:
+        every = spans = _spans(day_segs, on, cfg)
     curve = sorted(curve)
     times = [t for t, _ in curve]
-    phase_segs = state_segments(phases, start, end) if phases else []
-    program_segs = state_segments(programs, start, end) if programs else []
+    phase_segs = state_segments(phases, start, limit) if phases else []
+    program_segs = state_segments(programs, start, limit) if programs else []
     counter = sorted(counter) if counter else []
     runs = []
-    for i, (a, b) in enumerate(spans):
+    periods = covered(day_segs)
+    for a, b in spans:
         base, excess = measure_run(curve, a, b, cfg.runs, times)
         run = _classify(excess, a, b, cfg)
         run.source = "state"
         run.baseline_w = base
         run.program = _program(program_segs, a, b)
+        run.cut = whole and b >= limit
         if phase_segs:
             run.named_phases = _named_phases(excess, phase_segs, a, b)
         if counter:
-            limit = spans[i + 1][0] if i + 1 < len(spans) else end
-            run.counter_kwh = counter_delta(counter, a, min(b + cfg.counter_lag_s, max(limit, b)))
+            following = min((x for x, _ in every if x > a), default=limit)
+            run.counter_kwh = counter_delta(counter, a, min(b + cfg.counter_lag_s, max(following, b)))
+        if b > end:
+            # the end of a run that outlasts the day is known too
+            if periods and periods[-1][1] >= end:
+                periods[-1] = (periods[-1][0], b)
+            else:
+                periods.append((end, b))
         runs.append(run)
-    return runs, covered(segs)
+    return runs, periods
 
 
 # ---------------------------------------------------------------------------

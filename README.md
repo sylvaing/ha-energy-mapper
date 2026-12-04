@@ -510,6 +510,16 @@ finds the appliance; *Finish* adds the learned signature (one per programme when
 is recorded) and keeps the state as a source. Without a counter or a programme, the state
 alone is enough.
 
+**No button to press** ([#142](https://github.com/sylvaing/ha-energy-mapper/issues/142), add-on
+0.39.0, integration 0.31.0): an appliance tracked by an operation state learns its signature by
+itself, from the day it is created (and after the update for those you already have), with the
+days already stored. Its card shows the learning as above; nothing changes in its energy
+meanwhile. A cycle that ends after midnight is one use. *Finish* is offered once the curve
+found the appliance at least twice with what it learned; an appliance the curve cannot tell
+apart (a heat-pump dryer's slow, low power) simply stays measured by its state. *Stop learning*
+is remembered. If the recorder does not keep the state, the card says so: nothing can be
+learned from it. A relay (`switch`…) does not learn: its power steps are its own already.
+
 **Appliances tracked by an operation state** (a `sensor` such as `run` / `stop`): since add-on
 0.14.0 each run is measured over the whole run instead of from a power step at the start and
 the end, so an appliance that starts slowly (a heat-pump dryer) or whose power changes during
@@ -720,7 +730,8 @@ use synthetic households only; real recorder extracts stay outside the repositor
 sub-meters as ground truth: run it before and after a change of the engine. It scores each
 measured device through the signature registry and, without it, by the uses of similar power
 that cover its runs. `--cycle-truth ENTITY=STATE` scores the multi-phase cycles against a
-connected appliance's operation state, the appliance left in the curve.
+connected appliance's operation state, the appliance left in the curve; `--learn-state
+ENTITY=STATE` replays what an appliance tracked by its state learns from it.
 
 Layout: `energy_mapper/` is the add-on (with the engine library `app/nilm_core/`, standard
 library only), `custom_components/energy_mapper/` the integration, `frontend/` the panel
@@ -1328,6 +1339,17 @@ d'une utilisation, les phases, les programmes vus et la façon dont la courbe re
 l'appareil ; *Terminer* ajoute la signature apprise (une par programme quand le programme est
 enregistré) et garde l'état comme source. Sans compteur ni programme, l'état seul suffit.
 
+**Aucun bouton à presser** ([#142](https://github.com/sylvaing/ha-energy-mapper/issues/142),
+add-on 0.39.0, intégration 0.31.0) : un appareil suivi par un état de fonctionnement apprend sa
+signature tout seul, dès sa création (et après la mise à jour pour ceux que vous avez déjà),
+avec les jours déjà enregistrés. Sa carte montre l'apprentissage comme ci-dessus ; son énergie
+ne change pas pendant ce temps. Un cycle qui se termine après minuit est une seule utilisation.
+*Terminer* est proposé quand la courbe a retrouvé l'appareil au moins deux fois avec ce qu'elle
+a appris ; un appareil que la courbe ne distingue pas (la puissance faible et lente d'un
+sèche-linge à pompe à chaleur) reste simplement mesuré par son état. *Arrêter l'apprentissage*
+est retenu. Si l'enregistreur ne conserve pas l'état, la carte le dit : rien ne peut en être
+appris. Un relais (`switch`…) n'apprend pas : ses marches de puissance sont déjà les siennes.
+
 **Appareils suivis par un état de fonctionnement** (un `sensor` comme `run` / `stop`) : depuis
 l'add-on 0.14.0, chaque cycle est mesuré sur toute sa durée au lieu d'une marche de puissance
 au début et à la fin, si bien qu'un appareil qui démarre lentement (un sèche-linge à pompe à
@@ -1556,7 +1578,8 @@ sous-compteurs comme vérité : à lancer avant et après un changement du moteu
 appareil mesuré à travers le registre des signatures et, sans lui, par les usages de puissance
 voisine qui recouvrent ses utilisations. `--cycle-truth ENTITÉ=ÉTAT` note les cycles à
 plusieurs phases contre l'état de fonctionnement d'un appareil connecté, laissé dans la
-courbe. Les commandes de
+courbe ; `--learn-state ENTITÉ=ÉTAT` rejoue ce qu'un appareil suivi par son état en apprend.
+Les commandes de
 test (unittest pour le moteur, pytest pour l'intégration, npm pour le panneau, ruff) et le
 fonctionnement des *pull requests* sont décrits dans la section
 [Contributing](#contributing). Code, commentaires et commits en anglais.
