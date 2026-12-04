@@ -3166,7 +3166,9 @@ Other parts of the integration:
   `energy_mapper` or `<repository>_energy_mapper`, host name the slug with dashes, port 8099),
   else an empty field whose hint gives the standalone form `http://<host>:8099` (#32).
 - **Coordinator**: polls `/api/health` every 5 minutes; setup raises `ConfigEntryNotReady`
-  while the add-on does not answer.
+  while the add-on does not answer. `energy_mapper/status` updates the health the entities
+  show without rescheduling the poll (`async_set_updated_data` would: the panel asks for the
+  status when it opens, which postponed the next synchronisation each time, #167).
 - **Panel**: `panel_custom` registration (`/energy-mapper`, element `energy-mapper-panel`,
   icon `mdi:home-lightning-bolt-outline`, not admin-only), bundle served from
   `/energy_mapper_frontend/` with a content hash in the URL.
@@ -3210,7 +3212,10 @@ of the registry at the time of the import: past days are not re-attributed when 
 moves on.
 
 **Synchronisation** (`coordinator.py`), in a background task after each successful health
-poll (every 5 minutes) and after `energy_mapper/analyze`:
+poll (every 5 minutes), after `energy_mapper/analyze`, and once more when Home Assistant has
+started if the entry was set up during the boot (`async_at_started`, integration 0.33.0+, #167:
+the entities of other integrations, such as the operation states appliances learn from, may
+not exist at the first one):
 
 1. `GET /api/days` and `GET /api/signatures`. A day is *changed* when it was never imported or
    its `generated` time differs from the one imported (new day, or `POST /api/analyze`).
@@ -4006,7 +4011,8 @@ its power is its measured level, and a signature of it would only compete with i
 `connected.state_teacher` proposes: the source's entity and on-states (else the running
 options of the state), and the phase, counter (a `sensor`) and programme of its device that no
 other appliance uses. No `since`: every stored day counts. It waits for an add-on that
-measures whole runs (`AUTO_LEARN_MIN_ADDON`) and for the state to exist, and does nothing for
+measures whole runs (`AUTO_LEARN_MIN_ADDON`) and for the state to exist (a state created
+later in the boot is found by the synchronisation at Home Assistant's start, #167), and does nothing for
 a state the recorder does not keep (`learning_off: "not_recorded"` in `energy_mapper/appliances`,
 which the card shows). `auto_learn: false` is written in the subentry when the user stops or
 finishes a state teacher (never sent to the add-on): the learning is not started again behind

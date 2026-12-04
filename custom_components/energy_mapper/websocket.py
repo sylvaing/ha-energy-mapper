@@ -139,7 +139,11 @@ async def ws_status(
         except EnergyMapperError as err:
             error = str(err)
         else:
-            coordinator.async_set_updated_data(health)
+            # what the entities show, without rescheduling the poll (and the
+            # synchronisation it runs) as async_set_updated_data would (#167)
+            coordinator.data = health
+            coordinator.last_update_success = True
+            coordinator.async_update_listeners()
     else:
         error = entry.reason or f"entry {entry.state.value}"
     connection.send_result(

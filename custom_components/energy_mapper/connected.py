@@ -273,7 +273,15 @@ def hass_devices(hass: Any, appliances: Iterable[Any], own_platform: str) -> lis
         s.entity_id: {"state": s.state, "attributes": dict(s.attributes)}
         for s in hass.states.async_all(["sensor", "select"])
     }
-    names = {d.id: d.name_by_user or d.name or d.id for d in dr.async_get(hass).devices.values()}
+    # the devices of the listed entities, one by one: using
+    # ``DeviceRegistry.devices`` as a mapping is deprecated (HA 2027.9), and
+    # iterating it gives ids, not entries, in older releases (#167)
+    device_registry = dr.async_get(hass)
+    names = {
+        d.id: d.name_by_user or d.name or d.id
+        for d in map(device_registry.async_get, {e["device_id"] for e in registry})
+        if d is not None
+    }
     return devices(registry, states, names, recorder_filter(hass), appliances)
 
 

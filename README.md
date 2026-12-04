@@ -513,7 +513,8 @@ alone is enough.
 **No button to press** ([#142](https://github.com/sylvaing/ha-energy-mapper/issues/142), add-on
 0.39.0, integration 0.31.0): an appliance tracked by an operation state learns its signature by
 itself, from the day it is created (and after the update for those you already have), with the
-days already stored. Its card shows the learning as above; nothing changes in its energy
+days already stored (and, for a state that appears late in Home Assistant's start, within
+seconds of the start: integration 0.33.0+). Its card shows the learning as above; nothing changes in its energy
 meanwhile. A cycle that ends after midnight is one use. *Finish* is offered once the curve
 found the appliance at least twice with what it learned; an appliance the curve cannot tell
 apart (a heat-pump dryer's slow, low power) simply stays measured by its state. *Stop learning*

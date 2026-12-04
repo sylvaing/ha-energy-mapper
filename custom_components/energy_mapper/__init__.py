@@ -15,12 +15,13 @@ from types import MappingProxyType
 
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
@@ -65,6 +66,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: EnergyMapperConfigEntry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
     await async_register_panel(hass)
+    if hass.state is not CoreState.running:
+        # set up during the boot: the entities of other integrations (the
+        # operation states the appliances learn from, #142) may not exist
+        # yet, so once more when Home Assistant has started (#167)
+        @callback
+        def _started(_: HomeAssistant) -> None:
+            coordinator.async_schedule_sync()
+
+        entry.async_on_unload(async_at_started(hass, _started))
     return True
 
 
