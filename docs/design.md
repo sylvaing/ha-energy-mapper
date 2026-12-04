@@ -781,9 +781,68 @@ over each run, after the relays (their power taken out):
    operation state's other states are not "on".
 
 Relays (every other domain) are measured from their steps exactly as before: the analysis of
-a day without operation-state loads is unchanged. A load running during the run (a kettle, an
-oven) is counted in it, as a low load next to a multi-phase cycle is (§ 4.9); a relay that
-switches during the run is not (its power is taken out first).
+a day without operation-state loads is unchanged. A relay that switches during the run is not
+counted in it (its power is taken out first).
+
+**Counted once** (#130, add-on 0.41.0, `known.settle_runs`, `report.settle_known`). Being
+transparent, such a load had everything the house drew during its run **and** the uses the
+curve found meanwhile were uses of their own: its heatings (a signature proposed in the review,
+of an appliance already known) and whatever else was used. The curve capped the totals (the
+load first), but the uses, the day's signatures and the registry held the energy twice. Once the
+step engine has the day's uses (cycles recognised), and before they are clustered, the runs are
+settled:
+
+1. *Whose use.* A use is **inside** a run when it starts and ends within it, 2 minutes allowed
+   on each side (`inside_margin_s`: the state is reported late, the load ramps down). One that
+   starts before the run or goes on after it is another appliance's, whole: never half-claimed.
+   A use inside is the load's **own** when it agrees with its `Envelope`
+   (`SwitchedLoadConfig.envelope`, `known.own_uses`): a recognised cycle of a linked signature
+   or within the match distance of its cycle; a use of one of its levels (15 %); a steady use
+   that starts within 5 minutes of where its cycle heats, lasts 0.5 to 2 times that heating and
+   draws that heating's power or more (another programme heats harder, or something started in
+   the same reading); a use of the power of one of its heatings (15 %), the nearest to where the
+   cycle puts them first, for at most twice the cycle's heating time (an oven of that power is
+   not a third heating). **Without an envelope every use inside is its own**: the state says the
+   appliance runs and nothing says what else does; the energy stays where it was, without the
+   duplicate. A use inside the runs of two loads goes to the one known to draw it, then to the
+   shortest run.
+2. *The envelope* (`teaching.envelope_of`, set by the service on each analysis). The registry
+   signatures linked to the appliance (after *Finish*: their ids, the template of a multi-phase
+   one, the power of the others), and, while its state teaches (#142), what `learn` made of its
+   runs so far once `ENVELOPE_MIN_USES` (2) of them agree: one run may hold a neighbour's use.
+   The ground truth it is learned from is measured apart (`day_state_truth`, on the report's
+   curve), so the envelope does not feed itself.
+3. *Measured again.* Each load is measured (`measure_run`, baseline and excess) on the residual
+   load **without the uses that are not its own**: a neighbour just before or after the run no
+   longer raises its baseline, one during the run is no longer in it. A run under `min_w`
+   without them is no longer a run (its uses stay uses).
+4. *Two loads at once.* Each one's excess held the other. The run that started last is measured
+   first: what the other drew just before it started, besides its own uses (`_level_before`),
+   is taken out of the load it is measured on for as long as the other runs, so its two
+   baselines agree; its profile (besides its own uses, already out) is then taken out of the
+   load the others are measured on.
+
+An own use is not an activation: it is in no signature, in no registry count, and is reported
+in `own_uses` (`load`: the entity). The candidate cycles (`cycles`) are untouched, so the
+registry still learns the appliance's template and the state learning is still validated by
+what the curve finds: for a multi-phase appliance the candidates near its template, for the
+others the own uses of its signature (`groundtruth.detections(own=…)`). After *Finish* the
+appliance has its state and its signature: inside a run the recognised cycle is the run (an own
+use), outside the runs the state covers (the integration down) it is found by the curve alone.
+
+Limits. A use of the power of one of its heatings during the run is counted in it (bounded by
+the heating time). What the curve did not find as a use (a slow ramp, a load under the
+threshold) stays in the run, as a low load next to a multi-phase cycle does (§ 4.9). With no
+envelope, the appliances used during the run are in it. Two loads at once are told apart by
+what each drew before the other started: a first approximation when both vary.
+
+*On recorded days* (two weeks, a dishwasher and a heat-pump dryer followed by their state,
+`--learn-state`): 46 uses are the loads' own; the uses found during the runs carry 11.5 kWh
+instead of 21.8 next to 18 kWh of loads; the registry signature made of the dishwasher's
+heatings goes from 20 uses (9.2 kWh) to 7 (3.7 kWh, the other appliances of that power); the
+dishwasher's evening runs are unchanged (0.87 to 1.09 kWh), a run with cooking next to it
+goes from 1.28 to 1.03 kWh, and a run started during the dryer's from 0.90 to 0.98 kWh while
+the dryer's stays at 1.0 kWh. The hidden sub-meters' scores and the cycle truth are unchanged.
 
 **Variable loads** (#16, `SwitchedLoadConfig.variable`; `switched_loads[].variable` in the
 settings, `variable` on an appliance's switched-load source). An EV charger or an inverter
@@ -3983,10 +4042,11 @@ of which half were tails and heads, 5 found; whole, 10 runs, all multi-phase wit
 2 kW heatings, a template learned from 6 of them (1.3 kWh a use), found 5 times out of 10 with
 no false detection: *Finish* is offered. A heat-pump dryer (a slow 500 W): 7 runs of mixed
 kinds (the house's other loads are in them), nothing recognisable, 0 found: it stays measured
-by its state, which is the right answer. Limits, for #130: a run-mode load takes everything
-above the baseline during the run, another appliance's use included; two run-mode loads that
-overlap each hold the other's draw; and an appliance finished this way has a state source and
-a signature source whose energies must not be added.
+by its state, which is the right answer. What was left for #130 (a run-mode load took
+everything above the baseline during the run, another appliance's use included; two run-mode
+loads that overlap each held the other's draw; an appliance finished this way has a state
+source and a signature source whose energies must not be added) is settled since add-on
+0.41.0 (§ 4.3, *Counted once*).
 
 **Integration** (`connected.py`, pure, unit tested). `energy_mapper/connected_devices` lists
 the devices having a `sensor` of the `enum` device class, from the entity registry (not
@@ -4564,7 +4624,9 @@ after.
   from the next day's curve, as the add-on reads its stored days again), then the add-on's own
   status over the days (`state_learning[]` in the result: the runs, what was learned, its
   registry signature, how many runs the curve found with it, and whether *Finish* would be
-  offered).
+  offered). The days are analysed in order (`_in_order`), each one with the envelope the state
+  taught on the days before (#130, § 4.3): the uses found during the runs that agree with it
+  are the appliance's own.
 - **A multi-phase appliance's state as the truth** (`--cycle-truth ENTITY[=STATE]`, state `run`
   by default; #26, § 4.9). A connected washing machine, dryer or dishwasher whose operation
   state says when it runs is **not** declared to the analysis (it is removed from the switched

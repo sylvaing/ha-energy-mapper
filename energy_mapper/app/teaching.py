@@ -101,6 +101,9 @@ SMALL_BAR = {"min_uses": 5, "recall": 0.7, "precision": 0.8}
 # learned may be tracked from the curve once the curve found that many of its
 # uses with it (one use found may be a neighbour's)
 STATE_MIN_FOUND = 2
+# what such an appliance learned tells which uses inside its runs are its own
+# (#130) once that many of its runs agree (one run may hold a neighbour's use)
+ENVELOPE_MIN_USES = 2
 # the states of a small appliance's learning
 LEARNING, READY, UNRELIABLE, UNSEEN = "learning", "ready", "unreliable", "unseen"
 
@@ -445,6 +448,49 @@ def status(
     return out
 
 
+def envelope_of(
+    appliance: Mapping,
+    entity_id: str,
+    summaries: Mapping[str, Mapping],
+    registry: Mapping | None,
+    step_threshold_w: float = 300.0,
+) -> dict | None:
+    """What the appliance followed by the operation state ``entity_id`` is
+    known to draw (#130, :class:`nilm_core.known.Envelope` as a dict), None
+    while nothing is known:
+
+    - the registry signatures linked to the appliance (after *Finish*, or
+      named by the user): their ids, the template of a multi-phase one, the
+      power of the others;
+    - while its state teaches (#142): what was learned from its runs so far,
+      once :data:`ENVELOPE_MIN_USES` of them agree (the template of a
+      multi-phase appliance, the level of a steady or cycling one)."""
+    phases: list[dict] = []
+    levels: list[float] = []
+    linked = {s.get("id") for s in appliance.get("sources") or [] if s.get("type") == "signature"}
+    ids = []
+    for sig in (registry or {}).get("signatures") or []:
+        if sig.get("id") not in linked:
+            continue
+        ids.append(sig["id"])
+        if sig.get("kind") == MULTIPHASE:
+            if not phases:
+                phases = [p.to_dict() for p in _phases(sig)]
+        elif sig.get("kind") in (STEADY, "cycling") and float(sig.get("power_w") or 0.0) > 0:
+            levels.append(float(sig["power_w"]))
+    teacher = appliance.get("teacher") or {}
+    if teacher.get("mode") == STATE and teacher.get("entity_id") == entity_id:
+        learned = learn(_runs(truth_days(summaries, appliance["key"], entity_id)), step_threshold_w)
+        if learned is not None and learned.uses >= ENVELOPE_MIN_USES:
+            if learned.kind == MULTIPHASE:
+                phases = phases or [p.to_dict() for p in learned.phases]
+            elif learned.power_w > 0:
+                levels.append(float(learned.power_w))
+    if not (phases or levels or ids):
+        return None
+    return {"phases": phases, "levels": levels, "signatures": ids}
+
+
 def _program_recorded(days: Mapping[str, Mapping]) -> bool | None:
     """Whether the programme state was recorded on some learning day."""
     seen = [gt.get("program_recorded") for gt in days.values() if "program_recorded" in gt]
@@ -469,7 +515,13 @@ def evaluate_days(
     per_day = []
     for day, gt in days.items():
         found = detections(
-            summaries[day], sig["id"], matcher.match, template, gt_config.cycles.match_distance
+            summaries[day],
+            sig["id"],
+            matcher.match,
+            template,
+            gt_config.cycles.match_distance,
+            # a connected appliance's uses found during its runs are its own (#130)
+            own=gt.get("entity_id") if gt.get("mode") == STATE else None,
         )
         if gt.get("until") is not None:
             # the runs belong to the day they start in (#142): so do the

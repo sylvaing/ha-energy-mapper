@@ -113,7 +113,9 @@ curve, whole: one that ends after midnight is read on the next day's curve,
 as when the add-on reads its stored days again. The result gives the runs,
 the learned signature (its heatings for a multi-phase one), the registry
 signature it is, how many of the runs the curve found with it, and whether
-*Finish* would be offered.
+*Finish* would be offered. The days are analysed in order, each one with what
+the state taught on the days before it: the uses found during the
+appliance's runs that agree with it are its own (#130).
 
 **Measure what the service does.** The figures only mean something for an
 installation when the analysis is the one its add-on makes:
@@ -157,7 +159,7 @@ from nilm_core import AnalysisConfig, SubmeterConfig, SwitchedLoadConfig, analyz
 from nilm_core.cold import GROUP as COLD  # noqa: E402
 from nilm_core.cold import alike  # noqa: E402
 from nilm_core.groundtruth import Run, merge_evaluations, runs_of  # noqa: E402
-from nilm_core.known import UNAVAILABLE, measure_run, state_intervals  # noqa: E402
+from nilm_core.known import RUN, UNAVAILABLE, Envelope, measure_run, state_intervals  # noqa: E402
 from nilm_core.quality import visible_w  # noqa: E402
 from nilm_core.reactive import agree as same_reactive  # noqa: E402
 from nilm_core.registry import MULTIPHASE, cold_models, small_models, variable_models  # noqa: E402
@@ -389,8 +391,29 @@ class Teach:
         return {"key": self.name, "name": self.name, "teacher": {"entity_id": self.entity}}
 
 
+def _state_truth(entity: str, on_state: str, hist, days, i: int, reports, config: AnalysisConfig) -> dict:
+    """The ground truth of day ``i`` of an appliance followed by its
+    operation state (#142): its whole runs on the day's curve, the hours
+    after midnight from the next day's report when it is there."""
+    day, start, end = days[i]
+    teacher = {"entity_id": entity, "mode": teaching.STATE, "on_states": [on_state]}
+    following = reports.get(days[i + 1][0]) if i + 1 < len(days) else None
+    until = end + config.cycles.lookahead_s if following else end
+    after = [p for p in teaching.residual_curve(following or {}, entity) if p[0] < until]
+    states = window({entity: hist.get(entity, ())}, start - config.context_s, until)
+    return teaching.day_state_truth(
+        entity, teacher, states, reports[day], start, end, after=after, until=until
+    )
+
+
+def _learner(entity: str, on_state: str) -> dict:
+    """The appliance a ``--learn-state`` state stands for."""
+    teacher = {"entity_id": entity, "mode": teaching.STATE, "on_states": [on_state]}
+    return {"key": entity, "name": entity, "sources": [], "teacher": teacher}
+
+
 def _in_order(
-    windows, config, days, hour, log=None, teach=(), taught=None, aheads=None
+    windows, config, days, hour, log=None, teach=(), taught=None, aheads=None, learners=(), hist=None
 ) -> tuple[dict[str, dict], dict]:
     """``(reports, registry)``: the days analysed in order, each one with
     the cold appliances the days before it taught and the long small uses
@@ -398,12 +421,29 @@ def _in_order(
     (:class:`Teach`), as the add-on does it; ``taught`` (a dict) receives,
     per plug, its days of teaching, its learning status at the end of them
     and the signature made. ``aheads``: per day, the hours after it, read
-    for the cycles (#131)."""
+    for the cycles (#131). ``learners``: ``(entity, state)`` of the
+    appliances that learn from their operation state (#142), read in
+    ``hist``: each day is analysed with what their runs of the days before
+    taught (#130), as the add-on does."""
     reports: dict[str, dict] = {}
     summaries: dict[str, dict] = {}
     registry = None
     seen = {t.entity: [] for t in teach}  # the days each plug taught
-    for day, start, end in days:
+    truths_of: dict[str, dict[str, dict]] = {}  # day -> entity -> the state's ground truth
+    for i, (day, start, end) in enumerate(days):
+        loads = []
+        for load in config.switched_loads:
+            state = next((s for e, s in learners if e == load.entity_id), None)
+            if state is not None and load.measure == RUN:
+                known = {
+                    d: {**summaries[d], teaching.GROUND_TRUTH_KEY: list(truths_of[d].values())}
+                    for d in summaries
+                }
+                found = teaching.envelope_of(
+                    _learner(load.entity_id, state), load.entity_id, known, registry, config.smallest_step_w()
+                )
+                load = dataclasses.replace(load, envelope=Envelope.from_dict(found) if found else None)
+            loads.append(load)
         truths = []
         watch = []
         for t in teach:
@@ -419,6 +459,7 @@ def _in_order(
             seen[t.entity].append(day)
         cfg = dataclasses.replace(
             config,
+            switched_loads=loads,
             cold_models=cold_models(registry) if config.cold_config() is not None else [],
             small_models=small_models(registry),
             variable_models=variable_models(registry),
@@ -430,6 +471,13 @@ def _in_order(
             teaching.attach(truths, watched)
             reports[day][teaching.GROUND_TRUTH_KEY] = truths
         summaries[day] = {k: v for k, v in reports[day].items() if k != "curve"}
+        # the day's runs of the learners, and the day before's read again
+        # now that the hours after its midnight are analysed
+        for j in (i - 1, i) if learners else ():
+            if j >= 0:
+                truths_of[days[j][0]] = {
+                    e: _state_truth(e, s, hist or {}, days[: i + 1], j, reports, config) for e, s in learners
+                }
         registry = update_registry(registry, summaries, end, local_hour=hour)
         for t in teach:
             if not (seen[t.entity] and seen[t.entity][-1] == day and len(seen[t.entity]) == t.days):
@@ -866,17 +914,10 @@ def state_learning(
     curve, the hours after midnight from the next day's report, as the
     add-on reads its stored days again), then the add-on's own learning
     status over the days, and whether *Finish* would be offered."""
-    teacher = {"entity_id": entity, "mode": teaching.STATE, "on_states": [on_state]}
-    appliance = {"key": entity, "name": entity, "sources": [], "teacher": teacher}
+    appliance = _learner(entity, on_state)
     summaries = {}
-    for i, (day, start, end) in enumerate(days):
-        following = reports.get(days[i + 1][0]) if i + 1 < len(days) else None
-        until = end + config.cycles.lookahead_s if following else end
-        after = [p for p in teaching.residual_curve(following or {}, entity) if p[0] < until]
-        states = window({entity: hist.get(entity, ())}, start - config.context_s, until)
-        truth = teaching.day_state_truth(
-            entity, teacher, states, reports[day], start, end, after=after, until=until
-        )
+    for i, (day, _, _) in enumerate(days):
+        truth = _state_truth(entity, on_state, hist, days, i, reports, config)
         summary = {k: v for k, v in reports[day].items() if k != "curve"}
         summaries[day] = {**summary, teaching.GROUND_TRUTH_KEY: [truth]}
     status = teaching.status(
@@ -1160,7 +1201,9 @@ def run(
     ]
     taught: dict[str, dict] = {}
     if ordered:  # in order: each day with what the days before it taught
-        reports, taught_registry = _in_order(windows, config, days, hour, log, plan, taught, aheads)
+        reports, taught_registry = _in_order(
+            windows, config, days, hour, log, plan, taught, aheads, learners, hist
+        )
     else:
         for day, start, end in days:
             reports[day] = analyze(windows[day], config, start, end, local_hour=hour, ahead=aheads[day])
@@ -1193,7 +1236,9 @@ def run(
         usual = statistics.median(r.power_w for r in every) if every else None
         # with the cold appliances, the hidden analyses are made in order too
         hidden_reports, hidden_registry = (
-            _in_order(windows, hidden, days, hour, teach=plan) if ordered else ({}, {})
+            _in_order(windows, hidden, days, hour, teach=plan, learners=learners, hist=hist)
+            if ordered
+            else ({}, {})
         )
         for day, start, end in days:
             others = [r for d, runs in truth[entity].items() if d != day for r in runs]

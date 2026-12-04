@@ -26,6 +26,25 @@ an overnight charge), but it **claims its steps**: every step inside one of
 its runs is its own (``explained_by``), so its modulation is never paired into
 uses of nothing real, and its power is taken out before the multi-phase
 candidates and the variable blocks.
+
+Counted once (#130). A ``run`` load is transparent, so the uses the curve
+shows during its runs are found too: its own heatings, and whatever else was
+used meanwhile. Once the day's uses are known the runs are **settled**
+(:func:`settle_runs`):
+
+- a use inside a run (:func:`inside`; one that starts before the run or ends
+  after it is never half-claimed) is the load's **own** when it agrees with
+  what the load is known to draw, its :class:`Envelope` (the heatings of its
+  learned cycle, its level, the signatures of its appliance). Without an
+  envelope yet, every use inside the run is its own: the state says the
+  appliance runs, nothing says what else does. An own use is no longer a use
+  of its own (no activation, no signature): its energy is in the load;
+- every other use is **another appliance's**: the run is measured again on
+  the load without them, its baseline too (what runs just before or after
+  the run no longer raises it);
+- runs of two such loads that overlap: the one that started last is measured
+  first (its baseline holds the other) and taken out of the load the other
+  is measured on, so neither holds the other's power.
 """
 
 from __future__ import annotations
@@ -35,6 +54,7 @@ import statistics
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
+from . import cycles as mp
 from .steps import Step
 
 UNAVAILABLE = {"unavailable", "unknown", ""}
@@ -57,9 +77,60 @@ class RunMeasureConfig:
     variable_margin_s: float = 60.0  # the steps this close to one of its runs are its own
     min_w: float = 50.0  # a run drawing less on average used no power
     max_gap_s: float = 600.0  # a shorter pause (another state) stays inside the run
+    # a use starting or ending this far out of a run is still inside it (#130):
+    # the state is reported a little late, the load ramps down after it
+    inside_margin_s: float = 120.0
     # the two sides of the baseline disagree by more than this: the lower one
     # (something ran next to the appliance on the other side)
     split_w: float = 150.0
+
+
+@dataclass
+class Envelope:
+    """What an operation-state load is known to draw (#130): the uses that
+    agree with it inside its runs are its own (:func:`settle_runs`)."""
+
+    # its learned cycle (a multi-phase appliance): the heating phases count
+    phases: list[mp.Phase] = field(default_factory=list)
+    # the levels it runs at (a steady or cycling appliance, a linked signature)
+    levels: tuple[float, ...] = ()
+    # the registry signatures that are this appliance: a recognised cycle of
+    # one of them inside a run is the run itself
+    signatures: tuple[str, ...] = ()
+    power_tol: float = 0.15  # a use of one of its powers, within this
+    # a steady use that starts within ``heat_tol_s`` of where its cycle heats
+    # and lasts between these fractions of that heating is that heating
+    heat_tol_s: float = 300.0
+    heat_duration: tuple[float, float] = (0.5, 2.0)
+    # its heatings inside one run last at most this times those of its cycle
+    # (an oven of the same power used meanwhile is not a third heating)
+    heat_ratio: float = 2.0
+    match_distance: float = 0.6  # a recognised cycle this close to its own is the run
+
+    @property
+    def heats(self) -> list[mp.Phase]:
+        return [p for p in self.phases if p.kind == mp.HEAT]
+
+    @classmethod
+    def from_dict(cls, d) -> Envelope | None:
+        """From ``{"phases"?, "levels"?, "signatures"?}`` (None when it says
+        nothing usable)."""
+        try:
+            phases = [mp.Phase.from_dict(p) for p in d.get("phases") or []]
+            levels = tuple(float(x) for x in d.get("levels") or [] if float(x) > 0)
+            signatures = tuple(str(x) for x in d.get("signatures") or [])
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return None
+        if not (phases or levels or signatures):
+            return None
+        return cls(phases=phases, levels=levels, signatures=signatures)
+
+    def to_dict(self) -> dict:
+        return {
+            "phases": [p.to_dict() for p in self.phases],
+            "levels": [round(x) for x in self.levels],
+            "signatures": list(self.signatures),
+        }
 
 
 @dataclass
@@ -78,6 +149,8 @@ class SwitchedLoadConfig:
     # a load whose power varies while it runs (#16): measured over its runs
     # and claiming the steps inside them (``variable``, whatever ``mode``)
     variable: bool = False
+    # run mode: what the appliance is known to draw (#130); None: not known yet
+    envelope: Envelope | None = None
 
     @property
     def measure(self) -> str:
@@ -438,3 +511,191 @@ def resolve_state_load(
         load.matched += 1 + (1 if b < until else 0)
     load.power_w = round(statistics.median(means), 1) if means else cfg.power_w
     return load
+
+
+# ---------------------------------------------------------------------------
+# counted once (#130): the uses found during the runs of a run-mode load
+# ---------------------------------------------------------------------------
+def inside(use, a: float, b: float, margin_s: float) -> bool:
+    """Whether ``use`` lies within the run ``[a, b)``, ``margin_s`` allowed
+    on each side. One that starts before the run or goes on after it is
+    another appliance's, whole."""
+    return use.start >= a - margin_s and use.end <= b + margin_s
+
+
+def _agrees(power_w: float, refs: Iterable[float], tol: float) -> bool:
+    return any(abs(power_w - r) <= tol * r for r in refs)
+
+
+def own_uses(uses: Sequence, a: float, b: float, envelope: Envelope | None, margin_s: float) -> list:
+    """The uses inside the run ``[a, b)`` that are the load's own.
+
+    Without an envelope: all of them. With one:
+
+    - a recognised cycle of one of its signatures, or within
+      ``match_distance`` of its cycle;
+    - a use of one of its levels (``power_tol``);
+    - a steady use that heats where its cycle heats (it starts within
+      ``heat_tol_s`` of a heating of the cycle and lasts between
+      ``heat_duration`` times that heating) at that heating's power or
+      more: the appliance may heat harder on another programme, or something
+      else may have started in the same reading;
+    - a use of the power of one of its heatings (``power_tol``), the nearest
+      to where its cycle puts them first, for at most ``heat_ratio`` times
+      its cycle's heating time."""
+    within = [u for u in uses if inside(u, a, b, margin_s)]
+    if envelope is None:
+        return within
+    env = envelope
+    own, heatings = [], []
+    heats = env.heats
+    lo, hi = env.heat_duration
+    budget = env.heat_ratio * sum(h.duration_s for h in heats)
+    for u in within:
+        if getattr(u, "multiphase", False):
+            phases = getattr(u, "phases", None)
+            if u.signature in env.signatures or (
+                env.phases and phases and mp.distance(phases, env.phases) <= env.match_distance
+            ):
+                own.append(u)
+        elif _agrees(u.power_w, env.levels, env.power_tol):
+            own.append(u)
+        elif not u.cycling and any(
+            u.power_w >= (1 - env.power_tol) * h.power_w
+            and abs(u.start - a - h.offset_s) <= env.heat_tol_s
+            and lo * h.duration_s <= u.duration_s <= hi * h.duration_s
+            for h in heats
+        ):
+            budget -= u.duration_s
+            own.append(u)
+        elif _agrees(u.power_w, [h.power_w for h in heats], env.power_tol):
+            heatings.append(u)
+
+    def off(u) -> float:  # how far from where the cycle heats at that power
+        near = [h for h in heats if abs(u.power_w - h.power_w) <= env.power_tol * h.power_w]
+        return min(abs(u.start - a - h.offset_s) for h in near)
+
+    for u in sorted(heatings, key=lambda u: (off(u), u.start)):
+        on_s = u.duration_s * (u.duty if u.cycling else 1.0)
+        if on_s <= budget:
+            budget -= on_s
+            own.append(u)
+    return own
+
+
+def _take(times: list[float], values: list[float], a: float, b: float, power_at) -> None:
+    """``values`` without ``power_at(t)`` at the readings of ``[a, b)`` (never under 0)."""
+    for i in range(bisect.bisect_left(times, a), bisect.bisect_left(times, b)):
+        values[i] = max(values[i] - power_at(times[i]), 0.0)
+
+
+def _level_before(
+    times: list[float], values: list[float], run: tuple[float, float], at: float, rc: RunMeasureConfig
+) -> float:
+    """What the run ``run`` draws just before ``at`` (inside it): the mean of
+    ``values`` over the ``before_s`` before ``at``, above the load before
+    the run started."""
+    a, _ = run
+    base = _trimmed_mean(_window(list(zip(times, values, strict=True)), times, a - rc.before_s, a), rc.trim)
+    recent = _window(list(zip(times, values, strict=True)), times, max(a, at - rc.before_s), at)
+    if base is None or not recent:
+        return 0.0
+    return max(sum(recent) / len(recent) - base, 0.0)
+
+
+def settle_runs(
+    loads: Sequence[tuple[KnownLoad, Envelope | None]],
+    points: Sequence[tuple[float, float]],
+    uses: Sequence,
+    until: float,
+    config: RunMeasureConfig | None = None,
+) -> list[tuple[KnownLoad, object]]:
+    """The runs of the run-mode ``loads`` measured again once the day's
+    ``uses`` are known (#130, see the module): returns the uses that are a
+    load's own, ``(load, use)``, to be left out of the day's uses. The loads
+    are modified: their profile no longer holds the other uses nor the runs
+    of the other loads, and a run that drew less than ``min_w`` on average
+    without them is no longer one (the uses inside it stay uses).
+
+    ``loads``: each run-mode load with what it is known to draw; ``points``:
+    the sorted residual load they were measured on (without the relays).
+
+    Each load is measured on the load without the uses that are not its own.
+    Runs of two loads that overlap: the one that started last is measured
+    first, on the load without what the other drew just before it started
+    (as long as that one runs); it is then taken out of the load the other
+    is measured on."""
+    rc = config or RunMeasureConfig()
+    loads = [(load, env) for load, env in loads if load.mode == RUN]
+    runs = [(a, b, load, env) for load, env in loads for a, b in load.intervals]
+    if not runs:
+        return []
+    taken: dict[int, tuple[KnownLoad, float, float]] = {}  # id(use) -> its load and run
+    held = {}
+    # a use inside the runs of two loads: the one known to draw it first,
+    # then the shortest run (the nearest appliance)
+    for a, b, load, env in sorted(runs, key=lambda r: (r[3] is None, r[1] - r[0], r[0])):
+        free = [u for u in uses if id(u) not in taken]
+        for u in own_uses(free, a, b, env, rc.inside_margin_s):
+            taken[id(u)] = (load, a, b)
+            held[id(u)] = u
+    times = [t for t, _ in points]
+    lo = min(a for a, _, _, _ in runs) - 2 * rc.before_s
+    hi = max(b for _, b, _, _ in runs) + rc.after_skip_s + rc.after_s
+    near = [u for u in uses if u.end > lo and u.start < hi]
+    # the residual load without any of the uses: what the loads draw besides
+    bare = [v for _, v in points]
+    for u in near:
+        _take(times, bare, u.start, u.end, u.power_at)
+    # per load: the residual load without the uses that are not its own
+    values: dict[int, list[float]] = {}
+    for load, _ in loads:
+        mine = values[id(load)] = [v for _, v in points]
+        for u in near:
+            if id(u) not in taken or taken[id(u)][0] is not load:
+                _take(times, mine, u.start, u.end, u.power_at)
+        load.intervals, load.profile, load.matched = [], [], 0
+    means: dict[int, list[float]] = {}
+    kept: set[tuple[int, float, float]] = set()
+    for a, b, load, _ in sorted(runs, key=lambda r: -r[0]):
+        mine = values[id(load)]
+        work = mine
+        for y0, y1, other, _ in runs:
+            if other is not load and y0 < a < y1:
+                # another load runs through its start: without what that one draws
+                # (besides its own uses: they are not in the load this one is measured on)
+                level = _level_before(times, bare, (y0, y1), a, rc)
+                if level > 0:
+                    work = list(work) if work is mine else work
+                    _take(times, work, max(y0, a - rc.before_s), y1, lambda _t, w=level: w)
+        _, segs = measure_run(list(zip(times, work, strict=True)), a, b, rc, times)
+        if not segs:
+            continue
+        mean = sum(w * (y - x) for x, y, w in segs) / (b - a)
+        if mean < rc.min_w:
+            continue
+        means.setdefault(id(load), []).append(mean)
+        kept.add((id(load), a, b))
+        load.intervals.append((a, b))
+        load.profile.extend(segs)
+        load.matched += 1 + (1 if b < until else 0)
+        starts = [x for x, _, _ in segs]
+        own = [held[k] for k, (owner, _, _) in taken.items() if owner is load]
+
+        def drawn(ts: float, segs=segs, starts=starts, own=own) -> float:
+            """What the run draws besides its own uses (the others are
+            measured without those already)."""
+            i = bisect.bisect_right(starts, ts) - 1
+            w = segs[i][2] if i >= 0 and ts < segs[i][1] else 0.0
+            return max(w - sum(u.power_at(ts) for u in own), 0.0)
+
+        _take(times, bare, a, b, drawn)
+        for other, _ in loads:
+            if other is not load:
+                _take(times, values[id(other)], a, b, drawn)
+    for load, _ in loads:
+        load.intervals.sort()
+        load.profile.sort()
+        if means.get(id(load)):
+            load.power_w = round(statistics.median(means[id(load)]), 1)
+    return [(load, held[k]) for k, (load, a, b) in taken.items() if (id(load), a, b) in kept]

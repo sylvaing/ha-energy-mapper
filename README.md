@@ -528,6 +528,16 @@ their steps as before. A power sensor that stays flat while its device's energy 
 increases is no longer subtracted: a *Power sensor stuck* finding suggests learning the
 appliance from its state.
 
+**Counted once** ([#130](https://github.com/sylvaing/ha-energy-mapper/issues/130), add-on
+0.41.0): what the curve finds during such an appliance's run was counted in the appliance and
+again as uses of its own (a dishwasher's heatings became a signature to name in the review).
+Now a use found inside the run that matches what the appliance is known to draw (the signatures
+linked to it, or what its state taught so far: the heatings of its cycle, its level) is its
+own and no longer listed apart; any other use is another appliance's and is taken out of the
+run. Before anything is known about the appliance, every use inside its run is its own. Two
+such appliances running together no longer hold each other's power. Limit: a kettle of the
+same power as the appliance's heating, used during its run, is counted in it.
+
 **Labelled examples** ([#17](https://github.com/sylvaing/ha-energy-mapper/issues/17), from the
 *Live* tab): when you say which appliance a step was ("this is the toaster"), the use
 (start, stop, power) is kept as a **labelled example** of that appliance, at most 20 per
@@ -1358,6 +1368,18 @@ relais (`switch`, `input_boolean`…) sont mesurés par leurs marches comme avan
 puissance qui reste fixe pendant que le compteur d'énergie de son appareil augmente n'est plus
 soustrait : une remarque *Capteur de puissance bloqué* propose d'apprendre l'appareil de son
 état.
+
+**Compté une seule fois** ([#130](https://github.com/sylvaing/ha-energy-mapper/issues/130),
+add-on 0.41.0) : ce que la courbe trouve pendant le cycle d'un tel appareil était compté dans
+l'appareil et encore comme des utilisations à part (les chauffes d'un lave-vaisselle devenaient
+une signature à nommer dans la revue). Désormais une utilisation trouvée pendant le cycle qui
+correspond à ce que l'on sait de l'appareil (les signatures qui lui sont liées, ou ce que son
+état a appris jusque-là : les chauffes de son cycle, son niveau) est la sienne et n'est plus
+listée à part ; toute autre utilisation est celle d'un autre appareil et est retirée du cycle.
+Tant que l'on ne sait rien de l'appareil, toute utilisation pendant son cycle est la sienne.
+Deux appareils de ce type qui tournent ensemble ne contiennent plus la puissance l'un de
+l'autre. Limite : une bouilloire de la même puissance que la chauffe de l'appareil, utilisée
+pendant son cycle, est comptée dans celui-ci.
 
 **Exemples étiquetés** ([#17](https://github.com/sylvaing/ha-energy-mapper/issues/17), depuis
 l'onglet *En direct*) : quand vous dites quel appareil a fait une marche (« c'est le

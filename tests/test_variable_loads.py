@@ -70,7 +70,8 @@ class DeclaredTest(unittest.TestCase):
 
     def test_no_use_of_nothing_real(self):
         plain = run(self.hist, switched_loads=self.load(False))
-        self.assertGreater(len(plain["activations"]), 0)  # an operation state: its steps are still paired
+        # an operation state: its steps are still paired, into uses that are its own (#130)
+        self.assertGreater(len(plain["own_uses"]), 0)
         r = run(self.hist, switched_loads=self.load(True))
         self.assertEqual(r["activations"], [])
         self.assertEqual(r["signatures"], [])

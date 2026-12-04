@@ -822,14 +822,20 @@ def detections(
     match: Callable[[Mapping], str | None],
     template: Sequence[mp.Phase] | None = None,
     max_distance: float = 0.6,
+    own: str | None = None,
 ) -> list[Interval]:
     """What the analysis of one stored day recognised as ``signature_id``:
     its activations whose registry id (``match``, e.g.
     :meth:`.registry.Matcher.match`) is that signature and, with a
     ``template``, the candidate cycles within ``max_distance`` of it (those
-    the analysis would recognise once the template is validated)."""
+    the analysis would recognise once the template is validated).
+
+    ``own``: the entity of an operation-state load (#130). The uses the
+    curve showed during its runs are in it, not activations (``own_uses``):
+    those of that signature are what the curve found of that appliance."""
     out: list[Interval] = []
-    for a in summary.get("activations") or []:
+    mine = [u for u in summary.get("own_uses") or [] if own and u.get("load") == own]
+    for a in [*(summary.get("activations") or []), *mine]:
         try:
             if match(a) == signature_id:
                 out.append(Interval(float(a["start"]), float(a["end"]), activation_energy_kwh(a)))

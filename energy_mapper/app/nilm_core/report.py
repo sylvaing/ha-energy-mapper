@@ -22,7 +22,15 @@ from .cold import COLD, ColdConfig, Quiet, Track, track_dict
 from .cold import detect as detect_cold
 from .cycles import CycleConfig, Phase, attribute, find_cycles, find_skeletons, own_uses
 from .cycles import absorb as absorb_cycles
-from .known import PROFILED, KnownLoad, SwitchedLoadConfig, explain_low_steps, resolve_switched_load
+from .known import (
+    PROFILED,
+    RUN,
+    KnownLoad,
+    SwitchedLoadConfig,
+    explain_low_steps,
+    resolve_switched_load,
+    settle_runs,
+)
 from .pulses import PULSES, PulseConfig, find_trains, unresolved
 from .quality import meter_quality
 from .reactive import (
@@ -567,14 +575,39 @@ def resolve_known(
                 c, histories.get(c.entity_id, []), steps, end, config.step_threshold_w
             )
     if runs:
-        relays = [k for k in out.values() if k.intervals and k.power_w > 0]
-        free = [(t, v - sum(k.power_at(t) for k in relays)) for t, v in points] if relays else points
+        free = _without_relays(points, out.values())
         for i in runs:
             c = config.switched_loads[i]
             out[i] = resolve_switched_load(
                 c, histories.get(c.entity_id, []), steps, end, config.step_threshold_w, points=free
             )
     return [out[i] for i in range(len(config.switched_loads))]
+
+
+def _without_relays(points: list[tuple[float, float]], known) -> list[tuple[float, float]]:
+    """The residual load without the power of the relays (step mode) among
+    ``known``: what the operation-state loads are measured on."""
+    relays = [k for k in known if k.mode not in PROFILED and k.intervals and k.power_w > 0]
+    return [(t, v - sum(k.power_at(t) for k in relays)) for t, v in points] if relays else points
+
+
+def settle_known(
+    config: AnalysisConfig, known: list[KnownLoad], points: list[tuple[float, float]], uses: list, end: float
+) -> tuple[list, list[tuple[KnownLoad, object]]]:
+    """The operation-state loads once the day's ``uses`` are known (#130,
+    :func:`~.known.settle_runs`): ``(uses, own)``, the uses without those
+    that are such a load's own, and these with their load. Nothing changes
+    without a run of such a load."""
+    loads = [
+        (k, c.envelope)
+        for k, c in zip(known, config.switched_loads, strict=True)
+        if k.mode == RUN and k.intervals
+    ]
+    if not loads:
+        return uses, []
+    own = settle_runs(loads, sorted(_without_relays(points, known)), uses, end)
+    mine = {id(u) for _, u in own}
+    return [u for u in uses if id(u) not in mine], own
 
 
 def split_histories(histories: dict[str, list[tuple[float, str]]], end: float) -> tuple[dict, dict]:
@@ -807,6 +840,9 @@ def analyze(
         candidates,
         _,
     ) = result
+    # the uses found during the runs of an operation-state load (#130): its
+    # own are in it, the others are taken out of it
+    every, own = settle_known(config, known, points, every, end)
     # the pulse trains are uses and signatures; ``every`` stays what the curve
     # read by the step engine holds
     acts = [*(a for a in every if a.end > start and a.start < end), *trains]
@@ -949,6 +985,18 @@ def analyze(
             for k in known
         ],
         "activations": [_activation(a) for a in acts],
+        # the uses that are an operation-state load's own (#130): in its energy, not activations
+        **(
+            {
+                "own_uses": [
+                    {**_activation(u), "load": k.entity_id}
+                    for k, u in sorted(own, key=lambda x: x[1].start)
+                    if u.end > start and u.start < end
+                ]
+            }
+            if own
+            else {}
+        ),
         **adaptive,
         **({"ahead": after} if config.keep_ahead else {}),
         "cycles": [c.to_dict() for c in candidates],

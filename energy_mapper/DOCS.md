@@ -138,6 +138,20 @@ does not count; a pause shorter than 10 minutes stays inside the run. Such a
 load does not hide the appliance's own steps from the analysis, so its
 signature can still be learned. Give its `on_states` (for example `run`).
 
+What the curve shows during such a run is counted once (add-on 0.41.0+,
+#130). A use found inside the run that agrees with what the appliance is
+known to draw (the signatures linked to it; while its state teaches, the
+heatings of its cycle or its level once two of its runs agree) is **its
+own**: it is not in `activations` nor in `signatures`, but in the report's
+`own_uses` (an activation with `load`, the entity of its appliance), and its
+energy is in the load. Before anything is known, every use inside the run is
+its own. Every other use (another power, or one that starts before the run
+or ends after it) is another appliance's: it stays a use, and the run is
+measured without it, its usual level around the run too. Two such appliances
+running together do not hold each other's power. Limits: a use of the power
+of one of its heatings during the run (a kettle of 2 kW) is counted in it,
+and so is what the curve did not find as a use.
+
 A device of the Energy dashboard whose power sensor stays constant (often at
 0 W) all day while its own energy counter increases is not a sub-meter: it is
 not subtracted that day (role `energy_only`) and the finding

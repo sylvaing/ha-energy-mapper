@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 
 import selftest
 from appliances import analysis_options, apply_to_registry, examples_of, teacher_entities, teachers
+from appliances import sources as appliance_sources
 from const import VERSION
 from duplicates import apply as apply_measured
 from duplicates import detect as detect_measured
@@ -33,6 +34,7 @@ from nilm_core.correlation import CorrelationConfig
 from nilm_core.correlation import suggest as correlate
 from nilm_core.cycles import CycleConfig
 from nilm_core.groundtruth import runs_of
+from nilm_core.known import RUN, Envelope
 from nilm_core.quality import visible_w
 from nilm_core.registry import (
     Matcher,
@@ -84,6 +86,7 @@ from teaching import (
     backfill_tag,
     day_state_truth,
     day_truth,
+    envelope_of,
     program_signatures,
     residual_curve,
     watch_of,
@@ -581,6 +584,9 @@ class Analyzer:
         cfg.small_models = small_models(registry) if cfg.adaptive_threshold else []
         # the variable appliances the user named (#16): their blocks absorb their modulation
         cfg.variable_models = variable_models(registry)
+        # what the appliances followed by an operation state are known to
+        # draw (#130): the uses found during their runs that are their own
+        self._set_envelopes(cfg, registry)
         # the small appliances a plug is teaching (#80): observed on the house curve
         cfg.taught_watch = self._taught_watch(cfg, histories, start, end, day, ctx)
         # the connected appliances that teach (#79): their runs that end after
@@ -654,6 +660,22 @@ class Analyzer:
         if self_test:
             self._self_test_safely(day, ctx, histories, start, end)
         return report
+
+    def _set_envelopes(self, cfg, registry: Mapping | None) -> None:
+        """Each operation-state load of ``cfg`` with what its appliance is
+        known to draw (#130, :func:`teaching.envelope_of`): its linked
+        signatures, and what its state taught so far."""
+        owners = {s["entity_id"]: a for a, s in appliance_sources(self.appliances, "switched_load")}
+        summaries = None
+        for load in cfg.switched_loads:
+            load.envelope = None
+            appliance = owners.get(load.entity_id)
+            if appliance is None or load.measure != RUN:
+                continue
+            if summaries is None:
+                summaries = self.store.summaries_all()
+            found = envelope_of(appliance, load.entity_id, summaries, registry, self.smallest_step_w)
+            load.envelope = Envelope.from_dict(found) if found else None
 
     def _without_flat(self, ctx: Context, histories: dict, start: float, end: float) -> Context:
         """The day's context without the power sensors that stay flat while

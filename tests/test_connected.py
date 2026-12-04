@@ -178,8 +178,10 @@ class RunModeTests(unittest.TestCase):
         report = analyze(hist, self.config(entity=DW_STATE), self.start, self.end)
         truth = energy_of(load, a, b)
         self.assertAlmostEqual(report["energy_kwh"]["known"]["Dryer"], truth, delta=0.08 * truth)
-        # transparent to the detection: the heating phases are still activations
-        self.assertTrue(any(x["power_w"] > 1500 for x in report["activations"]))
+        # transparent to the detection: the heating phases are still found, as
+        # the load's own uses (#130), and the candidate cycle is still there
+        self.assertTrue(any(x["power_w"] > 1500 for x in report["own_uses"]))
+        self.assertFalse(report["activations"])
         self.assertTrue(report["cycles"])
 
     def test_relays_unchanged(self):

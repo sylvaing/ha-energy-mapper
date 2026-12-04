@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.41.0
+
+- What the curve shows during the run of an appliance followed by an
+  operation state (a `sensor`, `run` / `stop`) is counted once (#130). Such
+  an appliance is measured as everything the house draws above its usual
+  level around the run, and the uses found meanwhile (its own heatings, a
+  kettle, an oven) were also uses and signatures of their own: counted
+  twice in the day's uses and in the registry, and its heatings were
+  proposed in the review as an appliance to name. Once the day's uses are
+  known, each run is now settled:
+  - a use inside the run (one that starts before it or ends after it is
+    never half-claimed) that agrees with what the appliance is known to draw
+    is **its own**: it is no longer an activation nor a signature, and is
+    listed in the report's new `own_uses` (with its `load`). What is known:
+    the signatures linked to the appliance, and what its state taught so far
+    (#142) once two of its runs agree, the heatings of its cycle or its
+    level. Before anything is known, every use inside the run is its own:
+    the energy is where it was, without the duplicate;
+  - every other use is **another appliance's** and stays a use: the run is
+    measured again on the load without it, its baseline too, so a neighbour
+    that runs just before or after no longer raises it;
+  - runs of two such appliances that overlap no longer hold each other's
+    power: the one that started last is measured first and taken out of the
+    load the other is measured on.
+- A day without a run of such an appliance gives the same report as before.
+  Relays and variable loads are unchanged.
+- Limits: a use of the same power as one of the appliance's heatings (a
+  2 kW kettle during a dishwasher's run) is counted in it, for at most twice
+  its cycle's heating time; what the curve did not find as a use (a slow
+  ramp) stays in the run.
+- `tools/benchmark.py --learn-state` analyses each day with what the state
+  taught on the days before, as the add-on does.
+
 ## 0.40.0
 
 - An appliance found in the curve that a real plug or sub-meter measures is
