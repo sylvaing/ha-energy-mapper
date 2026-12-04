@@ -612,6 +612,11 @@ the day) so that its heating after midnight is not a use of its own. Each
 day's `energy_kwh` counts the hours it has of the cycle, and the hourly
 statistics count one use, on the day of the start. `ahead_s` in the report
 is how long after the day was read (15600 when complete).
+Since add-on 0.34.0 a heating that ends a few seconds before the appliance
+switches another element on (one low reading between two levels, which the
+step detector read as one small rise) is a use that ends there, and the
+element that follows a short use of its own: such a programme's first
+heating was missing from its cycles.
 
 The registry also remembers the **switched loads** (power and polarity
 learned on the days with transitions, with the same decay; a day without

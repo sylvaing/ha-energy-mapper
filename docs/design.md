@@ -447,6 +447,49 @@ are merged, keeping the largest.
 The live view (§ 4.11) runs the same detector on a stream (`StepStream`). The steps left by
 sub-meters that do not report with the grid meter are then marked (§ 4.12).
 
+**Changeovers** (#150, `changeover.py`, add-on 0.34.0+). The medians that make the detector
+deaf to a single reading also hide a load that stops a few seconds before another starts: a
+dishwasher ends a 1.5 kW heating and switches a 2.2 kW element on six seconds later, a meter
+reporting every 15 s shows one low reading between the two levels, and the detector reports
+the **net** change, +0.7 kW, dated in the dip (two steps of any size when the meter then stays
+silent: the window after holds the dip and one reading). None of the three steps pairs (§ 4.5):
+the heating never ends, the burst ends three times bigger than it began. So, in the nightly
+analysis, the readings around each step of the fixed thresholds are searched for a **dip**
+(`split_changeovers`, called by `report._detect` right after the detector, before the
+sub-meters and everything else read the steps):
+
+- a run of readings shorter than the merge window (the next reading less than `merge_s` after
+  its first one): longer, the detector tells the two steps apart;
+- the load is **steady** on both sides: the readings of the detector's window before the dip,
+  and after it, stay within half the step threshold of their median, the level of that side;
+- every reading of the dip is at least `step_threshold_w` under both levels;
+- the two levels differ by `step_threshold_w`: the same load switching off and on again
+  leaves the level where it was, and no step;
+- an on-step of the size of the fall into the dip (the pairing tolerance, 25 % or 60 W) came
+  in the 6 hours before: a load that was running stops there. A low reading that stops
+  nothing (a meter glitch next to a real step) is left alone.
+
+The detector's steps dated in the dip are then replaced by the two that happened: an off-step
+at the first reading of the dip (level before → dip) and an on-step at the first reading after
+it (dip → level after). The pairing does the rest: the heating is one use that ends in the
+dip, the burst a short use of its own, as the same element's later bursts are. Splitting
+rather than absorbing the burst into the heating was chosen because it is what the readings
+say (the level falls back to where it was before the heating), because the two powers differ
+(one use has one power: a 1.5 kW use carrying a 2.2 kW tail would move the signature's power
+and its energy), and because the cycles (§ 4.9) then read the heating at its own length and
+power: it is the anchor of a candidate, the burst a short use of heating power next to it, as
+a kettle would be.
+
+The steadiness is what keeps the rule away from the loads the detector already reads in its
+own way: a hob modulating, a thermostat's bursts (§ 4.5), an oven's pulses (§ 4.18), a motor
+starting up have no steady level on one side of their pauses, and keep their steps as they
+were. On the reference installation (15 days) four changeovers are found: its multi-phase
+cycles are unchanged and one more run of its measured pump is found whole. On a contributor's
+house (9 days, a meter reporting on change) four are, all at the end of a dishwasher's first
+heating, which becomes a use on each (it was on none), and nothing else in the reports
+changes. The live view (§ 4.11) does not split them: it
+shows the net step, and the night reads the two.
+
 **Night threshold** (#77, `night_step_threshold_w`, empty by default). On a solar
 installation, a lower threshold also finds false steps in the daytime: the PV and grid meters
 drift slightly apart while the sun is up, and most of those artefacts do not coincide with a
@@ -933,7 +976,9 @@ light version (standard library, deterministic, a few ms per day) groups them:
    least 0; add-on 0.27.0+: the evening's lights are no longer in it), and it is trimmed to
    its first and last minute from `low_w`. It is kept when it lasts 30 min to 4 h and has
    either at least 10 min of activity outside its heating phases or two heatings apart (the
-   activity between them may be under the noise), and at least one heating phase. A burst
+   activity between them may be under the noise), and at least one heating phase. A heating
+   that ends seconds before another element starts is a use since add-on 0.34.0 (the
+   changeovers, § 4.2): before, it never paired and its cycle had no anchor. A burst
    series (§ 4.5) is a cycling activation, so never a member; its bursts (under 5 minutes)
    were not heating phases before either, and only its on-periods are taken out of the
    cycle's power.
@@ -1199,8 +1244,8 @@ learned `multiphase` with its five phases, recall ≥ 0.75 before and recall and
 
 The *Live* tab (#17 phase 1, add-on 0.12.0+ for the core) shows steps as they happen so that
 the user can label them ("this is the toaster"). The engine runs on a stream of readings and
-gives **the same steps as the night**: what the user labels is exactly what the nightly
-analysis sees. Pure (no clock, no I/O), like the rest of the engine:
+gives **the same steps as the night** (but a changeover, § 4.2, which the night alone splits
+in two): what the user labels is exactly what the nightly analysis sees. Pure (no clock, no I/O), like the rest of the engine:
 
 ```mermaid
 flowchart LR
@@ -4325,7 +4370,10 @@ cannot be read).
   when another load of its power stops while it is on, when both its steps are hidden, or
   when its off comes in several steps; two appliances of the same power are one signature). Its
   noise is that of the last 30 minutes: when the curve gets noisy at once, the threshold
-  takes a quarter of an hour to follow. Multi-phase appliances (§ 4.9): two appliances back to
+  takes a quarter of an hour to follow. A changeover (§ 4.2) is only split where both levels are
+steady and a reading falls in the dip: under a load that modulates (a car charging, a heat
+pump ramping), or when a sub-meter's late report left an odd reading in the window, the net
+step stays. Multi-phase appliances (§ 4.9): two appliances back to
   back can make one candidate, the low phases of a template learned among other loads hold
   some of them (its recognised cycles are capped by it), a cycle that starts more than
   3 hours before midnight and ends after it is only counted up to midnight, one appliance can give one signature per programme, a
