@@ -27,6 +27,7 @@ from ha_client import HAError
 from nilm_core import analyze, parse_numeric
 from nilm_core.correlation import CorrelationConfig
 from nilm_core.correlation import suggest as correlate
+from nilm_core.cycles import CycleConfig
 from nilm_core.groundtruth import runs_of
 from nilm_core.quality import visible_w
 from nilm_core.registry import (
@@ -44,6 +45,7 @@ from nilm_core.registry import (
     variable_models,
 )
 from nilm_core.registry import update as update_registry
+from nilm_core.report import split_histories
 from nilm_core.steps import night_threshold
 from review import Criteria
 from review import annotated as annotated_review
@@ -527,7 +529,11 @@ class Analyzer:
         measured devices in a copy of the analysis (#15)."""
         cfg = ctx.derived.config
         start, end = day_bounds(day, ctx.tz)
-        histories = self.client.history(ctx.entities, start - cfg.context_s, end)
+        # the hours after the day, as far as they are recorded: read for the
+        # multi-phase cycles only, one that starts before midnight is found whole (#131)
+        until = max(end, min(end + cfg.cycles.lookahead_s, self.clock()))
+        histories = self.client.history(ctx.entities, start - cfg.context_s, until)
+        histories, ahead = split_histories(histories, end)
         # sub-meters unavailable now that measured this day (#104): used over
         # the hours they have, so the day does not change with today's state
         ctx = replace(ctx, derived=with_history(ctx.derived, histories, start, end))
@@ -558,7 +564,12 @@ class Analyzer:
         cfg.taught_watch = self._taught_watch(cfg, histories, start, end, day, ctx)
         try:
             report = analyze(
-                histories, cfg, start, end, local_hour=lambda ts: dt.datetime.fromtimestamp(ts, tz).hour
+                histories,
+                cfg,
+                start,
+                end,
+                local_hour=lambda ts: dt.datetime.fromtimestamp(ts, tz).hour,
+                ahead=ahead,
             )
         finally:
             cfg.taught_watch = []  # the self-test's hidden analyses do not observe
@@ -578,6 +589,8 @@ class Analyzer:
                 "day": day.isoformat(),
                 "time_zone": str(tz),
                 "addon_version": VERSION,
+                # how long after the day the cycles could read (#131)
+                "ahead_s": round(until - end),
                 "config": ctx.derived.to_dict(),
                 "findings": [f.to_dict() for f in findings],
             }
@@ -1061,6 +1074,21 @@ class Analyzer:
             "occurrences" not in s for s in registry.get("signatures") or [] if not s.get("expected")
         )
 
+    def _analysed_days(self) -> set[str]:
+        """The days with a report, without the recent ones analysed before
+        the hours after them were recorded (an analysis just after midnight,
+        #131) now that they are: those are analysed again, for their cycles."""
+        days = set(self.store.summary_days())
+        today, now = self.today(), self.clock()
+        wanted = CycleConfig().lookahead_s
+        for i in (1, 2):
+            day = today - dt.timedelta(days=i)
+            summary = self.store.load_summary(day.isoformat()) if day.isoformat() in days else None
+            read = (summary or {}).get("ahead_s")
+            if read is not None and read < wanted and now >= day_bounds(day, self.tz)[1] + wanted:
+                days.discard(day.isoformat())
+        return days
+
     def catch_up(self) -> dict:
         """Analyse yesterday and the missing days of the backfill window,
         newest first, until the recorder runs out of history.
@@ -1068,7 +1096,7 @@ class Analyzer:
         Raises ``HAError`` and ``AnalysisError('no_grid')``: nothing can be
         done before they are fixed. Any other failure only skips its day."""
         with self.lock:
-            missing = days_to_analyze(self.today(), set(self.store.summary_days()), self.backfill_days)
+            missing = days_to_analyze(self.today(), self._analysed_days(), self.backfill_days)
             done, failed = [], []
             if not missing:
                 if self._needs_maintenance():
@@ -1079,7 +1107,7 @@ class Analyzer:
                 return {"analysed": done, "failed": failed}
             ctx = self.prepare()
             # the time zone may have changed with prepare()
-            missing = days_to_analyze(self.today(), set(self.store.summary_days()), self.backfill_days)
+            missing = days_to_analyze(self.today(), self._analysed_days(), self.backfill_days)
             empty = 0
             for day in missing:
                 try:

@@ -42,7 +42,13 @@ sub-meters are measured.
    measured device is hidden in a copy of the analysis, to check that the
    curve finds it again (see [Self-test](#self-test)).
 
-Days run from midnight to midnight in the time zone of Home Assistant.
+Days run from midnight to midnight in the time zone of Home Assistant. The
+analysis of a day reads the 3 hours before it (the appliances already on)
+and, since add-on 0.32.0, the 4 h 20 after it for the multi-phase cycles
+only (a dishwasher started late in the evening): this is why the default
+`analysis_time` is 04:30. A day analysed earlier (the add-on restarted just
+after midnight, an earlier `analysis_time`) is analysed with what is
+recorded, and again at a later pass.
 
 ## Configuration
 
@@ -346,7 +352,7 @@ pulse of one or two meter readings is read at a different power each time
 (the meter averages, so a pulse is often caught halfway), and the steps of
 other appliances fall between them: a bake of an hour becomes a dozen
 signatures of one or two uses, none of them the oven, and its heatings look
-like a multi-phase cycle. `pulse_trains` (add-on 0.32.0+, `false` by
+like a multi-phase cycle. `pulse_trains` (add-on 0.33.0+, `false` by
 default, experimental) starts the nightly analysis with a look at the curve
 itself:
 
@@ -472,7 +478,7 @@ Each report is a JSON document with:
   activation with `variable: true`, `level_w` (what was left before it) and
   `max_w` (its highest minute); its `power_w` is its high level and `duty`
   its mean over it, and its signature is of kind `variable`. A pulse train
-  (add-on 0.32.0+, only with `pulse_trains`) is a `cycling` activation
+  (add-on 0.33.0+, only with `pulse_trains`) is a `cycling` activation
   with `pulses: true`: `power_w` the power of its pulses, `blocks` when it
   was on (the heating-up first), no steps of its own;
 - `cycles`: the candidate cycles of multi-phase appliances (dishwasher,
@@ -598,6 +604,14 @@ the delays between them when that is closer, and a named programme with 2 to
 gives, even when another appliance runs between them (`skeleton: true` in
 the report's `cycles`). A recognised cycle's power outside its heatings is at
 most 1.5 times its template's there: the loads running beside it stay out.
+Since add-on 0.32.0 a cycle that runs through midnight is found whole (the
+analysis reads 4 h 20 after the day, for the cycles only): the day it
+starts on lists it in `cycles`, once; the next day does not list it but,
+for a named programme, has it among its `activations` too (it starts before
+the day) so that its heating after midnight is not a use of its own. Each
+day's `energy_kwh` counts the hours it has of the cycle, and the hourly
+statistics count one use, on the day of the start. `ahead_s` in the report
+is how long after the day was read (15600 when complete).
 
 The registry also remembers the **switched loads** (power and polarity
 learned on the days with transitions, with the same decay; a day without
@@ -754,7 +768,7 @@ Accepted keys (all optional; `null`, `""` and `[]` mean "absent"):
 | `cold_appliances` | `true` / `false` (add-on 0.18.0+; acts only with `adaptive_threshold`) |
 | `reactive_power` | `true` / `false` (add-on 0.20.0+; acts only with `adaptive_threshold`) |
 | `variable_blocks` | `true` / `false` (add-on 0.25.0+) |
-| `pulse_trains` | `true` / `false` (add-on 0.32.0+) |
+| `pulse_trains` | `true` / `false` (add-on 0.33.0+) |
 | `reactive_entity` | `sensor.*`: the reactive power or power factor sensor of the grid meter (add-on 0.20.0+); `automatic.reactive_entity` is the one found on the grid meter's device |
 | `peak_threshold_w` | 100 to 100000 |
 | `analysis_time` | `HH:MM` (or `HH:MM:SS`, stored as `HH:MM`); applies after the next analysis |
@@ -1484,7 +1498,7 @@ HA_URL=http://homeassistant.local:8123 HA_TOKEN=<token> \
   nothing, below `night_step_threshold_w`) and loads whose power varies
   continuously (EV chargers, inverter heat pumps) are not recognised well yet.
   An oven's irregular pulses are many small signatures unless `pulse_trains`
-  is on (add-on 0.32.0+, with [its own limits](#pulse-trains)).
+  is on (add-on 0.33.0+, with [its own limits](#pulse-trains)).
   With `adaptive_threshold` the smaller uses are found where the curve is
   quiet and listed apart (`small_uses`); only the regular ones (a fridge, a
   freezer) are named and tracked, with `cold_appliances`, and the small
@@ -1493,8 +1507,9 @@ HA_URL=http://homeassistant.local:8123 HA_TOKEN=<token> \
   of the same power are one signature, unless the grid meter reports a power
   factor and `reactive_power` is on (add-on 0.20.0+), and then only at
   night and while the house draws little.
-  Multi-phase appliances: a cycle whose heatings straddle midnight, or whose
-  heating is mixed with another load, is not recognised, and a heat-pump
+  Multi-phase appliances: a cycle whose heating is mixed with another load
+  is not recognised, one that starts more than 3 hours before midnight and
+  ends after it is only counted up to midnight, and a heat-pump
   dryer has no heating phase (follow its state instead). See the
   [README](https://github.com/sylvaing/ha-energy-mapper#limits) for the full
   list and the roadmap.

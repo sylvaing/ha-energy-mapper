@@ -19,11 +19,10 @@ from .activations import (
 )
 from .cold import COLD, ColdConfig, Quiet, Track, track_dict
 from .cold import detect as detect_cold
-from .cycles import CycleConfig, Phase, attribute, find_cycles, find_skeletons
+from .cycles import CycleConfig, Phase, attribute, find_cycles, find_skeletons, own_uses
 from .cycles import absorb as absorb_cycles
 from .known import PROFILED, KnownLoad, SwitchedLoadConfig, explain_low_steps, resolve_switched_load
 from .pulses import PULSES, PulseConfig, find_trains, unresolved
-from .pulses import cleaned as without_pulses
 from .quality import meter_quality
 from .reactive import (
     POWER_FACTOR,
@@ -257,9 +256,12 @@ def explained_steps(
     return steps, echoes, window_s
 
 
-def _detect(samples, config: AnalysisConfig, held: list[float] | None = None):
+def _detect(
+    samples, config: AnalysisConfig, held: list[float] | None = None, interval_s: float | None = None
+):
     """:func:`explained_steps`, with the points the detector read and the
-    samples they come from (one per point)."""
+    samples they come from (one per point). ``interval_s``: the meter's
+    reporting interval when it is known (else the median gap of the points)."""
     known = [s for s in samples if s.residual is not None]
     points = [(s.ts, s.residual) for s in known]
     low = None
@@ -273,13 +275,20 @@ def _detect(samples, config: AnalysisConfig, held: list[float] | None = None):
         low = config.low_step_threshold()
     noise = config.noise_config()
     if low is None:
-        steps = detect_steps(points, threshold=config.step_threshold_w, noise=noise)
+        steps = detect_steps(points, threshold=config.step_threshold_w, noise=noise, interval_s=interval_s)
     else:
         quiet = PvQuiet([(s.ts, s.pv) for s in samples if s.pv is not None])
         steps = detect_steps(
-            points, threshold=config.step_threshold_w, low_threshold=low, low_ok=quiet, noise=noise
+            points,
+            threshold=config.step_threshold_w,
+            low_threshold=low,
+            low_ok=quiet,
+            noise=noise,
+            interval_s=interval_s,
         )
-    window_s, merge_s = adapted_windows(meter_interval([t for t, _ in points]), WINDOW_S, MERGE_S)
+    if interval_s is None:
+        interval_s = meter_interval([t for t, _ in points])
+    window_s, merge_s = adapted_windows(interval_s, WINDOW_S, MERGE_S)
     echoes = SubmeterEchoes.for_config(config)
     if echoes is not None:
         for (ts, value), sample in zip(points, known, strict=True):
@@ -324,6 +333,22 @@ def same_pairs(kept: list[Activation], steps: list[Step]) -> list[Activation]:
             n.used = True
         out.append(_copy(a, steps=again))
     return out
+
+
+def _paired(steps: list[Step], kept: list[Activation] | None) -> list[Activation]:
+    """The pairs of ``steps``; ``kept`` (:func:`same_pairs`) are made first."""
+    if not kept:
+        return pair_steps(steps)
+    return sorted([*same_pairs(kept, steps), *pair_steps(steps)], key=lambda a: a.start)
+
+
+def _without(samples, taken: dict[float, float]):
+    """``samples`` without the watts the pulse trains ``taken`` at each
+    reading (#134)."""
+    return [
+        s if s.residual is None or s.ts not in taken else _copy(s, residual=s.residual - taken[s.ts])
+        for s in samples
+    ]
 
 
 SMALL_TOL_W = 20.0  # a small use's two steps agree within this, or the 25 % of pair_steps
@@ -545,17 +570,17 @@ def resolve_known(
     return [out[i] for i in range(len(config.switched_loads))]
 
 
-def analyze(
-    histories: dict[str, list[tuple[float, str]]],
-    config: AnalysisConfig,
-    start: float,
-    end: float,
-    local_hour: Callable[[float], int] | None = None,
-) -> dict:
-    """``histories`` maps entity ids to raw ``(timestamp, state)`` lists that
-    cover at least ``[start - config.context_s, end]``."""
-    local_hour = local_hour or (lambda ts: time.localtime(ts).tm_hour)
-    t0 = time.perf_counter()
+def split_histories(histories: dict[str, list[tuple[float, str]]], end: float) -> tuple[dict, dict]:
+    """``histories`` up to ``end`` (what a day's analysis reads) and after it
+    (``ahead``, read for the cycles only, #131)."""
+    upto = {e: [x for x in rows if x[0] <= end] for e, rows in histories.items()}
+    ahead = {e: [x for x in rows if x[0] > end] for e, rows in histories.items()}
+    return upto, ahead
+
+
+def _samples(histories: dict[str, list[tuple[float, str]]], config: AnalysisConfig):
+    """The samples of the meters' ``histories``, and the solar production
+    they were built with (None without a solar meter)."""
 
     def series(entity, invert=False):
         if not entity:
@@ -577,6 +602,89 @@ def analyze(
         battery=series(config.battery_entity, config.battery_invert),
         house=series(config.house_entity),
     )
+    return samples, pv
+
+
+def _stepped(
+    samples,
+    histories,
+    config: AnalysisConfig,
+    base_w: float,
+    until: float,
+    interval_s: float,
+    kept: list[Activation] | None = None,
+):
+    """The curve as the cycles read it: the residual points, the uses the
+    steps of the fixed thresholds make (sessions and pairs) and the switched
+    loads; the steps found with the meter's reporting interval ``interval_s``.
+    ``kept``: the pairs that stay as a first reading made them (#134)."""
+    every_step, _, _, _, _ = _detect(samples, config, interval_s=interval_s)
+    steps = [s for s in every_step if not s.low]
+    points = [(s.ts, s.residual) for s in samples if s.residual is not None]
+    known = resolve_known(histories, config, steps, points, until)
+    sessions = find_cycling_sessions(steps)
+    pairs = validate_activations(_paired(steps, kept), points, base_w)
+    sessions, pairs = group_bursts(sessions, pairs)
+    return points, sessions + pairs, known
+
+
+def _ahead_view(
+    histories: dict,
+    ahead: dict,
+    config: AnalysisConfig,
+    base_w: float,
+    uses: list[Activation],
+    end: float,
+    interval_s: float | None,
+    taken: dict[float, float] | None = None,
+    kept: list[Activation] | None = None,
+):
+    """What the cycles read when the hours after the day are known (#131):
+    the same curve going on after ``end``, and its uses. A use the day's own
+    analysis made (same start and end) is that very activation, so that a
+    recognised cycle absorbs it; the others are only the cycles'
+    (:func:`~.cycles.own_uses`): the day's analysis is not changed by what
+    follows it. The steps are found with the day's own reporting interval
+    (``interval_s``), so that they are the day's up to midnight. Returns
+    ``(points, uses, switched loads)``. ``taken``, ``kept``: the pulse trains
+    taken off the day's curve and the pairs kept from its first reading
+    (#134), so that the cycles read the curve the day's analysis read."""
+    until = max((rows[-1][0] for rows in ahead.values() if rows), default=end)
+    merged = {e: [*histories.get(e, ()), *ahead.get(e, ())] for e in {*histories, *ahead}}
+    # the steps of the fixed thresholds are the same with and without the option (#88)
+    plain = _copy(config, adaptive_threshold=False)
+    samples = _samples(merged, plain)[0]
+    if taken:
+        samples = _without(samples, taken)
+    points, found, known = _stepped(samples, merged, plain, base_w, until, interval_s, kept)
+    own = {(a.start, a.end, a.cycling): a for a in uses}
+    return points, [own.get((a.start, a.end, a.cycling), a) for a in found], known
+
+
+def analyze(
+    histories: dict[str, list[tuple[float, str]]],
+    config: AnalysisConfig,
+    start: float,
+    end: float,
+    local_hour: Callable[[float], int] | None = None,
+    ahead: dict[str, list[tuple[float, str]]] | None = None,
+) -> dict:
+    """``histories`` maps entity ids to raw ``(timestamp, state)`` lists that
+    cover at least ``[start - config.context_s, end]``.
+
+    ``ahead``: the same entities after ``end`` (:func:`split_histories`), for
+    ``config.cycles.lookahead_s``. It is read for the multi-phase cycles
+    only (#131): a cycle that starts before ``end`` is found whole, and
+    everything else is analysed as without it."""
+    local_hour = local_hour or (lambda ts: time.localtime(ts).tm_hour)
+    t0 = time.perf_counter()
+
+    def series(entity, invert=False):
+        if not entity:
+            return None
+        return scaled(parse_numeric(histories.get(entity, [])), config.scales.get(entity, 1.0), invert)
+
+    samples, pv = _samples(histories, config)
     templates = {}
     for tid, phases in (config.cycle_templates or {}).items():
         try:
@@ -585,6 +693,7 @@ def analyze(
             continue
     templates = {k: v for k, v in templates.items() if v}
     analysed = samples  # what the step engine reads: the samples, without the pulse trains (#134)
+    taken: dict[float, float] = {}  # the watts of those trains, by reading
 
     def stepwise(kept: list[Activation] | None = None) -> _Stepwise:
         """The step engine on ``analysed``: steps, switched loads, uses,
@@ -598,18 +707,32 @@ def analyze(
         steps = [s for s in every_step if not s.low]
         known = resolve_known(histories, config, steps, points, end)
         sessions = find_cycling_sessions(steps)
-        pairs = sorted([*same_pairs(kept or [], steps), *pair_steps(steps)], key=lambda a: a.start)
+        pairs = _paired(steps, kept)
         in_period = [p for p in points if start <= p[0] < end]
         base_est = base_load(_minute_means(in_period))
         pairs = validate_activations(pairs, points, base_est)
         paired = list(pairs)
         sessions, pairs = group_bursts(sessions, pairs)  # a thermostat's bursts: one cycling use (#87)
-        candidates = find_cycles(points, base_est, sessions + pairs, known, start, end, config.cycles)
-        every = attribute(candidates, sessions + pairs, templates, config.cycles)
+        uses = sessions + pairs
+        # the cycles' view: the day's curve and uses, going on after midnight
+        # when the hours after it are given (#131)
+        view, seen, switched = points, uses, known
+        if ahead and any(ahead.values()):
+            interval = meter_interval([t for t, _ in read])
+            view, seen, switched = _ahead_view(
+                histories, ahead, config, base_est, uses, end, interval, taken, kept
+            )
+        candidates = find_cycles(view, base_est, seen, switched, start, end, config.cycles, carried=True)
+        every = attribute(candidates, seen, templates, config.cycles)
         # then the cycles whose low phases the curve does not show, from their heatings
-        skeletons = find_skeletons(points, base_est, every, templates, known, start, end, config.cycles)
+        skeletons = find_skeletons(
+            view, base_est, every, templates, switched, start, end, config.cycles, carried=True
+        )
         every = absorb_cycles(skeletons, every)
-        candidates = sorted([*candidates, *skeletons], key=lambda c: c.start)
+        if seen is not uses:
+            every = own_uses(every, uses, seen, config.cycles)
+        # a cycle that began the day before is reported by that day (#131)
+        candidates = sorted((c for c in [*candidates, *skeletons] if not c.carried), key=lambda c: c.start)
         return _Stepwise(
             points, held, every_step, echoes, window_s, read, read_from, steps, known, base_est, every,
             candidates, paired,
@@ -625,8 +748,11 @@ def analyze(
         found = find_trains(result.read, config.step_threshold_w, config.pulses, blocked=explained)
         found = unresolved(found, result.every, config.pulses, margin_s=result.window_s)
         if found:
-            residual = iter(without_pulses([p[1] for p in result.points], found))
-            analysed = [s if s.residual is None else _copy(s, residual=next(residual)) for s in samples]
+            for train in found:
+                for i, w in train.taken.items():
+                    ts = result.read[i][0]
+                    taken[ts] = taken.get(ts, 0.0) + w
+            analysed = _without(samples, taken)
             # nothing changes away from the trains: a pair with no end in one stays
             spans = [(t.start - result.window_s, t.end + result.window_s) for t in found]
             away = [

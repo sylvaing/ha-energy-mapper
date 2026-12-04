@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.32.0
+## 0.33.0
 
 - Pulse trains (#134), new option `pulse_trains`, off by default,
   experimental: an oven keeping its temperature switches its full power on
@@ -24,6 +24,33 @@
 - Without the option nothing changes (same reports, byte for byte, on the
   reference data). `tools/benchmark.py --pulses` measures the option.
 - Integration 0.29.0: the option is in *Settings → Detection thresholds*.
+
+## 0.32.0
+
+- Multi-phase appliances: a cycle that runs through midnight (#131). A day
+  was analysed up to midnight and a cycle was left to the day of its start,
+  so a programme whose heatings are on both sides of midnight (a delayed
+  start at 22:00 in off-peak hours, the second heating after midnight) was
+  never a candidate, on either day, and a named programme was never
+  recognised there. The analysis of a day now also reads the 4 h 20 after it
+  (the longest cycle, and the load around it), **for the cycles only**: a
+  cycle that starts before midnight is found whole and reported by the day
+  of its start, once (`cycles`). The next day finds it again in its hours
+  of context and, when it is a named programme, counts its heating after
+  midnight as that cycle and not as a use of its own. Its energy is split
+  at midnight as for any use: each day counts the hours it has of it; the
+  hourly statistics count one use, on the day of the start.
+- Everything else in a day's report is what it was: the steps, the uses and
+  the energy of a day do not depend on the hours after it.
+- A day analysed before those hours are recorded (the add-on restarted just
+  after midnight, or an `analysis_time` before 04:20) is analysed with what
+  there is and again at a later pass (`ahead_s` in the report: how long
+  after the day was read).
+- Fixed: with a named programme, a cycle recognised from its heatings whose
+  template ended after the last reading of the day (both heatings late in
+  the evening) made the analysis of that day fail.
+- `tools/benchmark.py` reads the same hours after each day, and counts a
+  cycle that runs through midnight once.
 
 ## 0.31.0
 

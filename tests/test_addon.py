@@ -22,6 +22,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from api import make_server, route  # noqa: E402
 from const import VERSION  # noqa: E402
 from ha_client import HAClient, HAError, endpoint_from_env, parse_history  # noqa: E402
+from nilm_core.cycles import CycleConfig  # noqa: E402
 from service import (  # noqa: E402
     AnalysisError,
     Analyzer,
@@ -620,7 +621,9 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(store.state()["last_run"], NOW)
         entities, start, end = ha.history_calls[-1]
         self.assertEqual(entities, ["sensor.grid_power"])
-        self.assertEqual(end, midnight(TODAY))
+        # the hours after the day, for the cycles that run through midnight (#131)
+        self.assertEqual(end, midnight(TODAY) + CycleConfig().lookahead_s)
+        self.assertEqual(report["ahead_s"], CycleConfig().lookahead_s)
         self.assertEqual(start, midnight(day) - 3 * 3600)  # context before midnight
 
     def test_today_is_refused(self):
@@ -652,7 +655,7 @@ class AnalyzerTests(unittest.TestCase):
         real = ha.history
 
         def history(entities, start, end):
-            day = dt.datetime.fromtimestamp(end - 1, UTC).date()
+            day = dt.datetime.fromtimestamp(start + 3 * 3600, UTC).date()  # after its context
             if day == dt.date(2027, 3, 8) or day <= dt.date(2027, 3, 5):  # an outage, then nothing
                 return {}
             return real(entities, start, end)
@@ -671,6 +674,20 @@ class AnalyzerTests(unittest.TestCase):
         store.save("2027-03-09", {})
         self.assertEqual(analyzer.catch_up(), {"analysed": [], "failed": []})
         self.assertEqual(ha.snapshots, 0)
+
+    def test_day_analysed_just_after_midnight_is_analysed_again(self):
+        # a restart at 00:30: yesterday is analysed with the half hour after it
+        # that is recorded, then again once the hours the cycles read are (#131)
+        ha = FakeHA(0)
+        analyzer, store = make_analyzer(self.tmp, ha, {"backfill_days": 1}, now=midnight(TODAY) + 1800)
+        self.assertEqual(analyzer.catch_up()["analysed"], ["2027-03-09"])
+        self.assertEqual(ha.history_calls[-1][2], midnight(TODAY) + 1800)
+        self.assertEqual(store.load_summary("2027-03-09")["ahead_s"], 1800)
+        self.assertEqual(analyzer.catch_up()["analysed"], [])  # nothing more is recorded yet
+        analyzer.clock = lambda: NOW
+        self.assertEqual(analyzer.catch_up()["analysed"], ["2027-03-09"])
+        self.assertEqual(store.load_summary("2027-03-09")["ahead_s"], CycleConfig().lookahead_s)
+        self.assertEqual(analyzer.catch_up()["analysed"], [])
 
     def test_no_data(self):
         ha = FakeHA(data_start=NOW + 1)

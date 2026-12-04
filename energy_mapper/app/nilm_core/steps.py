@@ -390,6 +390,7 @@ def detect_steps(
     low_threshold: float | None = None,
     low_ok: Callable[[float], bool] | None = None,
     noise: NoiseConfig | None = None,
+    interval_s: float | None = None,
 ) -> list[Step]:
     """Find level changes larger than ``threshold``.
 
@@ -409,9 +410,14 @@ def detect_steps(
     exactly as without it, and the smaller changes that stand out of the
     measured noise are added as ``low`` steps (:class:`NoiseTracker`,
     :func:`low_candidate`, :class:`StepMerger`).
+
+    ``interval_s``: the meter's reporting interval when the caller knows it
+    (else the median gap of ``points``): the same curve read further must
+    give the same steps (#131).
     """
     sig = Signal(points)
-    window_s, merge_s = adapted_windows(meter_interval(sig.ts), window_s, merge_s)
+    interval_s = meter_interval(sig.ts) if interval_s is None else interval_s
+    window_s, merge_s = adapted_windows(interval_s, window_s, merge_s)
     low = low_threshold if low_ok is not None and low_threshold and low_threshold < threshold else None
     jump = (low if low is not None else threshold) * 0.6
     if noise is not None:

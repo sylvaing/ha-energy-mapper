@@ -335,6 +335,23 @@ class NightTests(unittest.TestCase):
         # the bake is no candidate cycle any more: it is a use
         self.assertEqual(r["cycles"], [])
 
+    def test_the_hours_after_the_day_read_the_same_curve(self):
+        """With the hours after the day (#131), the cycles read the curve
+        without the trains too: a bake is still no candidate cycle."""
+        from nilm_core.report import split_histories
+
+        end = DAY0 + 24 * HOUR
+        oven = Pulsed(BAKE, 50 * MIN)
+        late = Pulsed(end - 70 * MIN, 50 * MIN, seed=5)
+        points = metered([oven, late], DAY0 - 3 * HOUR, end + 4 * HOUR)
+        cfg = AnalysisConfig(grid_entity=GRID, pulse_trains=True)
+        alone = analyze(history([p for p in points if p[0] <= end]), cfg, DAY0, end, local_hour=UTC_HOUR)
+        upto, ahead = split_histories(history(points), end)
+        r = analyze(upto, cfg, DAY0, end, local_hour=UTC_HOUR, ahead=ahead)
+        self.assertEqual(len(trains_of(r)), 2)
+        self.assertEqual(r["cycles"], [])
+        self.assertTrue(same(r, alone))
+
     def test_bakes_of_several_days_are_one_registry_signature(self):
         from nilm_core.registry import update
 

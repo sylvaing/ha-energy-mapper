@@ -151,7 +151,7 @@ from nilm_core.quality import visible_w  # noqa: E402
 from nilm_core.reactive import agree as same_reactive  # noqa: E402
 from nilm_core.registry import MULTIPHASE, cold_models, small_models, variable_models  # noqa: E402
 from nilm_core.registry import update as update_registry  # noqa: E402
-from nilm_core.report import reactive_of  # noqa: E402
+from nilm_core.report import reactive_of, split_histories  # noqa: E402
 from nilm_core.signal import build_samples, parse_numeric, scaled, sum_series  # noqa: E402
 from nilm_core.small import GROUP as SMALL  # noqa: E402
 from nilm_core.steps import PV_QUIET_W  # noqa: E402
@@ -378,13 +378,16 @@ class Teach:
         return {"key": self.name, "name": self.name, "teacher": {"entity_id": self.entity}}
 
 
-def _in_order(windows, config, days, hour, log=None, teach=(), taught=None) -> tuple[dict[str, dict], dict]:
+def _in_order(
+    windows, config, days, hour, log=None, teach=(), taught=None, aheads=None
+) -> tuple[dict[str, dict], dict]:
     """``(reports, registry)``: the days analysed in order, each one with
     the cold appliances the days before it taught and the long small uses
     that came back in them (#110). ``teach``: the plugs that teach first
     (:class:`Teach`), as the add-on does it; ``taught`` (a dict) receives,
     per plug, its days of teaching, its learning status at the end of them
-    and the signature made."""
+    and the signature made. ``aheads``: per day, the hours after it, read
+    for the cycles (#131)."""
     reports: dict[str, dict] = {}
     summaries: dict[str, dict] = {}
     registry = None
@@ -410,7 +413,7 @@ def _in_order(windows, config, days, hour, log=None, teach=(), taught=None) -> t
             variable_models=variable_models(registry),
             taught_watch=watch,
         )
-        reports[day] = analyze(windows[day], cfg, start, end, local_hour=hour)
+        reports[day] = analyze(windows[day], cfg, start, end, local_hour=hour, ahead=(aheads or {}).get(day))
         watched = reports[day].pop("taught", None)
         if truths:
             teaching.attach(truths, watched)
@@ -923,29 +926,31 @@ def cycle_score(
         found: set = set()
         right = unverified = heatings = 0
         kwh = true_kwh = 0.0
+        # a cycle that runs through midnight is in the activations of its two days (#131): once
+        cycles: list[dict] = []
         for rep in again.values():
             for a in rep["activations"]:
                 if not a.get("multiphase") or a.get("signature") != s["id"]:
                     continue
-                if not any(_halves(a["start"], a["end"], x, y) for x, y in covered):
-                    unverified += 1
-                    continue
-                heatings += (a["start"], s["id"]) in skel
-                hit = next((r for r in runs if _halves(a["start"], a["end"], *r)), None)
-                if hit is None:
-                    continue
-                right += 1
-                if hit not in found:
-                    found.add(hit)
-                    kwh += a["power_w"] * (a["end"] - a["start"]) / 3.6e6
-                    true_kwh += truth_kwh[hit]
+                if not any(_halves(a["start"], a["end"], c["start"], c["end"]) for c in cycles):
+                    cycles.append(a)
+        for a in cycles:
+            if not any(_halves(a["start"], a["end"], x, y) for x, y in covered):
+                unverified += 1
+                continue
+            heatings += (a["start"], s["id"]) in skel
+            hit = next((r for r in runs if _halves(a["start"], a["end"], *r)), None)
+            if hit is None:
+                continue
+            right += 1
+            if hit not in found:
+                found.add(hit)
+                kwh += a["power_w"] * (a["end"] - a["start"]) / 3.6e6
+                true_kwh += truth_kwh[hit]
         detections = right + sum(
             1
-            for rep in again.values()
-            for a in rep["activations"]
-            if a.get("multiphase")
-            and a.get("signature") == s["id"]
-            and any(_halves(a["start"], a["end"], x, y) for x, y in covered)
+            for a in cycles
+            if any(_halves(a["start"], a["end"], x, y) for x, y in covered)
             and not any(_halves(a["start"], a["end"], *r) for r in runs)
         )
         out_sigs.append(
@@ -1063,11 +1068,14 @@ def run(
 
     # 1. the real analysis of each day (every sub-meter subtracted)
     windows: dict[str, Histories] = {}
+    aheads: dict[str, Histories] = {}
     reports: dict[str, dict] = {}
     for day, start, end in days:
         # the window the service analyses a day on (``service._run_day``): its
-        # context before the day, nothing after its end
-        windows[day] = window(hist, start - config.context_s, end)
+        # context before the day, nothing after its end; and the hours
+        # after it that the cycles alone read (#131)
+        ahead = config.cycles.lookahead_s
+        windows[day], aheads[day] = split_histories(window(hist, start - config.context_s, end + ahead), end)
     plan = [
         Teach(
             entity,
@@ -1082,10 +1090,10 @@ def run(
     ]
     taught: dict[str, dict] = {}
     if ordered:  # in order: each day with what the days before it taught
-        reports, taught_registry = _in_order(windows, config, days, hour, log, plan, taught)
+        reports, taught_registry = _in_order(windows, config, days, hour, log, plan, taught, aheads)
     else:
         for day, start, end in days:
-            reports[day] = analyze(windows[day], config, start, end, local_hour=hour)
+            reports[day] = analyze(windows[day], config, start, end, local_hour=hour, ahead=aheads[day])
             log(f"{day}: analysed in {reports[day]['quality']['compute_s']} s")
     quality = {day: r["quality"]["meters"] for day, r in reports.items()}
     summaries = {d: {k: v for k, v in r.items() if k != "curve"} for d, r in reports.items()}
@@ -1171,8 +1179,11 @@ def run(
         """Every day again, with these templates validated (#26)."""
         cfg = dataclasses.replace(config, cycle_templates=dict(templates))
         if ordered:
-            return _in_order(windows, cfg, days, hour, teach=plan)[0]
-        return {day: analyze(windows[day], cfg, start, end, local_hour=hour) for day, start, end in days}
+            return _in_order(windows, cfg, days, hour, teach=plan, aheads=aheads)[0]
+        return {
+            day: analyze(windows[day], cfg, start, end, local_hour=hour, ahead=aheads[day])
+            for day, start, end in days
+        }
 
     out_truths = []
     for entity, name in truths if config.adaptive_threshold else ():
