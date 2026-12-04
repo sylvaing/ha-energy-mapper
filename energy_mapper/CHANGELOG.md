@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.34.0
+## 0.35.0
 
 - Steps: a level change during a silence of the meter is a step (#149).
   Home Assistant records a reading when its value changes and some meters
@@ -16,6 +16,30 @@
 - Nothing changes for a meter that has no silence longer than the
   detector's window (20 s, or 3.1 times its reporting interval). The live
   view finds the same steps.
+
+## 0.34.0
+
+- A load that stops seconds before another starts is two steps (#150). A
+  dishwasher ends a 1.5 kW heating and, six seconds later, switches a
+  2.2 kW element on for three minutes: a meter reporting every 15 s shows
+  one low reading between the two levels, and the step detector, which
+  compares medians so that one reading cannot make a step, reported the net
+  change only (a rise of 0.7 kW). The heating then never ended, the burst
+  ended three times bigger than it began, and neither was a use: the
+  programme's first heating was missing from every cycle. The analysis now
+  reads such a dip on the readings themselves: shorter than what the
+  detector tells apart, at least a step threshold under two **steady**
+  levels that differ, and deep enough to be the stop of a load that
+  started in the 6 hours before. The net step is replaced by the two that
+  happened; the heating is one use that ends in the dip, the burst a short
+  use of its own.
+- Nothing changes away from such a dip: a load that switches off and on
+  again (the level comes back), a hob modulating, a thermostat's bursts, an
+  oven's pulses (the levels are not steady) and a low reading that stops
+  nothing keep the detector's steps. On the reference data (15 days) four
+  changeovers are found, the multi-phase cycles are the same, and one more
+  run of a measured pump is found whole.
+- Not in the live view, which shows the net step until the night.
 
 ## 0.33.0
 

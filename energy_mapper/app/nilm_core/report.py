@@ -17,6 +17,7 @@ from .activations import (
     pair_steps,
     validate_activations,
 )
+from .changeover import split_changeovers
 from .cold import COLD, ColdConfig, Quiet, Track, track_dict
 from .cold import detect as detect_cold
 from .cycles import CycleConfig, Phase, attribute, find_cycles, find_skeletons, own_uses
@@ -289,6 +290,8 @@ def _detect(
     if interval_s is None:
         interval_s = meter_interval([t for t, _ in points])
     window_s, merge_s = adapted_windows(interval_s, WINDOW_S, MERGE_S)
+    # a load stopping seconds before another starts: two steps, not their sum (#150)
+    steps = split_changeovers(steps, points, config.step_threshold_w, window_s, merge_s)
     echoes = SubmeterEchoes.for_config(config)
     if echoes is not None:
         for (ts, value), sample in zip(points, known, strict=True):

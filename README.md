@@ -108,7 +108,9 @@ one cycling use too, from its fourth regular burst.
   energy within a few percent. Since add-on 0.32.0 a cycle that runs through midnight (a
   delayed start in off-peak hours, the second heating after midnight) is found whole: the
   day it starts on reports it, each day counts the energy of its own hours, and that
-  installation finds 7 of its 10 cycles. A heating mixed with
+  installation finds 7 of its 10 cycles. Since add-on 0.34.0 a heating that ends a few
+  seconds before the appliance switches another element on (one low reading between two
+  levels) is a use of its own, where it never ended before. A heating mixed with
   another load, and a heat-pump dryer (no heating phase: follow its state instead) are not
   recognised, and one appliance can give several such signatures (one per programme)
   ([#26](https://github.com/sylvaing/ha-energy-mapper/issues/26));
@@ -622,7 +624,7 @@ on/off states come with real-time detection
 - The **meter rate** sets the shortest visible use: an appliance must last at least two meter
   readings. When the meter stays silent for a while (no reading for more than three of its
   usual intervals), an appliance that switches meanwhile is seen at the first reading after
-  the silence (add-on 0.34.0; before, its stop was lost and the use never counted), if the
+  the silence (add-on 0.35.0; before, its stop was lost and the use never counted), if the
   silence lasts 5 minutes at most.
 - With **solar panels**, the grid and the solar sensors do not report together: since add-on
   0.16.0 the readings taken while the solar value is about to move are set aside, so a
@@ -836,7 +838,10 @@ quatrième rafale régulière.
   énergie à quelques pour cent près. Depuis l'add-on 0.32.0, un cycle qui passe minuit (un
   départ différé en heures creuses, la seconde chauffe après minuit) est trouvé en entier :
   le jour où il commence le rapporte, chaque jour compte l'énergie de ses propres heures, et
-  cette installation trouve 7 de ses 10 cycles. Une chauffe
+  cette installation trouve 7 de ses 10 cycles. Depuis l'add-on 0.34.0, une chauffe qui
+  s'arrête quelques secondes avant que l'appareil n'enclenche une autre résistance (un seul
+  relevé bas entre deux niveaux) est une utilisation à part entière, alors qu'elle ne se
+  terminait jamais. Une chauffe
   mêlée à une autre charge et un sèche-linge à pompe à chaleur (sans chauffe : suivez plutôt
   son état) ne sont pas reconnus, et un appareil peut donner plusieurs signatures de ce type
   (une par programme)
@@ -1401,7 +1406,7 @@ La puissance et l'état de marche en direct viendront avec la détection en temp
 - Le **rythme du compteur** fixe l'utilisation la plus courte visible : un appareil doit
   durer au moins deux mesures. Quand le compteur reste silencieux un moment (aucune mesure
   pendant plus de trois de ses intervalles habituels), un appareil qui bascule entre-temps
-  est vu à la première mesure après le silence (add-on 0.34.0 ; avant, son arrêt était perdu
+  est vu à la première mesure après le silence (add-on 0.35.0 ; avant, son arrêt était perdu
   et l'utilisation jamais comptée), si le silence dure 5 minutes au plus.
 - Avec des **panneaux solaires**, le capteur du réseau et celui du solaire ne donnent pas
   leurs mesures au même instant : depuis l'add-on 0.16.0, les mesures prises quand la valeur
