@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.53.0
+
+- Steps: a switch-on is no longer paired with a switch-off of the same size
+  when the load was off in between (#184). An appliance of 770 W that ran
+  four minutes was reported as a use of an hour: its own switch-off had been
+  given to an older switch-on of about that size (a pair the validation then
+  dropped, without pairing again), and its switch-on was closed an hour
+  later by another appliance's switch-off. The validation let it through
+  (an hour with one minute off).
+  - A switch-off is now given the closest switch-on **the curve allows**:
+    not one with a whole minute, between the two, where the house draws less
+    than half the pair's power above its base. It takes the next closest
+    one, or stays alone.
+  - The level is read on the points the step detector read (a late solar
+    reading set aside), and nothing is taken out of it: other appliances
+    running at that time only hold the curve up, so a wrong pair can still
+    be missed, and a use that is there is not refused.
+  - The uses of a day change wherever such pairs were made: fewer uses of
+    hours made of two unrelated steps, more short uses where the curve shows
+    them (a thermostat's bursts are grouped into one cycling use more
+    often). The small uses of the adaptive threshold and the live view's
+    feed pair as before.
+
 ## 0.52.0
 
 - A named variable appliance is one **range** of power, not several centres
