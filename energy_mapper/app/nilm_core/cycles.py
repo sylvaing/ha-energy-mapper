@@ -11,9 +11,10 @@ threshold). This module adds a light, deterministic layer on top of it:
    the minutes where the load stays above the base by at least ``low_w``
    (a local threshold far below the step threshold) are grouped, pauses
    shorter than ``max_gap_s`` included. A group of ``min_cycle_s`` to
-   ``max_cycle_s`` with at least ``min_low_s`` of activity outside its heating
-   phases is a candidate. Its own power, minute by minute, is the load minus
-   the base, the switched loads and the activations that are not part of it
+   ``max_cycle_s`` with at least ``min_low_s`` of activity under the heating
+   power outside its heating phases is a candidate (not one heating and the
+   house's loads going on after it, #177). Its own power, minute by minute,
+   is the load minus the base, the switched loads and the activations that are not part of it
    (those overlapping its edges, or long ones such as a water heater).
 2. **Phases** (:func:`segment`): the per-minute power is classified (heat,
    motor, idle), smoothed, split into runs, and runs shorter than
@@ -52,10 +53,22 @@ besides their heatings (:func:`attribute`, :func:`_left`).
 More than a cycle in a candidate (#161). Nothing on a day's curve tells an
 unrelated heating of the cycle's own power from a heating of it, nor two
 runs back to back from one long programme: the day keeps what it finds as
-candidates (a chain of heatings is only cut at the longest cycle), and the
+candidates (a chain of heatings longer than the longest cycle is only cut
+in two, where its pieces are the shortest, #177), and the
 registry looks for the programmes it has seen whole inside the candidates
 that are like no other (:func:`adopt`); a single heating seen only between
 the heatings of a programme's cycles is no programme (:func:`between`).
+
+What is no candidate (#177). A cycle with one heating is a cycle by its low
+activity alone, and two things look like it on a day's curve. A heating
+followed by the evening's loads (a kettle, then lights and a television for
+hours): the low activity does not end with the candidate, which is cut at
+``max_after_s``, and weighs more than the heating; both together drop it (a
+long wash after a heating goes on too, but weighs less; an activity that
+ends is an appliance's as far as the day tells). And a heating the steps
+paired in part (an undeclared water heater): what goes on at the heating
+power is no low activity, and a heating phase longer than ``long_s`` is no
+cycle's.
 
 A cycle and midnight (#131). A day's analysis reads the hours before it (the
 context) and, for the cycles, a few hours after it (``lookahead_s``): a
@@ -1107,9 +1120,11 @@ def adopt(
     For each candidate of a cluster smaller than ``min_size`` (not
     recurring) with more heating phases than such a template, the template's
     heatings are looked for among them (:func:`_inside`); within
-    ``max_distance``, nearest first and a heating phase used once, the part
-    of the candidate they span (:func:`_part`, marked ``part``) joins the
-    cluster, and the candidate leaves its own. No cluster is made this way,
+    ``max_distance``, the clusters that recur (``min_size``) first (#177),
+    then nearest first and a heating phase used once, the part of the
+    candidate they span (:func:`_part`, marked ``part``) joins the cluster,
+    and the candidate leaves its own. A cluster that gave a candidate away
+    adopts nothing, and one that adopted gives nothing away. No cluster is made this way,
     and the templates stay those of the candidates that are a cycle whole
     (:func:`template_of`). Returns the clusters (the empty ones left out)."""
     cfg = config or CycleConfig()

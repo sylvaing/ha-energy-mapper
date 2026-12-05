@@ -692,6 +692,15 @@ part that has the programme's heatings at its delays counts as a cycle of it
 `cycle_kwh` stay learned from the whole cycles. A candidate of a single
 heating that lies between the heatings of a recurring programme's cycle does
 not count towards a signature of its own (three cycles elsewhere do).
+Since add-on 0.49.0 a chain longer than the longest cycle is cut in two
+where the longer piece is the shortest (two runs back to back are two
+candidates), and two kinds of candidates are no longer listed in `cycles`:
+one heating whose low activity goes on after the candidate's end and weighs
+more energy than the heating (a kettle or an oven, then the evening's
+lights and television), and one whose "low activity" is at the heating
+power or whose heating phase lasts more than 2 h 30 (an undeclared water
+heater the steps did not pair whole). In the registry the programmes that
+already recur take their cycles inside the other candidates first.
 
 The registry also remembers the **switched loads** (power and polarity
 learned on the days with transitions, with the same decay; a day without

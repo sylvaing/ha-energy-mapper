@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.49.0
+
+- Multi-phase cycles: fewer false candidate cycles, and two runs back to
+  back are both learned from (#177).
+  - **One heating and the house's loads after it is no candidate.** A kettle
+    or an oven at 20:40, then the television and the lights until bedtime,
+    was a candidate cycle every evening ("a heating, then 300 W for an hour
+    and a half", cut 100 minutes after the heating). A candidate of a single
+    heating is now dropped when the house still draws that low power after
+    its end **and** it weighs more energy than the heating. A washing
+    machine is unchanged: its activity ends, or weighs less than its
+    heating. Candidates with two heatings apart are not concerned.
+  - **A heating the steps did not pair whole is no cycle.** With an
+    undeclared water heater, the steps sometimes make a use of 50 minutes of
+    a heating of three hours; the two hours left in the curve counted as the
+    "low activity" of a cycle, and the water heater was proposed as a cycle
+    of one 160-minute heating. The low activity is now what the candidate
+    draws **under** the heating power, and a candidate with a heating phase
+    longer than 2 h 30 is dropped.
+  - **A chain of heatings longer than a cycle is cut where its two pieces
+    are the shortest**, not at the heating that made it too long: two runs
+    back to back are two candidates of two heatings (they were three
+    heatings, then one), also with a kettle of that power before the first
+    run or an unrelated heating two hours after the last.
+  - **The programmes that recur adopt first** in the registry. A cluster of
+    two candidates could take a third one's heatings, then lose its own two
+    to a programme seen three times: a "cluster" made of a part alone, and a
+    true run not counted for its programme.
+  - Reports: `cycles` lists fewer candidates; nothing else changes without a
+    validated cycle signature.
+
 ## 0.48.0
 
 - A template the user marked as an estimate is no longer subtracted as a

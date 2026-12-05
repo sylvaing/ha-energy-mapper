@@ -121,7 +121,9 @@ one cycling use too, from its fourth regular burst.
   inside the cycles that hold more than it (an unrelated use of the same power between its
   heatings, two runs back to back), which then count as cycles of it, and a load that only
   ever heats in the middle of another appliance's cycle is no longer proposed as a cycle of
-  its own. A heating mixed with
+  its own. Since add-on 0.49.0 a single heating followed by the evening's lights and
+  television is no longer a candidate cycle, an undeclared water heater is no longer proposed
+  as a cycle, and two runs back to back are both learned from. A heating mixed with
   another load, and a heat-pump dryer (no heating phase: follow its state instead) are not
   recognised, and one appliance can give several such signatures (one per programme)
   ([#26](https://github.com/sylvaing/ha-energy-mapper/issues/26));
@@ -953,6 +955,9 @@ quatrième rafale régulière.
   entre ses chauffes ; deux cycles à la suite), qui comptent alors comme des cycles de ce
   programme, et un appareil qui ne chauffe jamais qu'au milieu du cycle d'un autre n'est plus
   proposé comme un cycle à part entière.
+  Depuis l'add-on 0.49.0, une chauffe isolée suivie des lumières et de la télévision de la
+  soirée n'est plus un cycle candidat, un chauffe-eau non déclaré n'est plus proposé comme un
+  cycle, et deux cycles lancés à la suite servent tous les deux à l'apprentissage.
   Une chauffe
   mêlée à une autre charge et un sèche-linge à pompe à chaleur (sans chauffe : suivez plutôt
   son état) ne sont pas reconnus, et un appareil peut donner plusieurs signatures de ce type

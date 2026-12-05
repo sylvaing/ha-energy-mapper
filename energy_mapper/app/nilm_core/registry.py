@@ -39,7 +39,8 @@ phase sequences (:mod:`.cycles`), and each recurring cluster (at least
 ``min_cycles``) is a signature of kind ``multiphase`` (band ``cycle``, id
 ``cycle-<heating power>w``) with its template in ``phases``. A cluster seen
 whole twice also takes its cycles found inside the candidates that recur
-nowhere (#161, :func:`.cycles.adopt`), and a single heating seen only
+nowhere (#161, :func:`.cycles.adopt`; the clusters that recur first,
+#177), and a single heating seen only
 between the heatings of another programme makes no signature. Its identity
 follows the previous signature whose template is within ``cycle_distance``.
 Recognised cycles (activations with ``multiphase``) are not clustered with

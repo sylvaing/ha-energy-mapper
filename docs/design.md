@@ -1105,8 +1105,8 @@ light version (standard library, deterministic, a few ms per day) groups them:
    shorter than `max_gap_s` (10 min) form segments. The heating-like activations (steady, at
    least 1 kW, 5 min to 2 h, not a kettle) are chained (add-on 0.27.0+): one joins a chain
    when its power is within `bridge_tol` (15 %) of the chain's last heating, it starts at
-   most `bridge_s` (2 h 30) after its end and the chain still spans at most `max_cycle_s`
-   with it (add-on 0.47.0+, point 10), **whatever runs between them**: a dishwasher's pump
+   most `bridge_s` (2 h 30) after its end (a chain that spans more than `max_cycle_s` is
+   cut, add-on 0.47.0+, point 10, and 0.49.0+, point 11), **whatever runs between them**: a dishwasher's pump
    of a few tens of watts is often under the noise of the curve or mixed with the evening's
    loads, and its two heatings would otherwise be two candidates, or none. The chains are made
    by power and may interleave (add-on 0.37.0+, point 9; before, a heating was only compared
@@ -1122,7 +1122,10 @@ light version (standard library, deterministic, a few ms per day) groups them:
    least 0; add-on 0.27.0+: the evening's lights are no longer in it), and it is trimmed to
    its first and last minute from `low_w`. It is kept when it lasts 30 min to 4 h and has
    either at least 10 min of activity outside its heating phases or two heatings apart (the
-   activity between them may be under the noise), and at least one heating phase. A heating
+   activity between them may be under the noise), and at least one heating phase. Since
+   add-on 0.49.0 (point 11) that activity is counted under the heating power, a candidate of
+   one heating whose low activity goes on after it and outweighs the heating is dropped, and
+   so is one with a heating phase longer than `long_s`. A heating
    that ends seconds before another element starts is a use since add-on 0.34.0 (the
    changeovers, § 4.2): before, it never paired and its cycle had no anchor; that element's
    short heatings join the chain since add-on 0.36.0 (point 8). A burst
@@ -1454,8 +1457,94 @@ light version (standard library, deterministic, a few ms per day) groups them:
    an hour and a half) is still a candidate: nothing tells it from a washing machine on that
    day, and it becomes a signature only if three of them are alike. The second of two runs
    back to back when the chain is cut inside it (it is found from its heatings once the
-   programme is validated, as before). A third heating that DTW already tolerates (a short
+   programme is validated, as before). Both are the subject of point 11. A third heating that DTW already tolerates (a short
    one) stays in its candidate, which is in the programme's cluster with it.
+
+11. **What is no candidate, and where a chain is cut** (#177, add-on 0.49.0+). Three cases
+   left by point 10, all on the reference installation.
+   - **One heating and the house's loads after it.** 2084 W for 9 minutes at 20:39 (a
+     kettle or an oven), then 300 W of television and lights: a candidate from 20:26 to
+     22:30, "a heating, then 300 W for 91 minutes", and others like it (three in the 15 days
+     of the benchmark). A candidate with a single heating is a cycle by its low
+     activity alone, and two things show that this one is not an appliance's:
+     - *it does not end.* The candidate stops 100 minutes after the heating because the
+       window does (`max_after_s`), not because the load came down: in the 20 minutes after
+       its end (`local_base_s`) the load is still `low_w` above the load around the
+       candidate (the lower of the medians before and after it, which is here the one
+       before: the house draws more after the "cycle" than before it);
+     - *it weighs more than the heating*: 0.46 kWh against 0.31 kWh. An appliance that
+       heats spends its energy heating (a washing machine: 0.5 kWh of heating for 0.1 to
+       0.3 kWh of motor; a dishwasher's pump is a few tens of watts).
+
+     A candidate without two heatings apart is dropped when **both** hold. Either alone
+     would lose true cycles: an eco wash tumbles for more than 100 minutes after its heating
+     (it goes on, but weighs less), and a short cold-ish programme beside other loads may
+     weigh more in its low phases (but ends). Two heatings apart are their own evidence, as
+     for `min_low_s`: the eco programme on a busy evening is untouched. What is given up: a
+     washing machine started as the evening's loads come on and running beside them is no
+     candidate that evening; it is learned from its other runs.
+   - **A heating the steps did not pair whole.** With nothing declared, the water heater of
+     the reference installation (2.2 kW for about three hours) is in the curve, with the
+     solar production and the cooking of noon on it: the steps often make a use of 50
+     minutes of it and leave the rest unpaired. That use is an anchor, and the two hours left
+     were "activity outside the heating phases": a candidate of one heating phase of 140 to
+     220 minutes, four alike in 15 days, proposed as `cycle-2200w-2` (once validated, 1
+     detection right of 3 and 214 % of the dishwasher's energy). Two rules, both of what the
+     words already meant: the **low activity** is counted in the minutes where the candidate
+     draws from `low_w` to under `heat_w`; and a candidate with a **heating phase longer
+     than `long_s`** (2 h 30, the length from which an activation is never part of a cycle)
+     is dropped. The first one also drops the candidates that are a heating and nothing else
+     (30 minutes at 1.8 kW, twice on one morning of the benchmark).
+   - **Where a chain too long is cut** (`_cut`). Since point 10 the heating that would make a
+     chain span more than `max_cycle_s` started the next chain. For two runs of the eco
+     programme back to back that is the fourth heating: three heatings, then one, and
+     neither piece is the programme (the first one holds a run, found by `adopt`; the second
+     run is lost). The chains are now made without that limit, and one that spans more than
+     the longest cycle is cut in two between the heatings that leave **the longer piece the
+     shortest** (the longest pause, then the latest, between two cuts as good), each piece
+     cut again while too long. Two runs are two pieces of about one length whatever the
+     number of heatings of each: `h1 h2 | h1 h2`; with a kettle of that power an hour before
+     the first run, `k h1 h2 | h1 h2`; an unrelated heating 2 h 20 before a run, or after
+     it, is cut from it (`u | h1 h2`, where the rule of point 10 gave `u h1 | h2`). A
+     heater cycling for hours gives pieces of two to four hours, as before. Cutting at the
+     longest pause alone was considered: in a programme whose heatings are 94 minutes apart
+     the pause between two runs (drying, then loading again) is shorter than the one inside
+     a run.
+   - **The programmes that recur adopt first** (`adopt`). The parts were taken nearest
+     first, whatever the cluster. On the morning of the six heatings, once cut as above, the
+     first piece (four heatings) held the eco programme's two and, more closely, the three
+     heatings of a cluster of two other candidates; that cluster took it, then lost its own two
+     candidates to the eco programme (a cluster smaller than `min_cycles` gives its
+     candidates away): a "cluster" of one part, and a true run not counted. The clusters of
+     at least `min_cycles` now adopt before the others; a cluster that gave a candidate away
+     adopts nothing, and one that adopted gives nothing away.
+
+   Measured. The reference installation (15 days, `--cycle-truth`): in the add-on's
+   configuration and in the first one, the same runs found (7 of 10, 7 detections right of
+   8, energy 94 % and 93 %), the same template, **10 cycles** counted for it instead of 9
+   (the second run of the morning of the six heatings: its two heatings 93 minutes apart are
+   now a candidate's), and 23 and 22 candidates instead of 26 and 25: five single-heating
+   candidates less (two evenings, a late afternoon, two that were a heating alone), none of
+   them over a run of the dishwasher, and that morning cut differently. The rest of the
+   benchmark is byte for byte the same. With nothing declared: the false template of the
+   water heater is **no longer proposed** (40 signatures instead of 41), the programme's
+   results are the same (8 runs of 10 found, 8 detections right of 9, energy 60 %), from 31
+   candidates instead of 39; it counts 7 cycles instead of 8 (that morning's first piece now
+   ends where a 1.1 kW use of 99 minutes starts, and a 770 W use that straddles its end is
+   taken out of its last heating, read 1.3 kW: not adopted), and 9 runs of 10 overlap a
+   candidate instead of 10 (the tenth was under a candidate of one 221-minute heating
+   phase, the water heater). The evening of the issue, replayed (2026-12-03 to 05, the
+   add-on's configuration): the 20:26 candidate is gone, the 11:21 one (the dishwasher's
+   run, two heatings) is unchanged. The synthetic evaluations below (eco programme, seeds
+   3 to 6; three appliances, seeds 7, 11, 13) are unchanged to the last figure, candidates
+   included: none of their days has such a candidate or a chain to cut.
+
+   **Not covered.** A single heating followed by a low activity that ends, or that weighs
+   less than it (20 minutes of oven, then an hour of a 100 W load that stops), is still a
+   candidate. Two runs back to back of *different* lengths, or a chain cut for another
+   reason than two runs, may still be cut inside a run; `adopt` then finds what is whole.
+   With nothing declared, the candidates of noon are still those of a curve the steps do not
+   pair well (a use that straddles the end of a candidate is taken out of its last heating).
 
 **Evaluation** on synthetic cycles (`tests/test_cycles.py`, `--eval`: a dishwasher, a washing
 machine and a tumble dryer on about half of the days each, random phase durations and powers,
