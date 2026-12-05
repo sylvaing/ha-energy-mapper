@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.45.0
+## 0.46.0
 
 - Blocks of variable power (`variable_blocks`, or a named variable
   appliance): a block running at midnight is one use, of the day it started
@@ -20,6 +20,36 @@
   the day of its start. Limits: a block is read as far as the look-ahead
   goes, and one that started more than 3 hours before midnight is still
   only counted up to midnight on the next day's side.
+
+## 0.45.0
+
+- An appliance followed by an operation state of which nothing is known yet
+  (its first runs, or an appliance whose runs never agree, such as a
+  heat-pump dryer) no longer takes every use found during its run (#166).
+  Only the uses that look like the run itself are its own:
+  - a use of a power that **makes up the run**: the uses of that power
+    (within 15 %) hold at least a quarter of what the run drew above the
+    usual level of the house. A dishwasher's heatings, a few minutes at 2 kW
+    each, are most of its run; so is the single use that is a steady
+    appliance's whole run;
+  - a use that draws no more than the **level of the run** (25 % allowed):
+    what the run holds at least half of its time besides the uses found in
+    it. A dryer's own steps are under its level.
+
+  Every other use is another appliance's, as with a known appliance: it
+  stays a use (an activation, a signature) and the run is measured without
+  it. An appliance on a plug, a kettle or a hob used during the run of a
+  dishwasher that has not learned its cycle yet is found again. Nothing is
+  counted twice. A use inside the runs of two such appliances goes to the
+  one it weighs the most in.
+- Nothing changes once the appliance is known (its linked signatures, or
+  what its state taught after two runs that agree).
+- Limits: a long use that weighs a quarter of the run (an oven for a
+  quarter of an hour during a dishwasher's run) is still counted in it, as
+  is a use of the power of its heatings; in a run of which the appliance
+  itself is a small part (a short programme at a busy hour), its heatings
+  can be left as uses, counted once all the same.
+
 ## 0.44.0
 
 - Reports: each sub-meter of `submeters` has a compact profile of its day

@@ -45,7 +45,7 @@ sub-meters are measured.
 Days run from midnight to midnight in the time zone of Home Assistant. The
 analysis of a day reads the 3 hours before it (the appliances already on)
 and, since add-on 0.32.0, the 4 h 20 after it for the multi-phase cycles
-(a dishwasher started late in the evening) and, since add-on 0.45.0, for
+(a dishwasher started late in the evening) and, since add-on 0.46.0, for
 the blocks of variable power (a heat pump running at midnight), and for
 nothing else: this is why the default
 `analysis_time` is 04:30. A day analysed earlier (the add-on restarted just
@@ -70,7 +70,8 @@ add-on maps the statistic back to its relay, with the polarity it learned.
 The integration does that replacement for you (*Replace <device> in the Energy
 dashboard* on the appliance's card, after a confirmation; only for a device that
 is an estimate, never a real measurement such as a smart plug, integration
-0.30.0+); the replaced sensor is then no longer read, so it is no longer
+0.30.0+; a template counts as a measurement until you mark it as an estimate in
+the panel, integration 0.36.0+); the replaced sensor is then no longer read, so it is no longer
 subtracted from the house curve.
 
 All other options are manual overrides, for installations without an Energy
@@ -146,8 +147,13 @@ known to draw (the signatures linked to it; while its state teaches, the
 heatings of its cycle or its level once two of its runs agree) is **its
 own**: it is not in `activations` nor in `signatures`, but in the report's
 `own_uses` (an activation with `load`, the entity of its appliance), and its
-energy is in the load. Before anything is known, every use inside the run is
-its own. Every other use (another power, or one that starts before the run
+energy is in the load. Before anything is known (the first runs, or an
+appliance whose runs never agree), the run itself tells (add-on 0.45.0+,
+#166): a use is its own when the uses of its power hold at least a quarter
+of what the run drew (the heatings of a dishwasher), or when it draws no
+more than the level the run holds besides the uses found in it (the steps
+of a dryer); an appliance on a plug, a kettle or a hob used meanwhile stays
+a use. Every other use (another power, or one that starts before the run
 or ends after it) is another appliance's: it stays a use, and the run is
 measured without it, its usual level around the run too. Two such appliances
 running together do not hold each other's power. Limits: a use of the power
@@ -331,7 +337,7 @@ the analysis with a look at what is left unexplained, minute by minute:
   it again: a heat pump that defrosts, or goes from heating to hot water.
   It is kept when it lasts 15 minutes to 12 hours with a mean of at least
   the threshold above the level.
-- **A block running at midnight** (add-on 0.45.0+) is one use, of the day
+- **A block running at midnight** (add-on 0.46.0+) is one use, of the day
   it started: that day reads it whole in the hours after it (up to 4 h 20,
   as far as it runs within them). The next day finds it again and gives it
   the energy of its own hours, without counting a second use (`carried:
@@ -504,7 +510,7 @@ Each report is a JSON document with:
   and `period_s`, and `blocks`: `[[start, end]]`, when it was on. A block of
   variable power (add-on 0.25.0+, only with `variable_blocks`) is one
   activation with `variable: true`, `level_w` (what was left before it) and
-  `max_w` (its highest minute), and (add-on 0.45.0+) `carried: true` when it
+  `max_w` (its highest minute), and (add-on 0.46.0+) `carried: true` when it
   began the day before, whose use it is; its `power_w` is its high level and `duty`
   its mean over it, and its signature is of kind `variable`. A pulse train
   (add-on 0.33.0+, only with `pulse_trains`) is a `cycling` activation

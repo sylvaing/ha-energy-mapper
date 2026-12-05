@@ -17,6 +17,7 @@ export type CardAction =
   | { id: "delete_duplicate"; sensor: string }
   | { id: "add" }
   | { id: "replace"; device: string }
+  | { id: "replace_other" }
   | { id: "undo"; device: string }
   | { id: "remove" }
   | { id: "learn_state" }
@@ -71,7 +72,11 @@ export function cardActions(appliance: ApplianceInfo | undefined, energy: Energy
   if (by && (energy.kind === "suggested" || energy.kind === "available")) {
     // never offered for a duplicate, whatever the tracking listing says
   } else if (energy.kind === "suggested") out.push({ id: "replace", device: energy.device.name });
-  else if (energy.kind === "available") out.push({ id: "add" });
+  else if (energy.kind === "available") {
+    out.push({ id: "add" });
+    // an estimate nothing suggests (a template marked as one, #164)
+    if (energy.others) out.push({ id: "replace_other" });
+  }
   else if (energy.kind === "taken_over") out.push({ id: "undo", device: energy.device });
   else if (energy.kind === "added") out.push({ id: "remove" });
   if (appliance && teach.kind === "idle") {
@@ -88,6 +93,7 @@ const LABEL: Record<CardActionId, StringKey> = {
   delete_duplicate: "measured_delete",
   add: "add_action",
   replace: "takeover_action",
+  replace_other: "takeover_other_action",
   undo: "takeover_undo",
   remove: "add_remove",
   learn_state: "connected_action_card",
@@ -101,6 +107,7 @@ const HELP: Record<CardActionId, StringKey> = {
   delete_duplicate: "help_delete_duplicate",
   add: "help_add",
   replace: "help_replace",
+  replace_other: "help_replace_other",
   undo: "help_undo",
   remove: "help_remove",
   learn_state: "help_learn_state",

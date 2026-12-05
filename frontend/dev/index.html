@@ -249,11 +249,19 @@
             if (!a || i < 0) throw { code: "not_found", message: `no device ${msg.stat_consumption}` };
             if (DASHBOARD.some((d) => d.stat_consumption === a.statistic_id))
               throw { code: "already_tracked", message: `${a.statistic_id} is already in the Energy dashboard` };
-            if (!msg.stat_consumption.includes("estimated"))
+            if (!isEstimate(msg.stat_consumption))
               throw { code: "measured", message: `${msg.stat_consumption} is a real measurement` };
             TAKEOVERS[a.key] = { ...DASHBOARD[i] };
             DASHBOARD[i] = { stat_consumption: a.statistic_id, name: a.name };
             return { key: a.key };
+          }
+          // a template marked as an estimate (#164)
+          case "energy_mapper/mark_estimate": {
+            if (!msg.stat_consumption.includes("template"))
+              throw { code: "measured", message: `${msg.stat_consumption} is a real measurement` };
+            if (msg.estimate) MARKED.add(msg.stat_consumption);
+            else MARKED.delete(msg.stat_consumption);
+            return { stat_consumption: msg.stat_consumption, marked: msg.estimate };
           }
           // add to the Energy dashboard as a new device (#108)
           case "energy_mapper/add_to_dashboard": {
@@ -670,7 +678,12 @@
         { stat_consumption: "sensor.water_heater_estimated_energy", name: "Water heater (estimate)" },
         { stat_consumption: "sensor.dryer_energy", name: "Dryer" },
         { stat_consumption: stat("load:switch.radiator_bedroom"), name: "Bedroom radiator" },
+        // templates (#164): a fixed power while a relay is on, and a sum of plugs
+        { stat_consumption: "sensor.kettle_template_energy", name: "Kettle (template)" },
+        { stat_consumption: "sensor.all_plugs_template_energy", name: "All plugs" },
       ];
+      const MARKED = new Set();
+      const isEstimate = (s) => s.includes("estimated") || MARKED.has(s);
       const TAKEOVERS = {};
       const ADDED = {};
       const SUGGESTED = { "load:switch.water_heater": "sensor.water_heater_estimated_energy" };
@@ -681,7 +694,9 @@
           devices: DASHBOARD.filter((d) => !own(d.stat_consumption)).map((d) => ({
             ...d,
             included_in_stat: null,
-            estimate: d.stat_consumption.includes("estimated"),
+            estimate: isEstimate(d.stat_consumption),
+            computed: d.stat_consumption.includes("template"),
+            marked: MARKED.has(d.stat_consumption),
           })),
           appliances: APPLIANCE_LIST.filter((a) => a.statistic_id).map((a) => {
             const in_dashboard = DASHBOARD.some((d) => d.stat_consumption === a.statistic_id);
