@@ -16,6 +16,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.entity_platform import async_get_platforms
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -49,6 +50,7 @@ from .const import (
     ISSUE_REVIEW,
     OPT_REVIEW_REPAIR,
     OPT_SETTINGS,
+    PANEL_APPLIANCES_PATH,
     PANEL_REVIEW_PATH,
     POWER_UNITS,
     STATE_SENSOR_CLASS,
@@ -68,11 +70,15 @@ from .statistics import async_merge as async_merge_statistics
 from .takeover import (
     BLOCKED_DUPLICATE,
     BLOCKED_MEASURED,
+    COMPUTED_PLATFORMS,
+    ESTIMATING_PLATFORMS,
     WRAPPING_PLATFORMS,
     TakeoverError,
     add,
     in_dashboard,
+    is_computed,
     is_estimate,
+    is_own,
     label,
     others,
     pickable,
@@ -94,6 +100,10 @@ ISSUE_TAKEOVER_PREFIX = "takeover_removed_"
 # Repairs issue offering to remove the entry of an appliance the panel added
 # to the Energy dashboard (#108) once the appliance is deleted
 ISSUE_ADDED_PREFIX = "added_removed_"
+# Repairs issue telling that a real sensor measures an appliance tracked by a
+# signature (#162, a duplicate of #141): it links to the Appliances tab, where
+# Merge and Delete are offered, and goes away once that is done
+ISSUE_DUPLICATE_PREFIX = "measured_duplicate_"
 
 
 class ReviewError(Exception):
@@ -209,6 +219,11 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # dashboard as a new device (#108): {"statistic_id",
         # "included_in_stat", "name", "at"}; *Remove* is offered only for these
         self.added: dict[str, dict[str, Any]] = {}
+        # the devices of the Energy dashboard (their statistic id) the user
+        # marked as estimates (#164): computed sensors (a template) that Home
+        # Assistant cannot tell from a sum of real meters; honoured only
+        # while the sensor is computed (``takeover.is_computed``)
+        self.estimate_marks: set[str] = set()
         # signature id -> what its appliance had when the signature was sent
         # back to review (#128): {"key", "name", "removed", "statistic_id"?,
         # "examples", "at", "reopen"? (the add-on does not know yet)}; given
@@ -250,6 +265,7 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.parked = {
             k: v for k, v in (data.get("parked") or {}).items() if isinstance(v, dict) and v.get("key")
         }
+        self.estimate_marks = {m for m in data.get("estimate_marks") or [] if isinstance(m, str) and m}
         self._known = self.appliances_by_subentry()
         self.appliances = {a.key: a for a in self._known.values()}
         self.duplicates = {
@@ -265,6 +281,7 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for key in self.added:
             if key not in keys:
                 self._async_added_issue(key)
+        self._async_update_duplicate_issues()
 
     async def _async_save(self) -> None:
         await self._store.async_save(
@@ -277,6 +294,7 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "reimport": sorted(self._reimport),
                 "takeovers": self.takeovers,
                 "added": self.added,
+                "estimate_marks": sorted(self.estimate_marks),
                 "parked": self.parked,
                 "duplicates": self.duplicates,
             }
@@ -781,6 +799,36 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise ReviewError("not_found", f"{key} is not a duplicate of a real measurement")
         return record
 
+    @callback
+    def _async_update_duplicate_issues(self) -> None:
+        """One Repairs issue per appliance a real sensor duplicates (#162):
+        it names the appliance and the sensor and links to the Appliances
+        tab, where Merge and Delete are offered. The issues of the
+        appliances that are no longer duplicates (merged, deleted, or no
+        longer marked by the add-on) are removed."""
+        wanted = {ISSUE_DUPLICATE_PREFIX + key: key for key in self.duplicates}
+        for domain, issue_id in list(ir.async_get(self.hass).issues):
+            if domain == DOMAIN and issue_id.startswith(ISSUE_DUPLICATE_PREFIX) and issue_id not in wanted:
+                ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+        for issue_id, key in wanted.items():
+            record = self.duplicates[key]
+            appliance = self.appliances.get(key)
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                issue_id,
+                is_fixable=False,
+                is_persistent=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="measured_duplicate",
+                translation_placeholders={
+                    "name": appliance.name if appliance is not None else key,
+                    "sensor": str(record.get("name") or record["entity_id"]),
+                    "url": PANEL_APPLIANCES_PATH,
+                },
+                learn_more_url=PANEL_APPLIANCES_PATH,
+            )
+
     async def async_merge_measured(self, key: str) -> dict[str, Any]:
         """The appliance ``key`` is tracked by a signature that a real sensor
         now measures (:attr:`duplicates`): make one appliance of the two.
@@ -819,6 +867,7 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     entry, appliance_subentries(entry)[target_id], data=merged.subentry_data()
                 )
         self.duplicates.pop(key, None)
+        self._async_update_duplicate_issues()
         await self._async_save()
         _LOGGER.info("%s merged with the sensor that measures it (%s)", current[target_id].name, source.id)
         await self._async_push(self.appliances_by_subentry().values())
@@ -850,6 +899,7 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             rest = tuple(s for s in target.sources if not (s.type == KIND_SIGNATURE and s.id == sid))
             removed = not rest and target.teacher is None
             self.duplicates.pop(key, None)
+            self._async_update_duplicate_issues()
             if sid in self.parked:
                 self._async_drop_parked(sid)
             if removed:
@@ -1208,6 +1258,17 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         return await async_get_manager(self.hass)
 
+    def _loaded_platforms(self) -> dict[str, str]:
+        """Entity id -> integration, for the sensors the estimating, wrapping
+        and computing integrations loaded (#164): a YAML template without
+        ``unique_id`` is not in the entity registry."""
+        out: dict[str, str] = {}
+        for domain in (*ESTIMATING_PLATFORMS, *WRAPPING_PLATFORMS, *COMPUTED_PLATFORMS):
+            for platform in async_get_platforms(self.hass, domain):
+                for entity_id in platform.entities:
+                    out.setdefault(entity_id, domain)
+        return out
+
     def _entity_maps(
         self, entity_ids: Iterable[str]
     ) -> tuple[dict[str, str | None], dict[str, str | None], dict[str, str | None], dict[str, str | None]]:
@@ -1215,6 +1276,7 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         these entities and of the entities they are estimated from or
         accumulate (#140: the ``source`` of a Riemann sum or utility meter)."""
         ent_reg = er.async_get(self.hass)
+        loaded = self._loaded_platforms()
         source_of: dict[str, str | None] = {}
         device_of: dict[str, str | None] = {}
         platform_of: dict[str, str | None] = {}
@@ -1226,7 +1288,9 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 continue
             entity = ent_reg.async_get(entity_id)
             device_of[entity_id] = entity.device_id if entity else None
-            platform_of[entity_id] = entity.platform if entity else None
+            # a sensor the registry does not know (YAML, no unique_id): the
+            # integration that loaded it, for those that matter here
+            platform_of[entity_id] = entity.platform if entity else loaded.get(entity_id)
             state = self.hass.states.get(entity_id)
             source = state.attributes.get("source_entity") if state else None
             source_of[entity_id] = source if isinstance(source, str) else None
@@ -1258,16 +1322,22 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 out[stat] = state.name
         return out
 
-    async def _async_dashboard(self) -> tuple[Any, list[dict[str, Any]], set[str]]:
-        """The energy manager, its individual devices and the statistics of
+    async def _async_dashboard(self) -> tuple[Any, list[dict[str, Any]], set[str], set[str]]:
+        """The energy manager, its individual devices, the statistics of
         those that are estimates (the only ones an appliance may replace,
-        #140)."""
+        #140; with those the user marked, #164) and of those that are
+        computed (the only ones the user may mark, #164)."""
         manager = await self._async_energy_manager()
         devices = [dict(d) for d in (manager.data or {}).get("device_consumption") or []]
         stats = [d["stat_consumption"] for d in others(devices)]
         source_of, _, platform_of, wrapped_of = self._entity_maps(stats)
-        estimates = {stat for stat in stats if is_estimate(stat, source_of, platform_of, wrapped_of)}
-        return manager, devices, estimates
+        estimates = {
+            stat
+            for stat in stats
+            if is_estimate(stat, source_of, platform_of, wrapped_of, self.estimate_marks)
+        }
+        computed = {stat for stat in stats if is_computed(stat, platform_of, wrapped_of)}
+        return manager, devices, estimates, computed
 
     async def async_tracking(self) -> dict[str, Any]:
         """For the panel: the individual devices of the Energy dashboard
@@ -1282,7 +1352,7 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         (``measured``: a real sensor of its own measures it; ``duplicate``:
         a real sensor measures the appliance its signature found, #141),
         else null."""
-        manager, devices, estimates = await self._async_dashboard()
+        manager, devices, estimates, computed = await self._async_dashboard()
         candidates = pickable(devices, estimates)
         appliances = [a for a in self.appliances_by_subentry().values() if a.estimated]
         relays = {a.key: [s.id for s in a.sources if s.type == KIND_LOAD] for a in appliances}
@@ -1329,6 +1399,10 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "name": label(d, names),
                     "included_in_stat": d.get("included_in_stat"),
                     "estimate": d["stat_consumption"] in estimates,
+                    # computed by Home Assistant (a template): the user may
+                    # mark it as an estimate (#164), and marked it
+                    "computed": d["stat_consumption"] in computed,
+                    "marked": d["stat_consumption"] in self.estimate_marks,
                 }
                 for d in others(devices)
             ],
@@ -1363,7 +1437,7 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._check_dashboard_blocker(appliance)
             if appliance.statistic_id not in await async_statistic_ids(self.hass):
                 raise TakeoverError("no_statistic", f"{appliance.name}: no hourly energy imported yet")
-            manager, devices, estimates = await self._async_dashboard()
+            manager, devices, estimates, _ = await self._async_dashboard()
             # never a real measurement (#140): only an estimate is replaced
             new_devices, record = take_over(devices, stat_consumption, appliance.statistic_id, estimates)
             record.update(name=appliance.name, at=dt.datetime.now(dt.UTC).isoformat())
@@ -1375,6 +1449,36 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self._async_save()
         _LOGGER.info("%s takes over %s in the Energy dashboard", appliance.name, stat_consumption)
         return {"key": key, "statistic_id": appliance.statistic_id, "replaced": record["replaced"]}
+
+    async def async_mark_estimate(self, stat_consumption: str, estimate: bool) -> dict[str, Any]:
+        """Mark the Energy dashboard device ``stat_consumption`` as an
+        estimate (#164), or forget the mark (``estimate`` false): an
+        appliance may then replace it, or no longer. Only a computed sensor
+        (a template) may be marked, never a real meter (``measured``) nor a
+        device that is not in the dashboard (``not_found``); forgetting a
+        mark is always accepted. Nothing changes in the Energy dashboard."""
+        async with self._energy_lock:
+            if estimate:
+                if is_own(stat_consumption):
+                    raise TakeoverError("invalid_format", f"{stat_consumption} is an Energy Mapper statistic")
+                _, devices, _, computed = await self._async_dashboard()
+                if not in_dashboard(devices, stat_consumption):
+                    raise TakeoverError(
+                        "not_found", f"{stat_consumption} is not an individual device of the Energy dashboard"
+                    )
+                if stat_consumption not in computed:
+                    raise TakeoverError(
+                        BLOCKED_MEASURED,
+                        f"{stat_consumption} is not computed by Home Assistant: it is a real measurement",
+                    )
+                self.estimate_marks.add(stat_consumption)
+            else:
+                self.estimate_marks.discard(stat_consumption)
+            await self._async_save()
+        _LOGGER.info(
+            "%s %s an estimate", stat_consumption, "marked as" if estimate else "no longer marked as"
+        )
+        return {"stat_consumption": stat_consumption, "marked": estimate}
 
     async def async_undo_take_over(self, key: str) -> dict[str, Any]:
         """Put back the Energy dashboard device the appliance ``key`` took
@@ -1761,6 +1865,7 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.appliances = current
         # the appliances a real sensor measures (#141)
         self.duplicates = measured_duplicates(current.values(), registry)
+        self._async_update_duplicate_issues()
 
         stored_ids = await async_statistic_ids(self.hass)
         new = {k for k, a in current.items() if a.estimated and a.statistic_id not in stored_ids}

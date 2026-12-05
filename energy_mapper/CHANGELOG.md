@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.45.0
+
+- An appliance followed by an operation state of which nothing is known yet
+  (its first runs, or an appliance whose runs never agree, such as a
+  heat-pump dryer) no longer takes every use found during its run (#166).
+  Only the uses that look like the run itself are its own:
+  - a use of a power that **makes up the run**: the uses of that power
+    (within 15 %) hold at least a quarter of what the run drew above the
+    usual level of the house. A dishwasher's heatings, a few minutes at 2 kW
+    each, are most of its run; so is the single use that is a steady
+    appliance's whole run;
+  - a use that draws no more than the **level of the run** (25 % allowed):
+    what the run holds at least half of its time besides the uses found in
+    it. A dryer's own steps are under its level.
+
+  Every other use is another appliance's, as with a known appliance: it
+  stays a use (an activation, a signature) and the run is measured without
+  it. An appliance on a plug, a kettle or a hob used during the run of a
+  dishwasher that has not learned its cycle yet is found again. Nothing is
+  counted twice. A use inside the runs of two such appliances goes to the
+  one it weighs the most in.
+- Nothing changes once the appliance is known (its linked signatures, or
+  what its state taught after two runs that agree).
+- Limits: a long use that weighs a quarter of the run (an oven for a
+  quarter of an hour during a dishwasher's run) is still counted in it, as
+  is a use of the power of its heatings; in a run of which the appliance
+  itself is a small part (a short programme at a busy hour), its heatings
+  can be left as uses, counted once all the same.
+
+## 0.44.0
+
+- Reports: each sub-meter of `submeters` has a compact profile of its day
+  (#162): `running_w`, its power while it runs (the level at which it uses
+  half of its energy, standby apart), and `on_s`, how long it ran. Unlike
+  its per-minute `power`, the day summaries keep it. It is computed from the
+  full per-minute power, so a device that switches more than 288 times a
+  day (whose `power` is averaged to fit) has it exact.
+- Duplicates of a real measurement (#141): the sub-meter's power is now
+  read from the summaries' profile, so the detection no longer depends on
+  the 7 days of full reports; the days summarised before this version still
+  use their full report while it is kept.
+- With integration 0.35.0, an appliance a real sensor duplicates also gets
+  a notice in **Settings → Repairs**, linking to the *Appliances* tab where
+  *Merge* and *Delete* are; it goes away once the appliance is merged or
+  deleted, or the mark removed.
+- The analysis itself is unchanged.
+
 ## 0.41.0
 
 - What the curve shows during the run of an appliance followed by an

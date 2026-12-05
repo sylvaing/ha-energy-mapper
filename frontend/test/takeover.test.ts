@@ -2,7 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { translator } from "../src/i18n.ts";
-import { energyState, parentList, pickList, preselected, type TrackingListing } from "../src/takeover.ts";
+import {
+  computedList,
+  energyState,
+  isSuggested,
+  parentList,
+  pickList,
+  preselected,
+  replaceList,
+  type TrackingListing,
+} from "../src/takeover.ts";
 
 // synthetic household (no real data)
 function listing(): TrackingListing {
@@ -95,7 +104,8 @@ test("an appliance nothing tracks can be added (#108), and removed once added", 
   const l = listing();
   const kettle = l.appliances[1];
   kettle.addable = true;
-  assert.deepEqual(energyState(l, "signature:short-2000w"), { kind: "available" });
+  // the boiler estimate (suggested for the heater) may be picked instead (#164)
+  assert.deepEqual(energyState(l, "signature:short-2000w"), { kind: "available", others: true });
   assert.deepEqual(energyState({ ...l, devices: [] }, "signature:short-2000w"), { kind: "available" });
   // added by the panel: Remove; added by hand: nothing to do
   Object.assign(kettle, { in_dashboard: true, addable: false, added: true });
@@ -140,4 +150,56 @@ test("the confirmation names both sides, in English and French", () => {
   // the label says the result, with the device's name (#140)
   assert.equal(en("takeover_action", { device: "Boiler" }), "Replace Boiler in the Energy dashboard");
   assert.equal(fr("takeover_action", { device: "Boiler" }), "Remplacer Boiler dans le tableau de bord Énergie");
+});
+
+test("a template marked as an estimate can be picked for Replace, never a measurement (#164)", () => {
+  const l = listing();
+  l.devices.push(
+    { stat_consumption: "sensor.dishwasher_template_energy", name: "Dishwasher", included_in_stat: null, estimate: false, computed: true, marked: false },
+    { stat_consumption: "sensor.house_sum_energy", name: "All plugs", included_in_stat: null, estimate: false, computed: true, marked: false },
+  );
+  const kettle = l.appliances[1];
+  kettle.addable = true;
+  // the computed devices, by name, whatever their mark
+  assert.deepEqual(
+    computedList(l).map((d) => d.name),
+    ["All plugs", "Dishwasher"],
+  );
+  assert.deepEqual(computedList(null), []);
+  // not marked: a measurement, only the boiler estimate may be picked
+  assert.deepEqual(
+    replaceList(l, "signature:short-2000w").map((d) => d.name),
+    ["Boiler"],
+  );
+  // marked: an estimate (the integration says so); never suggested, offered after the suggestions
+  Object.assign(l.devices[3], { marked: true, estimate: true });
+  assert.deepEqual(energyState(l, "signature:short-2000w"), { kind: "available", others: true });
+  assert.deepEqual(
+    replaceList(l, "signature:short-2000w").map((d) => d.name),
+    ["Boiler", "Dishwasher"],
+  );
+  assert.deepEqual(
+    replaceList(l, "load:switch.water_heater").map((d) => d.name),
+    ["Boiler", "Dishwasher"],
+  );
+  assert.equal(isSuggested(l, "load:switch.water_heater", "sensor.boiler_estimate_energy"), true);
+  assert.equal(isSuggested(l, "load:switch.water_heater", "sensor.dishwasher_template_energy"), false);
+  // the suggestion stays the card's state and the preselection
+  assert.deepEqual(energyState(l, "load:switch.water_heater"), { kind: "suggested", device: l.devices[1] });
+  assert.equal(preselected(l, "load:switch.water_heater"), "sensor.boiler_estimate_energy");
+  // a blocked appliance: nothing
+  kettle.blocked = "duplicate";
+  assert.deepEqual(replaceList(l, "signature:short-2000w"), []);
+  assert.deepEqual(energyState(l, "signature:short-2000w"), { kind: "none" });
+});
+
+test("the computed devices are explained in English and French (#164)", () => {
+  const en = translator("en");
+  const fr = translator("fr");
+  assert.match(en("computed_hint"), /template/);
+  assert.match(fr("computed_hint"), /template/);
+  assert.notEqual(en("computed_mark"), fr("computed_mark"));
+  assert.notEqual(en("computed_unmark"), fr("computed_unmark"));
+  assert.match(en("takeover_other_hint", { device: "Dishwasher" }), /Dishwasher/);
+  assert.match(fr("takeover_other_hint", { device: "Lave-vaisselle" }), /Lave-vaisselle/);
 });

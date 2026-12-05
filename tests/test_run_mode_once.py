@@ -20,7 +20,15 @@ from nilm_core import AnalysisConfig, SwitchedLoadConfig, analyze  # noqa: E402
 from nilm_core.activations import Activation  # noqa: E402
 from nilm_core.cycles import HEAT, MOTOR, CycleActivation, Phase  # noqa: E402
 from nilm_core.groundtruth import detections  # noqa: E402
-from nilm_core.known import RUN, Envelope, KnownLoad, own_uses, settle_runs  # noqa: E402
+from nilm_core.known import (  # noqa: E402
+    RUN,
+    Envelope,
+    KnownLoad,
+    like_run,
+    own_uses,
+    run_shares,
+    settle_runs,
+)
 from nilm_core.registry import Matcher  # noqa: E402
 from nilm_core.report import settle_known  # noqa: E402
 from synth import DAY0, HOUR, House, Steady  # noqa: E402
@@ -102,11 +110,14 @@ class OtherApplianceTests(unittest.TestCase):
         # a 1.2 kW hob for 10 minutes while the dishwasher only pumps
         self.hob = Steady(A + 45 * MIN, A + 55 * MIN, 1200.0)
 
-    def test_unknown_load_takes_what_runs_inside(self):
+    def test_unknown_load_leaves_it_out_too(self):
+        # nothing is known of the dishwasher (#166): a power that weighs
+        # little in its run is not its own
         r = run([*dishwasher(), self.hob])
-        self.assertEqual(r["activations"], [])  # counted once, in the load
-        self.assertEqual(len(r["own_uses"]), 3)
-        self.assertAlmostEqual(r["energy_kwh"]["known"]["Dishwasher"], TRUTH + 0.2, delta=0.07)
+        (hob,) = r["activations"]
+        self.assertAlmostEqual(hob["power_w"], 1200, delta=60)
+        self.assertEqual(len(r["own_uses"]), 2)
+        self.assertAlmostEqual(r["energy_kwh"]["known"]["Dishwasher"], TRUTH, delta=0.06)
 
     def test_known_load_leaves_it_out(self):
         r = run([*dishwasher(), self.hob], envelope())
@@ -167,6 +178,87 @@ class OtherApplianceTests(unittest.TestCase):
         heater = Steady(A - 60 * MIN, A - 30, 1500.0)
         r = run([*dishwasher(), heater], envelope())
         self.assertAlmostEqual(r["energy_kwh"]["known"]["Dishwasher"], TRUTH, delta=0.08)
+
+
+class NothingKnownTests(unittest.TestCase):
+    """A load without an envelope (#166): only the uses that look like its
+    run are its own."""
+
+    def test_plug_appliance_inside_the_run_stays_a_use(self):
+        # a 700 W appliance on a plug, 13 minutes while the dishwasher pumps
+        plug = Steady(A + 40 * MIN, A + 53 * MIN, 700.0)
+        r = run([*dishwasher(), plug])
+        (found,) = r["activations"]
+        self.assertAlmostEqual(found["power_w"], 700, delta=40)
+        self.assertAlmostEqual(found["end"] - found["start"], 13 * MIN, delta=60)
+        self.assertEqual(len(r["own_uses"]), 2)
+        self.assertTrue(all(u["power_w"] > 1800 for u in r["own_uses"]))
+        e = r["energy_kwh"]
+        self.assertAlmostEqual(e["known"]["Dishwasher"], TRUTH, delta=0.06)
+        self.assertAlmostEqual(sum(e["signatures"].values()), 0.152, delta=0.03)
+        # counted once: never more than the house
+        for row in r["curve"]:
+            self.assertLessEqual(sum(row["known"].values()) + sum(row["signatures"].values()), row["house"])
+
+    def test_same_as_with_an_envelope(self):
+        plug = Steady(A + 40 * MIN, A + 53 * MIN, 700.0)
+        bare, known = run([*dishwasher(), plug]), run([*dishwasher(), plug], envelope())
+        self.assertEqual(len(bare["activations"]), len(known["activations"]))
+        self.assertEqual(len(bare["own_uses"]), len(known["own_uses"]))
+        self.assertAlmostEqual(
+            bare["energy_kwh"]["known"]["Dishwasher"], known["energy_kwh"]["known"]["Dishwasher"], delta=0.02
+        )
+
+    def test_use_of_the_power_of_its_heatings_is_claimed(self):
+        # a third, short heating: of the power that makes up the run
+        third = Steady(A + 50 * MIN, A + 53 * MIN, 2000.0)
+        r = run([*dishwasher(), third])
+        self.assertEqual(r["activations"], [])
+        self.assertEqual(len(r["own_uses"]), 3)
+        self.assertAlmostEqual(r["energy_kwh"]["known"]["Dishwasher"], TRUTH + 0.1, delta=0.06)
+
+    def test_steady_appliance_keeps_its_steps(self):
+        # a dryer the curve does not see start (a slow ramp is no step): 500 W
+        # all along, and 30 minutes of 350 W more; a 1.9 kW kettle meanwhile
+        ramp = [Steady(A - 600 + 20 * k, B, 10.0) for k in range(50)]
+        more = Steady(A + 30 * MIN, A + 60 * MIN, 350.0)
+        kettle = Steady(A + 80 * MIN, A + 83 * MIN, 1900.0)
+        r = run([*ramp, more, kettle], runs=((A - 600, B),))
+        (found,) = r["activations"]
+        self.assertAlmostEqual(found["power_w"], 1900, delta=80)
+        (own,) = r["own_uses"]
+        self.assertAlmostEqual(own["power_w"], 350, delta=30)
+
+    def test_shares_and_level(self):
+        # two hours at 100 W, two heatings of 2 kW (15 and 10 minutes)
+        def w(t):
+            return 100.0 + (2000.0 if 900 <= t < 1800 or 4800 <= t < 5400 else 0.0)
+
+        segs = [(float(t), t + 60.0, w(t)) for t in range(0, 7200, 60)]
+        heats = [Activation(900.0, 1800.0, 2000.0), Activation(4800.0, 5400.0, 2100.0)]
+        plug = Activation(3000.0, 3600.0, 700.0)
+        low = Activation(6000.0, 6600.0, 110.0)
+        within = [*heats, plug, low]
+        shares = run_shares(within, segs)
+        self.assertGreater(shares[id(heats[0])], 0.7)
+        self.assertEqual(shares[id(heats[0])], shares[id(heats[1])])
+        self.assertLess(shares[id(plug)], 0.2)
+        # the heatings by their share, the low use by the level of the run
+        self.assertEqual(like_run(within, segs), [*heats, low])
+        self.assertEqual(run_shares(within, []), dict.fromkeys(map(id, within), 0.0))
+
+    def test_use_inside_two_runs_goes_where_it_weighs_most(self):
+        # a 2 kW heating inside two runs: the first one also holds 1 kW of
+        # its own before, the second (longer) one is that heating alone
+        def w(t):
+            return 200.0 + (2000.0 if 3000 <= t < 3600 else 0.0) + (1000.0 if 1000 <= t < 2500 else 0.0)
+
+        points = [(float(t), w(t)) for t in range(-3000, 14000, 10)]
+        first = KnownLoad("Dryer", DRYER, 300.0, intervals=[(1000.0, 5000.0)], mode=RUN)
+        second = KnownLoad("Dishwasher", STATE, 300.0, intervals=[(2800.0, 9000.0)], mode=RUN)
+        use = Activation(3000.0, 3600.0, 2000.0)
+        own = settle_runs([(first, None), (second, None)], points, [use], 14000.0)
+        self.assertEqual([(load.name, u) for load, u in own], [("Dishwasher", use)])
 
 
 class NoRunTests(unittest.TestCase):

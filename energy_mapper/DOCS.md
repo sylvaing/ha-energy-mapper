@@ -68,7 +68,8 @@ add-on maps the statistic back to its relay, with the polarity it learned.
 The integration does that replacement for you (*Replace <device> in the Energy
 dashboard* on the appliance's card, after a confirmation; only for a device that
 is an estimate, never a real measurement such as a smart plug, integration
-0.30.0+); the replaced sensor is then no longer read, so it is no longer
+0.30.0+; a template counts as a measurement until you mark it as an estimate in
+the panel, integration 0.36.0+); the replaced sensor is then no longer read, so it is no longer
 subtracted from the house curve.
 
 All other options are manual overrides, for installations without an Energy
@@ -144,8 +145,13 @@ known to draw (the signatures linked to it; while its state teaches, the
 heatings of its cycle or its level once two of its runs agree) is **its
 own**: it is not in `activations` nor in `signatures`, but in the report's
 `own_uses` (an activation with `load`, the entity of its appliance), and its
-energy is in the load. Before anything is known, every use inside the run is
-its own. Every other use (another power, or one that starts before the run
+energy is in the load. Before anything is known (the first runs, or an
+appliance whose runs never agree), the run itself tells (add-on 0.45.0+,
+#166): a use is its own when the uses of its power hold at least a quarter
+of what the run drew (the heatings of a dishwasher), or when it draws no
+more than the level the run holds besides the uses found in it (the steps
+of a dryer); an appliance on a plug, a kettle or a hob used meanwhile stays
+a use. Every other use (another power, or one that starts before the run
 or ends after it) is another appliance's: it stays a use, and the run is
 measured without it, its usual level around the run too. Two such appliances
 running together do not hold each other's power. Limits: a use of the power
@@ -1264,9 +1270,11 @@ sub-meter over the stored days. They are the same load when:
 - **they are the same size**: a day of the sub-meter and a day of the
   signature use the same energy within a factor 2 (medians), and the
   sub-meter's power while it runs (the level at which it uses half of its
-  energy, standby apart, from the per-minute detail of the last full
-  reports) is the signature's within 30 %. When no full report has that
-  detail any more, the energies must be within a factor 1.5.
+  energy, standby apart) is the signature's within 30 %. That power is
+  kept in the day summaries (`submeters[].running_w`, add-on 0.44.0+), for
+  the days summarised before it is read from the per-minute detail of their
+  full report while it is kept. Without either, the energies must be within
+  a factor 1.5.
 
 The days a sub-meter measured only in part are left out: each report lists
 its sub-meters with the share of the day they had a reading
@@ -1283,7 +1291,9 @@ measures), also once the days it was found on are forgotten. It is removed
 at once when the integration declares an appliance with both the signature
 and the sub-meter as sources (merged: the sub-meter counts the appliance,
 the signature the days without it), and never given to an ignored
-signature.
+signature. The integration (0.35.0+) also raises one notice per such
+appliance in **Settings → Repairs**, linking to the *Appliances* tab; it goes
+away once the appliance is merged or deleted, or the mark removed.
 
 What it changes: the signature is not proposed in the review while the
 sub-meter measures (`review_state` `measured`), and is proposed again, with
@@ -1293,8 +1303,10 @@ appliance out of the Energy dashboard. The analysis itself does not read it.
 
 Limits: an appliance that shares its power with another one still in the
 curve (two kettles, one on a plug) keeps being "found" on the measured days
-and is not marked; a sub-meter that switches more than 288 times a day has
-no usable power detail; nothing is detected before three measured days.
+and is not marked; nothing is detected before three measured days. Before
+add-on 0.44.0 a sub-meter that switched more than 288 times a day had no
+usable power detail; its compact profile is computed from the full
+per-minute power.
 
 ### Entity suggestions
 

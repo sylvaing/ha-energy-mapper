@@ -18,6 +18,8 @@ OPT_REVIEW_REPAIR: Final = "review_repair"
 ISSUE_REVIEW: Final = "signatures_to_review"
 # opens the "To review" tab of the panel
 PANEL_REVIEW_PATH: Final = "/energy-mapper?review=1"
+# opens the Appliances tab of the panel (the Repairs issue of a duplicate, #162)
+PANEL_APPLIANCES_PATH: Final = "/energy-mapper?tab=appliances"
 
 # the add-on: its slug is "<repository>_energy_mapper" ("local_energy_mapper" for
 # a local copy) and its host name the slug with dashes (#32)

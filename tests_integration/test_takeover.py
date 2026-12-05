@@ -27,6 +27,7 @@ from custom_components.energy_mapper.takeover import (
     REASON_ESTIMATE,
     TakeoverError,
     add,
+    is_computed,
     is_estimate,
     others,
     pickable,
@@ -43,6 +44,9 @@ ESTIMATE = "sensor.boiler_estimated_energy"  # estimated from the relay switch.w
 FRIDGE = "sensor.fridge_energy"
 LAMP = "sensor.lamp_energy"  # nested in the estimate
 SOLAR = {"type": "solar", "stat_energy_from": "sensor.solar_energy"}
+# the flags of a device in energy_mapper/tracking (#140, #164)
+MEASURED = {"estimate": False, "computed": False, "marked": False}
+ESTIMATED = {"estimate": True, "computed": False, "marked": False}
 
 
 def prefs_devices() -> list[dict[str, Any]]:
@@ -135,6 +139,69 @@ def test_is_estimate() -> None:
     assert not estimate(None)
 
 
+def test_is_computed_and_marked_estimates() -> None:
+    """A template, or a Riemann sum / utility meter of one, is computed: the
+    user may mark it as an estimate (#164). A mark on anything else (a smart
+    plug, a CT clamp's Riemann sum, an unknown sensor) is ignored."""
+    source_of: dict[str, str | None] = {}
+    platform_of = {
+        "sensor.template_energy": "template",
+        "sensor.template_power_energy": "integration",
+        "sensor.template_power": "template",
+        "sensor.template_monthly": "utility_meter",
+        FRIDGE: "shelly",
+        "sensor.clamp_energy": "integration",
+        "sensor.clamp_power": "mqtt",
+        "sensor.loop_a": "integration",
+        "sensor.loop_b": "integration",
+    }
+    wrapped_of = {
+        "sensor.template_power_energy": "sensor.template_power",
+        "sensor.template_monthly": "sensor.template_power_energy",
+        "sensor.clamp_energy": "sensor.clamp_power",
+        "sensor.loop_a": "sensor.loop_b",
+        "sensor.loop_b": "sensor.loop_a",
+    }
+    computed = [
+        "sensor.template_energy",
+        "sensor.template_power_energy",
+        "sensor.template_monthly",
+    ]
+    real = [FRIDGE, "sensor.clamp_energy", "sensor.unknown_energy", "sensor.loop_a", "energy_mapper:x", None]
+    for entity_id in computed:
+        assert is_computed(entity_id, platform_of, wrapped_of), entity_id
+        # a measurement until the user marks it
+        assert not is_estimate(entity_id, source_of, platform_of, wrapped_of)
+        assert is_estimate(entity_id, source_of, platform_of, wrapped_of, marked={entity_id})
+    for entity_id in real:
+        assert not is_computed(entity_id, platform_of, wrapped_of), entity_id
+        assert not is_estimate(entity_id, source_of, platform_of, wrapped_of, marked={entity_id}), entity_id
+    # the mark is per device: another template stays a measurement
+    assert not is_estimate(
+        "sensor.template_energy", source_of, platform_of, wrapped_of, marked={"sensor.template_monthly"}
+    )
+    # pickable and take_over honour the estimates given, marks included
+    devices = [{"stat_consumption": "sensor.template_energy"}, {"stat_consumption": FRIDGE}]
+    marked = {
+        d["stat_consumption"]
+        for d in devices
+        if is_estimate(
+            d["stat_consumption"],
+            source_of,
+            platform_of,
+            wrapped_of,
+            marked={"sensor.template_energy", FRIDGE},
+        )
+    }
+    assert marked == {"sensor.template_energy"}
+    assert pickable(devices, marked) == [devices[0]]
+    with pytest.raises(TakeoverError) as err:
+        take_over(devices, FRIDGE, "energy_mapper:load_x_energy", marked)
+    assert err.value.code == BLOCKED_MEASURED
+    out, _ = take_over(devices, "sensor.template_energy", "energy_mapper:load_x_energy", marked)
+    assert out[0] == {"stat_consumption": "energy_mapper:load_x_energy"}
+
+
 def test_restore_never_leaves_both() -> None:
     out, record = take_over(prefs_devices(), ESTIMATE, HEATER)
     # the old device was added again by hand: the statistic just leaves
@@ -212,6 +279,7 @@ async def test_commands_are_for_admins(
             "stat_consumption": ESTIMATE,
         },
         {"type": "energy_mapper/undo_take_over", "appliance": "load:switch.water_heater"},
+        {"type": "energy_mapper/mark_estimate", "stat_consumption": FRIDGE, "estimate": True},
     ):
         answer = await _call(client, **msg)
         assert answer["error"]["code"] == "unauthorized", msg
@@ -232,9 +300,9 @@ async def test_take_over_and_undo(
     assert answer["success"], answer
     result = answer["result"]
     assert result["devices"] == [
-        {"stat_consumption": FRIDGE, "name": "Fridge", "included_in_stat": None, "estimate": False},
-        {"stat_consumption": ESTIMATE, "name": "Boiler", "included_in_stat": None, "estimate": True},
-        {"stat_consumption": LAMP, "name": "Lamp", "included_in_stat": ESTIMATE, "estimate": False},
+        {"stat_consumption": FRIDGE, "name": "Fridge", "included_in_stat": None, **MEASURED},
+        {"stat_consumption": ESTIMATE, "name": "Boiler", "included_in_stat": None, **ESTIMATED},
+        {"stat_consumption": LAMP, "name": "Lamp", "included_in_stat": ESTIMATE, **MEASURED},
     ]
     by_key = {a["key"]: a for a in result["appliances"]}
     heater = by_key["load:switch.water_heater"]
@@ -630,3 +698,124 @@ async def test_deleted_added_appliance_offers_a_removal(
     assert manager.data["device_consumption"] == prefs_devices()
     assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
     assert entry.runtime_data.coordinator.added == {}
+
+
+TEMPLATE = "sensor.dishwasher_template_energy"  # a fixed power while a relay is on
+
+
+async def test_mark_a_template_as_an_estimate(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    entry: MockConfigEntry,
+) -> None:
+    """A template of the Energy dashboard is a measurement until the user
+    marks it as an estimate (#164); then an appliance may replace it. The
+    mark is per device, reversible, kept in the store, and refused for a
+    real meter or a device that is not in the dashboard."""
+    manager = await _prepare(hass, aioclient_mock, entry)
+    ent_reg = er.async_get(hass)
+    ent_reg.async_get_or_create(
+        "sensor", "template", "dishwasher", suggested_object_id="dishwasher_template_energy"
+    )
+    hass.states.async_set(TEMPLATE, "7.0", {"friendly_name": "Dishwasher"})
+    devices = [*prefs_devices(), {"stat_consumption": TEMPLATE}]
+    await manager.async_update({"device_consumption": devices})
+    coordinator = entry.runtime_data.coordinator
+    client = await hass_ws_client(hass)
+
+    async def flags() -> dict[str, dict[str, bool]]:
+        result = (await _call(client, type="energy_mapper/tracking"))["result"]
+        return {
+            d["stat_consumption"]: {k: d[k] for k in ("estimate", "computed", "marked")}
+            for d in result["devices"]
+        }
+
+    assert (await flags())[TEMPLATE] == {"estimate": False, "computed": True, "marked": False}
+    assert (await flags())[FRIDGE] == MEASURED
+    kettle = "signature:short-2000w"
+    answer = await _call(client, type="energy_mapper/take_over", appliance=kettle, stat_consumption=TEMPLATE)
+    assert answer["error"]["code"] == BLOCKED_MEASURED
+
+    # never a real meter, nor a device that is not in the dashboard, nor ours
+    answer = await _call(client, type="energy_mapper/mark_estimate", stat_consumption=FRIDGE, estimate=True)
+    assert answer["error"]["code"] == BLOCKED_MEASURED
+    answer = await _call(
+        client, type="energy_mapper/mark_estimate", stat_consumption="sensor.nope_energy", estimate=True
+    )
+    assert answer["error"]["code"] == "not_found"
+    answer = await _call(client, type="energy_mapper/mark_estimate", stat_consumption=KETTLE, estimate=True)
+    assert answer["error"]["code"] == "invalid_format"
+    assert coordinator.estimate_marks == set()
+
+    # marked: an estimate, replaced in place; the Energy dashboard did not change before
+    answer = await _call(client, type="energy_mapper/mark_estimate", stat_consumption=TEMPLATE, estimate=True)
+    assert answer["success"], answer
+    assert answer["result"] == {"stat_consumption": TEMPLATE, "marked": True}
+    assert manager.data["device_consumption"] == devices
+    assert (await flags())[TEMPLATE] == {"estimate": True, "computed": True, "marked": True}
+    stored = await coordinator._store.async_load()
+    assert stored["estimate_marks"] == [TEMPLATE]
+    answer = await _call(client, type="energy_mapper/take_over", appliance=kettle, stat_consumption=TEMPLATE)
+    assert answer["success"], answer
+    assert manager.data["device_consumption"][-1] == {"stat_consumption": KETTLE}
+    answer = await _call(client, type="energy_mapper/undo_take_over", appliance=kettle)
+    assert answer["success"], answer
+    assert manager.data["device_consumption"] == devices
+
+    # reversible: a measurement again
+    answer = await _call(
+        client, type="energy_mapper/mark_estimate", stat_consumption=TEMPLATE, estimate=False
+    )
+    assert answer["success"], answer
+    assert (await flags())[TEMPLATE] == {"estimate": False, "computed": True, "marked": False}
+    assert (await coordinator._store.async_load())["estimate_marks"] == []
+    answer = await _call(client, type="energy_mapper/take_over", appliance=kettle, stat_consumption=TEMPLATE)
+    assert answer["error"]["code"] == BLOCKED_MEASURED
+
+    # a mark on a sensor that is no longer computed is ignored
+    coordinator.estimate_marks.add(FRIDGE)
+    assert (await flags())[FRIDGE] == {"estimate": False, "computed": False, "marked": True}
+
+
+async def test_yaml_template_without_unique_id_is_computed(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    entry: MockConfigEntry,
+) -> None:
+    """A YAML template without ``unique_id`` is not in the entity registry:
+    the integration that loaded it says it is a template (#164)."""
+    manager = await _prepare(hass, aioclient_mock, entry)
+    assert await async_setup_component(
+        hass,
+        "template",
+        {
+            "template": [
+                {
+                    "sensor": [
+                        {
+                            "name": "Pump estimate",
+                            "state": "{{ 1.5 }}",
+                            "unit_of_measurement": "kWh",
+                            "device_class": "energy",
+                            "state_class": "total_increasing",
+                        }
+                    ]
+                }
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+    yaml = "sensor.pump_estimate"
+    assert hass.states.get(yaml) is not None
+    assert er.async_get(hass).async_get(yaml) is None
+    await manager.async_update({"device_consumption": [*prefs_devices(), {"stat_consumption": yaml}]})
+    client = await hass_ws_client(hass)
+    result = (await _call(client, type="energy_mapper/tracking"))["result"]
+    device = next(d for d in result["devices"] if d["stat_consumption"] == yaml)
+    assert (device["computed"], device["estimate"]) == (True, False)
+    # the fridge's state has no integration known: never computed
+    assert next(d for d in result["devices"] if d["stat_consumption"] == FRIDGE)["computed"] is False
+    answer = await _call(client, type="energy_mapper/mark_estimate", stat_consumption=yaml, estimate=True)
+    assert answer["success"], answer

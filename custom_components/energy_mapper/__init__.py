@@ -29,6 +29,7 @@ from .api import EnergyMapperClient
 from .appliances import SUBENTRY_TYPE, Appliance, appliance_of_key
 from .const import CONF_URL, DOMAIN, ISSUE_REVIEW
 from .coordinator import (
+    ISSUE_DUPLICATE_PREFIX,
     ISSUE_TAKEOVER_PREFIX,
     STORAGE_VERSION,
     EnergyMapperConfigEntry,
@@ -170,5 +171,5 @@ async def async_remove_entry(hass: HomeAssistant, entry: EnergyMapperConfigEntry
     await Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}").async_remove()
     ir.async_delete_issue(hass, DOMAIN, ISSUE_REVIEW)
     for domain, issue_id in list(ir.async_get(hass).issues):
-        if domain == DOMAIN and issue_id.startswith(ISSUE_TAKEOVER_PREFIX):
+        if domain == DOMAIN and issue_id.startswith((ISSUE_TAKEOVER_PREFIX, ISSUE_DUPLICATE_PREFIX)):
             ir.async_delete_issue(hass, DOMAIN, issue_id)

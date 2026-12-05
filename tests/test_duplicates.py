@@ -22,9 +22,10 @@ from duplicates import MEASURED, UNAVAILABLE, detect, profile  # noqa: E402
 from nilm_core import AnalysisConfig, SubmeterConfig, analyze  # noqa: E402
 from nilm_core.registry import cold_models  # noqa: E402
 from nilm_core.registry import update as update_registry  # noqa: E402
+from nilm_core.report import SUBMETER_POINTS, encode_changes, submeter_profile  # noqa: E402
 from review import Criteria, listing, state  # noqa: E402
 from service import Analyzer  # noqa: E402
-from storage import ReportStore  # noqa: E402
+from storage import ReportStore, summary_of  # noqa: E402
 from synth import DAY0, HOUR, Compressor, House, Steady, cold_day  # noqa: E402
 from test_registry import D0, UTC_HOUR, act, midnight  # noqa: E402
 from test_registry import summary as base_summary  # noqa: E402
@@ -48,13 +49,16 @@ def kettle_day(
     plug_kwh: float = 0.17,
     plug: str = PLUG,
     estimated: bool = False,
+    running_w: float | None = None,
 ) -> dict:
     """One stored day. ``code``: ``S`` the kettle is in the curve (its
     signature is found, no plug), ``P`` the plug measures it (no
     signature), ``B`` both, ``p`` the plug measured a part of the day and
     the signature is found, ``-`` neither (not used, no plug), ``0`` the
     plug measures and the kettle is not used. ``listed``: the report says
-    how much of the day each sub-meter measured (add-on 0.40.0+)."""
+    how much of the day each sub-meter measured (add-on 0.40.0+);
+    ``running_w``: the compact profile of the plug's day (add-on 0.44.0+,
+    #162)."""
     d = day_of(i)
     uses = [act(d, 7 + 5 * k, 2000, 150) for k in range(2)] if code in "SBp" else []
     out = base_summary(d, [{**a, "signature": "d1"} for a in uses])
@@ -67,9 +71,10 @@ def kettle_day(
     if code in "PBp0":
         coverage = 0.4 if code == "p" else 1.0
         if code != "0":
-            out["submeters"].append(
-                {"entity_id": plug, "name": "Kettle plug", "estimated": estimated, "energy_kwh": plug_kwh}
-            )
+            item = {"entity_id": plug, "name": "Kettle plug", "estimated": estimated, "energy_kwh": plug_kwh}
+            if running_w is not None:
+                item.update(running_w=running_w, on_s=300)
+            out["submeters"].append(item)
         if listed:
             out["config"]["submeters"] = [
                 {"entity_id": plug, "name": "Kettle plug", "estimated": estimated, "coverage": coverage}
@@ -167,6 +172,35 @@ class DetectTests(unittest.TestCase):
         self.assertIn(SID, run("SSSSPPP", plug_kwh=0.3))  # 1.8 times, the power agrees
         self.assertEqual(run("SSSSPPP", watts=None, plug_kwh=0.3), {})
 
+    def test_power_from_the_compact_profile_of_the_summaries(self):
+        # #162: the full reports are gone, the summaries keep the plug's power
+        entry = run("SSSSPPP", watts=None, running_w=1990)[SID]
+        self.assertEqual(entry["power_w"], 1990)
+        self.assertEqual(run("SSSSPPP", watts=None, running_w=1200), {})
+        # the power agrees: the energies may differ as much as with the full detail
+        self.assertIn(SID, run("SSSSPPP", watts=None, running_w=2000, plug_kwh=0.3))
+        # the summary wins over the full report of the same day
+        self.assertEqual(run("SSSSPPP", watts=1200.0, running_w=2000)[SID]["power_w"], 2000)
+
+    def test_full_reports_for_the_days_summarised_before_the_profile(self):
+        summaries = sums("SSSSPPP")
+        # the last measured day has a profile, the two before only their full report
+        last = max(summaries)
+        summaries[last]["submeters"][0].update(running_w=2100, on_s=300)
+        registry = registry_of(summaries)
+        read: list[str] = []
+
+        def load(day: str):
+            read.append(day)
+            return full_report(summaries[day], 1900.0)
+
+        entry = detect(summaries, registry, load)[SID]
+        self.assertEqual(entry["power_w"], 1900)  # median of 2100, 1900, 1900
+        self.assertNotIn(last, read)
+        # a broken profile is ignored
+        summaries[last]["submeters"][0]["running_w"] = "x"
+        self.assertEqual(detect(summaries, registry, load)[SID]["power_w"], 1900)
+
     def test_estimated_device_is_not_a_measurement(self):
         self.assertEqual(run("SSSSPPP", estimated=True), {})
         self.assertEqual(run("SSSSPPP", estimated=True, listed=False), {})
@@ -256,6 +290,20 @@ class DetectTests(unittest.TestCase):
         self.assertIsNone(profile([], 1440))
         self.assertIsNone(profile([[5, 0]], 1440))
         self.assertIsNone(profile([["x", 1]], 1440))
+
+    def test_compact_profile(self):
+        # #162: the same rule, on the per-minute powers at full resolution
+        means = [(k, 1.0) for k in range(100)] + [(100 + k, 64.0) for k in range(9)] + [(109, 150.0)]
+        self.assertEqual(submeter_profile(means, 60.0), {"running_w": 64, "on_s": 600})
+        self.assertEqual(submeter_profile([(0, 0.0), (1, 0.2)], 60.0), {"running_w": None, "on_s": 0})
+        self.assertEqual(submeter_profile([], 60.0), {"running_w": None, "on_s": 0})
+        # a device that switches every minute: more changes than a report
+        # keeps, its encoded power is averaged, its profile is not
+        means = [(k, 1500.0 if k % 2 else 0.0) for k in range(1200)]
+        encoded = encode_changes(means)
+        self.assertLessEqual(len(encoded), SUBMETER_POINTS)
+        self.assertLess(profile(encoded, 1200), 1000)
+        self.assertEqual(submeter_profile(means, 60.0), {"running_w": 1500, "on_s": 600 * 60})
 
     def test_meters(self):
         known = duplicates.meters(sums("SPp0"))
@@ -508,9 +556,11 @@ class ColdApplianceTests(unittest.TestCase):
                 ]
             }
             reports[day] = report
-            summaries[day] = {k: v for k, v in report.items() if k != "curve"}
+            summaries[day] = summary_of(report)
             registry = update_registry(registry, summaries, day0 + DAY, local_hour=hour)
             detected.append(detect(summaries, registry, reports.get))
+            # the compact profile of the summary is enough (#162)
+            self.assertEqual(detect(summaries, registry), detected[-1])
         cold = [s for s in registry["signatures"] if s["kind"] == "cold"]
         self.assertEqual(len(cold), 1)
         sid = cold[0]["id"]
@@ -524,6 +574,9 @@ class ColdApplianceTests(unittest.TestCase):
         self.assertEqual(entry["since"], "2027-01-05")
         self.assertEqual((entry["found_days"], entry["measured_days"]), (4, 3))
         self.assertAlmostEqual(entry["power_w"], cold[0]["power_w"], delta=15)
+        plug = summaries["2027-01-07"]["submeters"][0]
+        self.assertNotIn("power", plug)
+        self.assertAlmostEqual(plug["on_s"], DAY * 540 / (540 + 2040), delta=2 * HOUR)
         self.assertGreater(entry["energy_ratio"], 0.7)
         self.assertLess(entry["energy_ratio"], 1.4)
         # not proposed in the review while the plug measures it

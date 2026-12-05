@@ -36,9 +36,14 @@ used meanwhile. Once the day's uses are known the runs are **settled**
   after it is never half-claimed) is the load's **own** when it agrees with
   what the load is known to draw, its :class:`Envelope` (the heatings of its
   learned cycle, its level, the signatures of its appliance). Without an
-  envelope yet, every use inside the run is its own: the state says the
-  appliance runs, nothing says what else does. An own use is no longer a use
-  of its own (no activation, no signature): its energy is in the load;
+  envelope (nothing learned yet, or an appliance that never learns one),
+  the run itself tells (#166, :func:`like_run`): a use is its own when the
+  uses of its power make up a good share of what the run drew (its
+  heatings), or when it draws no more than the level the run holds besides
+  the uses; a use of a distinct power that weighs little in the run is
+  another appliance's. An
+  own use is no longer a use of its own (no activation, no signature): its
+  energy is in the load;
 - every other use is **another appliance's**: the run is measured again on
   the load without them, its baseline too (what runs just before or after
   the run no longer raises it);
@@ -83,6 +88,13 @@ class RunMeasureConfig:
     # the two sides of the baseline disagree by more than this: the lower one
     # (something ran next to the appliance on the other side)
     split_w: float = 150.0
+    # a load nothing is known of yet (#166): a use inside one of its runs is
+    # its own when it draws at most the level the run holds besides the uses
+    # (``level_tol`` allowed), or when the uses of its power (within
+    # ``alike_tol``) hold at least ``own_share`` of the energy of the run
+    level_tol: float = 0.25
+    alike_tol: float = 0.15
+    own_share: float = 0.25
 
 
 @dataclass
@@ -530,7 +542,8 @@ def _agrees(power_w: float, refs: Iterable[float], tol: float) -> bool:
 def own_uses(uses: Sequence, a: float, b: float, envelope: Envelope | None, margin_s: float) -> list:
     """The uses inside the run ``[a, b)`` that are the load's own.
 
-    Without an envelope: all of them. With one:
+    Without an envelope: all of them (:func:`settle_runs` then keeps those
+    that look like the run, :func:`like_run`). With one:
 
     - a recognised cycle of one of its signatures, or within
       ``match_distance`` of its cycle;
@@ -583,6 +596,71 @@ def own_uses(uses: Sequence, a: float, b: float, envelope: Envelope | None, marg
     return own
 
 
+def _level_w(segs: Sequence[Segment]) -> float:
+    """The level a run holds: the power it draws at least half of its time."""
+    total = sum(y - x for x, y, _ in segs)
+    seen = 0.0
+    for x, y, w in sorted(segs, key=lambda s: s[2]):
+        seen += y - x
+        if seen >= total / 2:
+            return w
+    return 0.0
+
+
+def run_shares(within: Sequence, segs: Sequence[Segment], config: RunMeasureConfig | None = None) -> dict:
+    """For each of the uses ``within`` a run (by ``id``), the share of the
+    energy of the run (``segs``, what it drew above its baseline) held by
+    the uses of its power (``alike_tol``; a recognised cycle stands alone)."""
+    rc = config or RunMeasureConfig()
+    total = sum(w * (y - x) for x, y, w in segs) / 3600.0
+    if total <= 0:
+        return {id(u): 0.0 for u in within}
+    wh = {id(u): u.overlap_energy_wh(u.start, u.end) for u in within}
+    plain = [u for u in within if not getattr(u, "multiphase", False)]
+    out = {}
+    for u in within:
+        alike = [u]
+        if not getattr(u, "multiphase", False):
+            near = rc.alike_tol
+            alike = [v for v in plain if abs(v.power_w - u.power_w) <= near * max(v.power_w, u.power_w)]
+        out[id(u)] = sum(wh[id(v)] for v in alike) / total
+    return out
+
+
+def like_run(
+    within: Sequence,
+    segs: Sequence[Segment],
+    config: RunMeasureConfig | None = None,
+    shares: dict | None = None,
+) -> list:
+    """Among the uses ``within`` a run of a load nothing is known of (#166),
+    those that look like the run itself, measured as ``segs`` (what it drew
+    above its baseline, with these uses in it):
+
+    - a use of a power that **makes up the run**: the uses of that power
+      (``alike_tol``) hold at least ``own_share`` of its energy (the heatings
+      of a dishwasher, a few minutes at 2 kW each time, are most of what its
+      run draws; so is the one use that is a steady appliance's whole run);
+    - a use that draws no more than the **level** of the run (``level_tol``
+      allowed): what it holds at least half of its time besides the uses
+      found in it. The appliance at its level or under it (the steps of a
+      heat-pump dryer the curve found). The uses are left out of the level:
+      at a busy hour they are most of what a short run shows.
+
+    The others are another appliance's: a distinct power that weighs little
+    in the run (a plug's appliance, a kettle, a hob). A recognised cycle is
+    judged on its share alone."""
+    rc = config or RunMeasureConfig()
+    shares = shares if shares is not None else run_shares(within, segs, rc)
+    bare = [(x, y, max(w - sum(u.power_at(x) for u in within), 0.0)) for x, y, w in segs]
+    level = (1 + rc.level_tol) * _level_w(bare)
+    return [
+        u
+        for u in within
+        if shares[id(u)] >= rc.own_share or (not getattr(u, "multiphase", False) and u.power_w <= level)
+    ]
+
+
 def _take(times: list[float], values: list[float], a: float, b: float, power_at) -> None:
     """``values`` without ``power_at(t)`` at the readings of ``[a, b)`` (never under 0)."""
     for i in range(bisect.bisect_left(times, a), bisect.bisect_left(times, b)):
@@ -632,17 +710,43 @@ def settle_runs(
         return []
     taken: dict[int, tuple[KnownLoad, float, float]] = {}  # id(use) -> its load and run
     held = {}
-    # a use inside the runs of two loads: the one known to draw it first,
-    # then the shortest run (the nearest appliance)
-    for a, b, load, env in sorted(runs, key=lambda r: (r[3] is None, r[1] - r[0], r[0])):
-        free = [u for u in uses if id(u) not in taken]
-        for u in own_uses(free, a, b, env, rc.inside_margin_s):
-            taken[id(u)] = (load, a, b)
-            held[id(u)] = u
     times = [t for t, _ in points]
     lo = min(a for a, _, _, _ in runs) - 2 * rc.before_s
     hi = max(b for _, b, _, _ in runs) + rc.after_skip_s + rc.after_s
     near = [u for u in uses if u.end > lo and u.start < hi]
+    # a use inside the runs of two loads: the one known to draw it first
+    # (the shortest run first: the nearest appliance)
+    order = sorted(runs, key=lambda r: (r[3] is None, r[1] - r[0], r[0]))
+    for a, b, load, env in order:
+        if env is None:
+            continue
+        free = [u for u in uses if id(u) not in taken]
+        for u in own_uses(free, a, b, env, rc.inside_margin_s):
+            taken[id(u)] = (load, a, b)
+            held[id(u)] = u
+    # then the loads nothing is known of (#166): the uses that look like the
+    # run, measured without the uses that are surely not its own (those that
+    # cross its bounds, those of a known load); a use that looks like two
+    # runs goes to the one it weighs the most in
+    alike = []
+    for n, (a, b, load, env) in enumerate(order):
+        if env is not None:
+            continue
+        within = [u for u in own_uses(uses, a, b, None, rc.inside_margin_s) if id(u) not in taken]
+        if not within:
+            continue
+        mine = {id(u) for u in within}
+        work = [v for _, v in points]
+        for u in near:
+            if id(u) not in mine:
+                _take(times, work, u.start, u.end, u.power_at)
+        _, segs = measure_run(list(zip(times, work, strict=True)), a, b, rc, times)
+        shares = run_shares(within, segs, rc)
+        alike += [(-shares[id(u)], n, u, load, a, b) for u in like_run(within, segs, rc, shares)]
+    for _, _, u, load, a, b in sorted(alike, key=lambda x: x[:2]):
+        if id(u) not in taken:
+            taken[id(u)] = (load, a, b)
+            held[id(u)] = u
     # the residual load without any of the uses: what the loads draw besides
     bare = [v for _, v in points]
     for u in near:

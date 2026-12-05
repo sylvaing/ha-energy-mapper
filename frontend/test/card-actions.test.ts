@@ -62,6 +62,14 @@ test("the actions of each kind of card", () => {
   assert.deepEqual(ids(cardActions(HEATER, NONE, IDLE)), ["settings"]);
   assert.deepEqual(ids(cardActions(DISHWASHER, NONE, IDLE)), ["learn_state", "teach_plug", "settings"]);
   assert.deepEqual(ids(cardActions(FRIDGE, { kind: "available" }, IDLE)), ["add", "teach_plug", "back", "settings"]);
+  // an estimate nothing suggests may be picked (#164)
+  assert.deepEqual(ids(cardActions(FRIDGE, { kind: "available", others: true }, IDLE)), [
+    "add",
+    "replace_other",
+    "teach_plug",
+    "back",
+    "settings",
+  ]);
   assert.deepEqual(ids(cardActions(PUMP, NONE, IDLE)), ["teach_plug", "settings"]);
   // while something teaches it: no learning action
   const learning: TeachState = { kind: "learning", teacher: { entity_id: "sensor.oven_plug_power" }, status: null, blocker: "no_use" };

@@ -802,10 +802,37 @@ settled:
    draws that heating's power or more (another programme heats harder, or something started in
    the same reading); a use of the power of one of its heatings (15 %), the nearest to where the
    cycle puts them first, for at most twice the cycle's heating time (an oven of that power is
-   not a third heating). **Without an envelope every use inside is its own**: the state says the
-   appliance runs and nothing says what else does; the energy stays where it was, without the
-   duplicate. A use inside the runs of two loads goes to the one known to draw it, then to the
-   shortest run.
+   not a third heating). A use inside the runs of two loads goes to the one known to draw it
+   (the shortest run first).
+
+   **Without an envelope** (#166, add-on 0.45.0, `known.like_run`): the first runs, or an
+   appliance whose runs never agree. Until 0.41.0 every use inside the run was its own (the
+   state says the appliance runs, nothing says what else does): nothing was counted twice, but
+   an appliance on a plug used during a dishwasher's run disappeared in it. Now the run itself
+   is the reference. It is measured (`measure_run`) on the load without the uses that are surely
+   not its own (those that cross its bounds, those a known load took), and a use inside is the
+   load's own when:
+   - its power **makes up the run**: the uses inside of that power (`alike_tol`, 15 %) hold at
+     least `own_share` (a quarter) of the energy of the run (`run_shares`). The two heatings of
+     a dishwasher hold 36 to 100 % of its runs on the reference data; a use of a plug's
+     appliance or a kettle, under 10 %. The single use that is a steady appliance's whole run
+     holds all of it;
+   - or it draws no more than the **level** of the run (`level_tol`, 25 % allowed): what the run
+     holds at least half of its time **besides the uses found in it** (`_level_w`). The steps of
+     a heat-pump dryer are under its level. The uses are left out of the level because at a busy
+     hour they are most of what a short run shows (a 76-minute run at lunch time: 1260 W with
+     them, 440 W without, and a 700 W plug appliance in it).
+
+   A recognised cycle is judged on its share alone. The others stay uses and the run is measured
+   without them (step 3), as with an envelope. A use that looks like the runs of two such loads
+   goes to the one it weighs the most in. Why not the registry ("a signature seen outside the
+   runs is another appliance's"): after two weeks the reference registry has a signature every
+   100 W or so, the dishwasher's 2 kW included (kettle, oven), so it tells nothing. Why not
+   "a power seen twice in the run": a hob cycling next to the dishwasher repeats more than its
+   heatings do. Limits: a long use that weighs a quarter of the run is taken (an oven for a
+   quarter of an hour), as is a use of the power of the heatings; when the appliance is a small
+   part of what the house drew during its run, its heatings stay uses (counted once all the
+   same).
 2. *The envelope* (`teaching.envelope_of`, set by the service on each analysis). The registry
    signatures linked to the appliance (after *Finish*: their ids, the template of a multi-phase
    one, the power of the others), and, while its state teaches (#142), what `learn` made of its
@@ -989,6 +1016,13 @@ the long-lived identity is the registry id (below). A burst series (§ 4.5) is `
   that still has more (it switches every minute) gets its 5-minute means. The energy is
   integrated from the full per-minute means, never from the changes. The curve rows are not
   changed: `submetered` and `estimated` stay the sums, which is what an older panel reads.
+  Each device also has a **compact profile** (add-on 0.44.0+, #162, `submeter_profile`),
+  computed from the full per-minute means too, so a device that switches every minute keeps
+  it exact: `running_w`, its power while it runs (`running_power`: the level at which it
+  uses half of its energy among its per-minute powers above a tenth of the day's highest;
+  null when it drew nothing), and `on_s`, the time it spent above that tenth. Unlike
+  `power`, the day summaries keep it, so what needs a sub-meter's power (the duplicates of
+  a real measurement, § 8.12) does not depend on the 7 days of full reports.
 - **Totals** (`energy_kwh`) are integrated from the curve.
 - **Peaks**: episodes where the house load is above 80 % of the day's maximum (samples less
   than 2 minutes apart merge into one episode), the top 5 by maximum. For each, what was running
@@ -3050,7 +3084,7 @@ powers that do not compress, is 37 KB a day (3.3 MB over 90 days). A summary kee
 | `max_house_w`, `peak_threshold_w` | Highest house power of the day and the notable threshold |
 | `curve` | Per-minute rows `{t, house, grid, pv, submetered, estimated, base, known: {name: W}, signatures: {daily id: W}, other}` |
 | `curve_step_s` | Width of a bucket of the curve, s (add-on 0.28.0+; 60) |
-| `submeters` | The measured and estimated devices one by one (add-on 0.28.0+, § 4.7): `[{entity_id, name, estimated, energy_kwh, power: [[bucket, W]]}]`, in the order of the configuration, without those that drew nothing; `power` are the changes of the per-minute power, the bucket counted from `start` in `curve_step_s`; a summary has no `power`. `energy_kwh.submetered` and `.estimated` stay their sums |
+| `submeters` | The measured and estimated devices one by one (add-on 0.28.0+, § 4.7): `[{entity_id, name, estimated, energy_kwh, power: [[bucket, W]], running_w, on_s}]`, in the order of the configuration, without those that drew nothing; `power` are the changes of the per-minute power, the bucket counted from `start` in `curve_step_s`; a summary has no `power` but keeps `running_w` (power while it runs, null when it drew nothing) and `on_s` (time above standby), the compact profile of add-on 0.44.0+ (§ 4.7, #162). `energy_kwh.submetered` and `.estimated` stay their sums |
 | `peaks` | `{start, end, max_ts, house_w, grid_w, pv_w, parts: [{kind: submetered\|estimated\|known\|signature, name, power_w, scaled_from_w?, since?, registry_id?, devices?}], unexplained_w, notable}`; a `submetered` or `estimated` part has `devices` (add-on 0.28.0+): `[{entity_id, name, power_w}]`, its devices drawing 5 % of it or more, the 5 largest; the parts are capped like the curve (#107: sub-meters as measured, then known loads, then signatures, scaled to what is left; `scaled_from_w` the power before; a part with nothing left is not listed), so `unexplained_w` ≥ 0 |
 | `known_loads` | Switched loads: `{name, entity_id, power_w, transitions, matched, on_states, inverted, on_s}`; an operation-state load (add-on 0.14.0+) adds `mode: "run"` and `runs`, a variable load (add-on 0.26.0+, § 4.3) `mode: "variable"` and `runs` |
 | `activations` | `{start, end, power_w, cycling, duty, on_s, period_s, signature, registry_id}`; a burst series (add-on 0.16.0+, § 4.5) is `cycling` and adds `blocks` (`[[start, end]]`: when it was on, bursts less than 2 minutes apart as one); a recognised multi-phase cycle (add-on 0.10.0+) adds `multiphase: true` and `phases`, its `power_w` is its mean power and its `signature` the registry id of its template; a block of variable power (add-on 0.25.0+, § 4.17) adds `variable: true`, `level_w` and `max_w`, its `power_w` is its high level and `duty` its mean over it; a long small use of a known signature (add-on 0.19.0+, § 4.14) adds `small: true`, `how`, `on`, `off` A long small use found by the template of a taught appliance (add-on 0.22.0+, § 4.16) also has `taught`, the registry id of that signature. |
@@ -3747,7 +3781,7 @@ pushes the appliances and records `validate` with the appliance's key (`POST /ap
 the signature is `validated` and labelled with the appliance's name. A signature already used
 by an appliance is refused (`already_linked`).
 
-### 8.5 Replace a device of the Energy dashboard (#13, #140)
+### 8.5 Replace a device of the Energy dashboard (#13, #140, #164)
 
 Many users already track a device in the Energy dashboard with an estimate (a powercalc sensor
 driven by its relay, a fixed-power template). Once Energy Mapper measures the appliance, its
@@ -3760,8 +3794,9 @@ twice, so the replacement is a single update of `device_consumption`.
   (`is_estimate`), never a real measurement nor an Energy Mapper statistic. An estimate is an
   energy sensor with a `source_entity` attribute (powercalc and the estimation integrations
   that follow its convention), one of an estimating integration (`powercalc`), or a Riemann
-  sum / utility meter (`integration`, `utility_meter`) whose `source` is one. Anything else
-  is a real measurement (a smart plug, a CT clamp, a template, which may well add up real
+  sum / utility meter (`integration`, `utility_meter`) whose `source` is one, or a computed
+  sensor the user marked as an estimate (below, #164). Anything else
+  is a real measurement (a smart plug, a CT clamp, a template not marked, which may well add up real
   meters): replacing it would lose the measurement in the dashboard, and since the analysis
   reads the dashboard to know what to subtract (§ 5), the device would no longer be
   subtracted and would come back as a signature that the replacement partly measures itself.
@@ -3773,6 +3808,16 @@ twice, so the replacement is a single update of `device_consumption`.
   operation state or a signature source) are listed; one measured by a power sensor only is
   not. One that also has a sub-meter source (merged with a plug) is listed with `blocked:
   "measured"`: nothing to estimate, so no suggestion and not `addable`.
+- *Computed devices* (`is_computed`, #164): a template (`COMPUTED_PLATFORMS`), or a Riemann
+  sum / utility meter whose `source` chain ends at one. It may compute a fixed power while a
+  relay is on (an estimate) or add up real meters (a measurement), which only the user can
+  tell, so the user may **mark** it as an estimate; `is_estimate(..., marked)` honours a mark
+  only while the sensor is computed (a mark on a smart plug, a CT clamp's Riemann sum, an
+  external statistic or a sensor whose integration is unknown is ignored). A YAML template
+  without `unique_id` is not in the entity registry: the integration that loaded it
+  (`entity_platform.async_get_platforms` of the estimating, wrapping and computing
+  integrations) gives its platform; any other unregistered sensor has none and is never
+  computed (a YAML Modbus meter without `unique_id` is a real meter).
 - *Take over* (`take_over`): the entry is replaced **in place** by
   `{"stat_consumption": <statistic>}`, keeping its `included_in_stat`; no `name` (the
   statistic's metadata name is the appliance's and follows renames), no `stat_rate` (it was
@@ -3793,7 +3838,13 @@ statistic to be imported already (`no_statistic` otherwise: the dashboard would 
 nothing). Take-over and *Add* are refused for an appliance a sensor of its own measures
 (`measured`, `dashboard_blocker`; the duplicates of a real measurement, #141, will add their
 own reason there), and a take-over of a device that is not an estimate is refused
-(`measured`): the websocket enforces what the panel hides. The records live in the integration's store (`takeovers`: appliance key →
+(`measured`): the websocket enforces what the panel hides. *Mark as an estimate*
+(`energy_mapper/mark_estimate`, `{stat_consumption, estimate}`, administrators, #164) adds or
+removes the device in the store's `estimate_marks` (statistic ids, in Home Assistant's
+backups); marking is refused for a device that is not in the dashboard (`not_found`), one of
+ours (`invalid_format`) or one that is not computed (`measured`); removing a mark is always
+accepted. The mark changes nothing in the dashboard; `energy_mapper/tracking` lists each
+device with `estimate` (marks included), `computed` and `marked`. The records live in the integration's store (`takeovers`: appliance key →
 `{statistic_id, replaced, children, name, at}`), in Home Assistant's backups. A new take-over
 overwrites a stale record of the same appliance.
 
@@ -3813,6 +3864,18 @@ preselected; never the other devices), a text naming both sides and saying that 
 change too, *Replace* / *Cancel*. *Undo* has its own confirmation (*Put back*). Nothing
 changes before the confirmation. *Undo* and *Remove* stay offered whatever happened since
 (a plug merged in later included).
+
+*Computed devices* (#164, `computedList`): when the dashboard has computed devices, a
+collapsed section *Computed devices of the Energy dashboard (n)* after the appliance cards
+(open when one is marked) explains why they count as measurements and lists each with its
+state (*Counted as a measurement* / *Marked as an estimate*) and *Mark as an estimate* /
+*Count as a measurement*. A marked template is never suggested (nothing ties it to a relay;
+one attached to a relay's device is, by the `device` rule), so the Replace form lists
+`replaceList`: the suggested estimates first, then every other estimate of the dashboard by
+name; a card with no suggestion that is `addable` offers *Replace a device of the Energy
+dashboard* next to *Add* when there is any estimate (`available` with `others`). Its form has
+the picker with nothing preselected, and a device that was not suggested for the appliance
+comes with a reminder to replace it only if it estimates this appliance.
 
 **Add to the Energy dashboard** (#108). An appliance found from its signature alone (a
 fridge's cold cycles, a pump) is often tracked by nothing in the dashboard: there is nothing
@@ -3843,7 +3906,7 @@ statistic can also be **appended** as a new individual device:
   `added_removed_<key>` (recreated at start-up); its fix runs `remove` (the entry would point
   to a cleared statistic, or to one that is no longer fed).
 - *Panel*: for an appliance with no suggestion, "Not in the Energy dashboard" with *Add to the
-  Energy dashboard* (primary; no generic device picker since #140). The
+  Energy dashboard* (primary; no generic device picker since #140, only the estimates since #164). The
   confirmation in the card has the optional parent picker (none by default) and the
   double-counting warning; once added, "In the Energy dashboard" with *Remove* (its own
   confirmation).
@@ -3856,6 +3919,7 @@ what the user gets, and an action that makes no sense for the appliance is not o
 |---|---|---|
 | *Add to the Energy dashboard* | `addable` (above) | a new device; never when a plug of the dashboard measures it |
 | *Replace <device> in the Energy dashboard* | an estimate is suggested | in place of that estimate; Undo puts it back; a real measurement is never replaced |
+| *Replace a device of the Energy dashboard* | `addable` and the dashboard has an estimate (#164) | in place of an estimate the user picks, a marked template included; Undo puts it back |
 | *Undo* / *Remove* | it took over a device / the panel added it | puts the device back / removes only that entry |
 | *Learn to recognise it from its running state* | an operation-state source (#79), nothing teaching it | each run is measured on the curve and learned |
 | *Teach it with a temporary plug* | no relay (its relay measures it already), nothing teaching it; with a sub-meter of its own, only that sensor may teach it (the #14 flow: the plug teaches, then goes) | a few days on a smart plug, then recognised in the curve |
@@ -4641,7 +4705,8 @@ after.
   registry signature, how many runs the curve found with it, and whether *Finish* would be
   offered). The days are analysed in order (`_in_order`), each one with the envelope the state
   taught on the days before (#130, § 4.3): the uses found during the runs that agree with it
-  are the appliance's own.
+  are the appliance's own. Without the option the appliance has no envelope, as on its first
+  runs: only the uses that look like its run are its own (#166).
 - **A multi-phase appliance's state as the truth** (`--cycle-truth ENTITY[=STATE]`, state `run`
   by default; #26, § 4.9). A connected washing machine, dryer or dishwasher whose operation
   state says when it runs is **not** declared to the analysis (it is removed from the switched
@@ -4724,11 +4789,15 @@ sub-meters each signature's own appliance declares.
    appliance used twice a week proves nothing.
 4. *Size*: the median energy of a day of the sub-meter (measured days, from the summaries)
    over that of the signature (days without the sub-meter) within `energy_ratio` (2); the
-   sub-meter's power while it runs (`profile`: the level at which it uses half of its energy
-   among its per-minute levels above a tenth of the highest, from `submeters[].power` of at
-   most 7 recent full reports, their median) within `power_tol` (30 %) of the signature's
-   `power_w`. Without that detail, the energies within `blind_energy_ratio` (1.5). The full
-   reports are read only for the pairs that alternate.
+   sub-meter's power while it runs (the level at which it uses half of its energy among its
+   per-minute levels above a tenth of the highest; the median over at most 7 recent measured
+   days) within `power_tol` (30 %) of the signature's `power_w`. A day's value is the
+   `running_w` of its summary (the compact profile of add-on 0.44.0+, #162, kept as long as
+   the summaries, exact for a device that switches every minute); for a day summarised
+   before, `profile` computes it with the same rule (`running_power`) from
+   `submeters[].power` of its full report, while it is kept (7 days). Without either, the
+   energies within `blind_energy_ratio` (1.5). The full reports are read only for the pairs
+   that alternate, and only for the days without a profile.
 5. Of several sub-meters, the nearest in power. A pair found the night before is kept while
    the signature stays away from the days the sub-meter measures and the sub-meter is still
    in the stored days (the days the signature was found on are pruned after ~200 days, the
@@ -4783,7 +4852,19 @@ of the appliance that has the sensor as a sub-meter source, if any. Kept in `.st
   imported again without it. The days the sensor is missing are then not estimated: the
   confirmation says so.
 
-No Repairs issue is raised (optional in the ticket, not by default).
+**Repairs** (#162, integration 0.35.0+; `coordinator._async_update_duplicate_issues`). One
+non-fixable warning per duplicate appliance, `measured_duplicate_<key>` (translation key
+`measured_duplicate`, placeholders `name`, `sensor`, `url`), whose description and *learn
+more* link open the *Appliances* tab (`PANEL_APPLIANCES_PATH`, `/energy-mapper?tab=appliances`)
+where Merge and Delete are. The set of issues is made equal to `duplicates` (created or
+updated for each, the other `measured_duplicate_*` issues deleted) whenever it changes: at
+each synchronisation, after *Merge* and *Delete*, and at load from `.storage`. So an issue
+goes away when the appliance is merged or deleted, when the add-on removes the mark (the
+signature found again on the measured days, the two merged by hand), and with the config
+entry; it follows a rename. Both states (`measured`, `unavailable`) raise it: the appliance
+is a duplicate either way, kept out of the Energy dashboard. Not persistent: rebuilt at
+start from the stored duplicates. A single issue per appliance rather than one for all,
+because each has its own sensor and resolution.
 
 **Panel** (`frontend/src/measured.ts`, `card-actions.ts`, unit tested). The card of such an
 appliance has a line for every user, "Now measured by <sensor> (since <day>): nothing left
@@ -5001,7 +5082,10 @@ step stays. Multi-phase appliances (§ 4.9): two appliances back to
   device); a signature appliance gets no suggestion and is added instead. A device is an
   estimate only when Home Assistant says so (`source_entity`, powercalc, or a Riemann sum /
   utility meter of one, #140): a template sensor computing a fixed power is a real measurement
-  for the integration, so it is never replaced (remove it by hand in the Energy settings). Merging away a
+  for the integration until the user marks it as an estimate (#164). The mark is only the
+  integration's: the add-on still subtracts a marked template as a sub-meter until it is
+  replaced (§ 5). A YAML sensor of another computing integration (`group`, `min_max`,
+  `statistics`) cannot be marked. Merging away a
   taken-over appliance raises the same Repairs issue as a deletion; restoring then counts
   the former device next to the target appliance if the target's statistic is in the
   dashboard too (the target now includes the merged part): the user decides. The Energy

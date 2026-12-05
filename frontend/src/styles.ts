@@ -1717,7 +1717,8 @@ export const panelStyles = css`
   }
   button.appliance-main:focus-visible,
   .appliance-settings:focus-visible,
-  .all-signatures summary:focus-visible {
+  .all-signatures summary:focus-visible,
+  .computed-devices summary:focus-visible {
     outline: 2px solid var(--primary-color);
     outline-offset: -2px;
   }
@@ -1987,13 +1988,45 @@ export const panelStyles = css`
     color: var(--secondary-text-color);
     font-size: var(--ha-font-size-s, 12px);
   }
-  .all-signatures {
+  .all-signatures,
+  .computed-devices {
     padding: 0;
   }
-  .all-signatures > summary {
+  .all-signatures > summary,
+  .computed-devices > summary {
     cursor: pointer;
     padding: 14px 16px;
     font-weight: var(--ha-font-weight-medium, 500);
+  }
+  /* computed devices of the Energy dashboard (#164) */
+  .computed-list {
+    list-style: none;
+    margin: 0;
+    padding: 0 0 8px;
+  }
+  .computed-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    padding: 8px 16px;
+    border-top: 1px solid var(--divider-color);
+    min-width: 0;
+  }
+  .computed-name {
+    flex: 1 1 12em;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .computed-state {
+    color: var(--secondary-text-color);
+  }
+  .computed-state.marked {
+    color: var(--primary-color);
+  }
+  .computed-row .takeover-error {
+    flex-basis: 100%;
+    margin: 0;
   }
   .sub-section {
     border-top: 1px solid var(--divider-color);

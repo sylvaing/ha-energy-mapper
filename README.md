@@ -536,7 +536,11 @@ again as uses of its own (a dishwasher's heatings became a signature to name in 
 Now a use found inside the run that matches what the appliance is known to draw (the signatures
 linked to it, or what its state taught so far: the heatings of its cycle, its level) is its
 own and no longer listed apart; any other use is another appliance's and is taken out of the
-run. Before anything is known about the appliance, every use inside its run is its own. Two
+run. Before anything is known about the appliance (its first runs), only the uses that look
+like the run itself are its own (add-on 0.45.0,
+[#166](https://github.com/sylvaing/ha-energy-mapper/issues/166)): those of a power that makes
+up at least a quarter of what the run drew (its heatings), and those under the level it holds;
+a kettle or an appliance on a plug used meanwhile stays a use. Two
 such appliances running together no longer hold each other's power. Limit: a kettle of the
 same power as the appliance's heating, used during its run, is counted in it.
 
@@ -600,6 +604,22 @@ dashboard would bring the device back as a signature (integration 0.30.0+). The 
 days the statistic covers too. *Undo* puts the former device back. If you delete the
 appliance later, a Repairs issue offers to put the former device back.
 
+**A template that estimates an appliance**
+([#164](https://github.com/sylvaing/ha-energy-mapper/issues/164), integration 0.36.0+). A
+template sensor (or a Riemann sum / utility meter of one) may compute a fixed power while a
+switch is on, an estimate, or add up real meters, a measurement: Home Assistant cannot tell,
+so Energy Mapper counts it as a measurement. When the Energy dashboard has such devices, the
+*Appliances* tab (administrators) lists them under **Computed devices of the Energy
+dashboard**, each *Counted as a measurement* with **Mark as an estimate**. Mark the ones that
+only estimate an appliance: nothing changes in the Energy dashboard, but an appliance may now
+replace them. A marked template is never *suggested* (nothing ties it to a switch), so the
+card of an appliance nothing in the dashboard is probably offers **Replace a device of the
+Energy dashboard** next to *Add*: pick the device among the estimates of the dashboard (a
+device not suggested for this appliance comes with a reminder to check it really is this
+appliance), confirm, and it is replaced as above; *Undo* puts it back. **Count as a
+measurement** removes the mark. Only a template (or a sum of one) can be marked, never a
+sensor of a device integration (a smart plug, a CT clamp): the integration refuses it.
+
 When nothing in the Energy dashboard tracks the appliance yet (typically an appliance found
 from its signature alone, such as a fridge), the card offers **Add to the Energy dashboard**
 ([#108](https://github.com/sylvaing/ha-energy-mapper/issues/108)): after you confirm, the
@@ -626,6 +646,13 @@ measured by Freezer plug (since 5 March)*, with two actions instead of *Add* and
   kept;
 - **Delete this duplicate**: the plug is enough. The signature is ignored and the appliance
   removed with its history; the days the plug is missing are then not estimated.
+
+**Settings → Repairs** also tells you, one notice per such appliance, with a link to the
+*Appliances* tab (integration 0.35.0+,
+[#162](https://github.com/sylvaing/ha-energy-mapper/issues/162)); the notice goes away once
+you merged or deleted it, or when the add-on no longer sees the plug as measuring it. The
+plug's power while it runs is kept in the day summaries (add-on 0.44.0+), so the detection
+also works on days whose full report is no longer kept.
 
 Such a signature is not proposed in *To review* either while the plug measures; if the plug
 stops reporting it is proposed again, with a note saying since when.
@@ -1379,7 +1406,12 @@ une signature à nommer dans la revue). Désormais une utilisation trouvée pend
 correspond à ce que l'on sait de l'appareil (les signatures qui lui sont liées, ou ce que son
 état a appris jusque-là : les chauffes de son cycle, son niveau) est la sienne et n'est plus
 listée à part ; toute autre utilisation est celle d'un autre appareil et est retirée du cycle.
-Tant que l'on ne sait rien de l'appareil, toute utilisation pendant son cycle est la sienne.
+Tant que l'on ne sait rien de l'appareil (ses premiers cycles), seules les utilisations qui
+ressemblent au cycle lui-même sont les siennes (add-on 0.45.0,
+[#166](https://github.com/sylvaing/ha-energy-mapper/issues/166)) : celles d'une puissance qui
+fait au moins un quart de ce que le cycle a consommé (ses chauffes), et celles qui restent sous
+le niveau qu'il tient ; une bouilloire ou un appareil sur prise utilisé pendant ce temps reste
+une utilisation à part.
 Deux appareils de ce type qui tournent ensemble ne contiennent plus la puissance l'un de
 l'autre. Limite : une bouilloire de la même puissance que la chauffe de l'appareil, utilisée
 pendant son cycle, est comptée dans celui-ci.
@@ -1450,6 +1482,24 @@ l'appareil comme une signature (intégration 0.30.0+). Le tableau Énergie montr
 Mapper aussi pour les jours passés que couvre la statistique. *Rétablir* remet l'ancien. Si
 vous supprimez l'appareil ensuite, un problème dans Réparations propose de remettre l'ancien.
 
+**Un template qui estime un appareil**
+([#164](https://github.com/sylvaing/ha-energy-mapper/issues/164), intégration 0.36.0+). Un
+capteur template (ou une somme de Riemann / un compteur de consommation d'un template) peut
+calculer une puissance fixe quand un interrupteur est allumé, une estimation, ou additionner de
+vrais compteurs, une mesure : Home Assistant ne peut pas le dire, Energy Mapper le compte donc
+comme une mesure. Quand le tableau Énergie en contient, l'onglet *Appareils* (administrateurs)
+les liste sous **Appareils calculés du tableau de bord Énergie**, chacun *Compté comme une
+mesure* avec **Marquer comme estimation**. Marquez ceux qui ne font qu'estimer un appareil :
+rien ne change dans le tableau Énergie, mais un appareil peut désormais les remplacer. Un
+template marqué n'est jamais *proposé* (rien ne le relie à un interrupteur) : la carte d'un
+appareil que rien dans le tableau n'est probablement propose donc **Remplacer un appareil du
+tableau de bord Énergie** à côté d'*Ajouter* : choisissez l'appareil parmi les estimations du
+tableau (un appareil qui n'a pas été proposé pour celui-ci vient avec un rappel de vérifier
+que c'est bien lui), confirmez, il est remplacé comme ci-dessus ; *Rétablir* le remet.
+**Compter comme une mesure** retire la marque. Seul un template (ou une somme d'un template)
+peut être marqué, jamais un capteur d'une intégration d'appareil (une prise connectée, une
+pince) : l'intégration le refuse.
+
 Quand rien dans le tableau Énergie ne suit encore l'appareil (typiquement un appareil trouvé
 par sa seule signature, comme un réfrigérateur), la carte propose **Ajouter au tableau de
 bord Énergie** ([#108](https://github.com/sylvaing/ha-energy-mapper/issues/108)) : après
@@ -1477,6 +1527,13 @@ avec deux actions à la place d'*Ajouter* et de *Remplacer* :
   sont conservés ;
 - **Supprimer ce doublon** : la prise suffit. La signature est ignorée et l'appareil retiré
   avec son historique ; les jours où la prise manque ne sont alors pas estimés.
+
+**Paramètres → Réparations** vous le signale aussi, un avis par appareil concerné, avec un
+lien vers l'onglet *Appareils* (intégration 0.35.0+,
+[#162](https://github.com/sylvaing/ha-energy-mapper/issues/162)) ; l'avis disparaît une fois
+l'appareil fusionné ou supprimé, ou quand l'add-on ne voit plus la prise le mesurer. La
+puissance de la prise en marche est gardée dans les résumés des jours (add-on 0.44.0+) : la
+détection marche aussi sur les jours dont le rapport complet n'est plus conservé.
 
 Une telle signature n'est pas non plus proposée dans *À examiner* tant que la prise mesure ;
 si la prise ne répond plus, elle est proposée à nouveau, avec une note qui dit depuis quand.
