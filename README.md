@@ -600,6 +600,22 @@ dashboard would bring the device back as a signature (integration 0.30.0+). The 
 days the statistic covers too. *Undo* puts the former device back. If you delete the
 appliance later, a Repairs issue offers to put the former device back.
 
+**A template that estimates an appliance**
+([#164](https://github.com/sylvaing/ha-energy-mapper/issues/164), integration 0.36.0+). A
+template sensor (or a Riemann sum / utility meter of one) may compute a fixed power while a
+switch is on, an estimate, or add up real meters, a measurement: Home Assistant cannot tell,
+so Energy Mapper counts it as a measurement. When the Energy dashboard has such devices, the
+*Appliances* tab (administrators) lists them under **Computed devices of the Energy
+dashboard**, each *Counted as a measurement* with **Mark as an estimate**. Mark the ones that
+only estimate an appliance: nothing changes in the Energy dashboard, but an appliance may now
+replace them. A marked template is never *suggested* (nothing ties it to a switch), so the
+card of an appliance nothing in the dashboard is probably offers **Replace a device of the
+Energy dashboard** next to *Add*: pick the device among the estimates of the dashboard (a
+device not suggested for this appliance comes with a reminder to check it really is this
+appliance), confirm, and it is replaced as above; *Undo* puts it back. **Count as a
+measurement** removes the mark. Only a template (or a sum of one) can be marked, never a
+sensor of a device integration (a smart plug, a CT clamp): the integration refuses it.
+
 When nothing in the Energy dashboard tracks the appliance yet (typically an appliance found
 from its signature alone, such as a fridge), the card offers **Add to the Energy dashboard**
 ([#108](https://github.com/sylvaing/ha-energy-mapper/issues/108)): after you confirm, the
@@ -1449,6 +1465,24 @@ aussi : l'analyse soustrait cette mesure, et la perdre dans le tableau ferait re
 l'appareil comme une signature (intégration 0.30.0+). Le tableau Énergie montre alors les chiffres d'Energy
 Mapper aussi pour les jours passés que couvre la statistique. *Rétablir* remet l'ancien. Si
 vous supprimez l'appareil ensuite, un problème dans Réparations propose de remettre l'ancien.
+
+**Un template qui estime un appareil**
+([#164](https://github.com/sylvaing/ha-energy-mapper/issues/164), intégration 0.36.0+). Un
+capteur template (ou une somme de Riemann / un compteur de consommation d'un template) peut
+calculer une puissance fixe quand un interrupteur est allumé, une estimation, ou additionner de
+vrais compteurs, une mesure : Home Assistant ne peut pas le dire, Energy Mapper le compte donc
+comme une mesure. Quand le tableau Énergie en contient, l'onglet *Appareils* (administrateurs)
+les liste sous **Appareils calculés du tableau de bord Énergie**, chacun *Compté comme une
+mesure* avec **Marquer comme estimation**. Marquez ceux qui ne font qu'estimer un appareil :
+rien ne change dans le tableau Énergie, mais un appareil peut désormais les remplacer. Un
+template marqué n'est jamais *proposé* (rien ne le relie à un interrupteur) : la carte d'un
+appareil que rien dans le tableau n'est probablement propose donc **Remplacer un appareil du
+tableau de bord Énergie** à côté d'*Ajouter* : choisissez l'appareil parmi les estimations du
+tableau (un appareil qui n'a pas été proposé pour celui-ci vient avec un rappel de vérifier
+que c'est bien lui), confirmez, il est remplacé comme ci-dessus ; *Rétablir* le remet.
+**Compter comme une mesure** retire la marque. Seul un template (ou une somme d'un template)
+peut être marqué, jamais un capteur d'une intégration d'appareil (une prise connectée, une
+pince) : l'intégration le refuse.
 
 Quand rien dans le tableau Énergie ne suit encore l'appareil (typiquement un appareil trouvé
 par sa seule signature, comme un réfrigérateur), la carte propose **Ajouter au tableau de

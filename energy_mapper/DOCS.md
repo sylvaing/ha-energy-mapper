@@ -68,7 +68,8 @@ add-on maps the statistic back to its relay, with the polarity it learned.
 The integration does that replacement for you (*Replace <device> in the Energy
 dashboard* on the appliance's card, after a confirmation; only for a device that
 is an estimate, never a real measurement such as a smart plug, integration
-0.30.0+); the replaced sensor is then no longer read, so it is no longer
+0.30.0+; a template counts as a measurement until you mark it as an estimate in
+the panel, integration 0.36.0+); the replaced sensor is then no longer read, so it is no longer
 subtracted from the house curve.
 
 All other options are manual overrides, for installations without an Energy

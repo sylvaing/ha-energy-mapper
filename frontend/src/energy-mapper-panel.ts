@@ -31,7 +31,17 @@ import {
   trackingText,
 } from "./appliances.ts";
 import { actionHelp, actionLabel, cardActions, teachSensors, type CardAction } from "./card-actions.ts";
-import { energyState, parentList, pickList, preselected, type TrackingListing } from "./takeover.ts";
+import {
+  computedList,
+  energyState,
+  isSuggested,
+  parentList,
+  pickList,
+  preselected,
+  replaceList,
+  type TrackingDevice,
+  type TrackingListing,
+} from "./takeover.ts";
 import { backEffect, type BackResult, backSignatures, undoMessage } from "./back-to-review.ts";
 import { deleteEffect, type DeleteDuplicateResult, measuredText, mergeEffect, type MergeMeasuredResult } from "./measured.ts";
 import { exampleLines } from "./examples.ts";
@@ -253,6 +263,7 @@ export class EnergyMapperPanel extends LitElement {
     _applianceStats: { state: true },
     _tracking: { state: true },
     _takeover: { state: true },
+    _marking: { state: true },
     _teaching: { state: true },
     _teach: { state: true },
     _back: { state: true },
@@ -326,6 +337,9 @@ export class EnergyMapperPanel extends LitElement {
   /** the confirmation open on an appliance card: take over (with the device
    * picked) or undo; busy while the integration applies it */
   declare _takeover: { key: string; mode: "take" | "undo" | "add" | "remove"; stat: string; busy: boolean; error: string | null } | null;
+  /** a computed device of the Energy dashboard being marked as an estimate,
+   * or unmarked (#164); error: the last refusal */
+  declare _marking: { stat: string; busy: boolean; error: string | null } | null;
   /** learning from a measured device (#14; null: not available) */
   declare _teaching: TeachingListing | null;
   /** the nightly self-test (#15; null: not available) */
@@ -404,6 +418,7 @@ export class EnergyMapperPanel extends LitElement {
     this._applianceStats = null;
     this._tracking = null;
     this._takeover = null;
+    this._marking = null;
     this._teaching = null;
     this._teach = null;
     this._back = null;
@@ -1239,7 +1254,51 @@ export class EnergyMapperPanel extends LitElement {
   /** Appliances (#54): one card per appliance, then every signature of the
    * registry and the switched loads, collapsed under "All signatures". */
   private renderAppliances(t: Translate): TemplateResult {
-    return html`${this.renderApplianceCards(t)} ${this.renderSelfTest(t)} ${this.renderAllSignatures(t)}`;
+    return html`${this.renderApplianceCards(t)} ${this.isAdmin ? this.renderComputed(t) : nothing} ${this.renderSelfTest(t)}
+    ${this.renderAllSignatures(t)}`;
+  }
+
+  /** The computed devices of the Energy dashboard (#164, administrators):
+   * templates Energy Mapper counts as measurements until the user marks
+   * them as estimates, which an appliance may then replace. Shown only when
+   * the dashboard has one; the mark changes nothing in the dashboard. */
+  private renderComputed(t: Translate): TemplateResult | typeof nothing {
+    const devices = computedList(this._tracking);
+    if (!devices.length) return nothing;
+    const marking = this._marking;
+    return html`<details class="card computed-devices" ?open=${devices.some((d) => d.marked) || marking !== null}>
+      <summary>${t("computed_title", { count: formatNumber(devices.length, this.info) })}</summary>
+      <div class="card-hint">${t("computed_hint")}</div>
+      <ul class="computed-list">
+        ${devices.map((d) => {
+          const busy = marking?.stat === d.stat_consumption && marking.busy;
+          const error = marking?.stat === d.stat_consumption ? marking.error : null;
+          return html`<li class="computed-row">
+            <span class="computed-name">${d.name}</span>
+            <span class="computed-state ${d.marked ? "marked" : ""}">${t(d.marked ? "computed_marked" : "computed_measured")}</span>
+            ${d.marked
+              ? this.textButton(t("computed_unmark"), () => void this.markEstimate(d, false), busy, "plain", t("computed_unmark_help"))
+              : this.textButton(t("computed_mark"), () => void this.markEstimate(d, true), busy, "plain", t("computed_mark_help"))}
+            ${error ? html`<p class="takeover-error" role="alert">${error}</p>` : nothing}
+          </li>`;
+        })}
+      </ul>
+    </details>`;
+  }
+
+  /** Mark a computed device as an estimate, or count it as a measurement
+   * again (#164); the tracking listing is read again either way. */
+  private async markEstimate(device: TrackingDevice, estimate: boolean): Promise<void> {
+    if (this._marking?.busy) return;
+    this._marking = { stat: device.stat_consumption, busy: true, error: null };
+    try {
+      await this.ws({ type: "energy_mapper/mark_estimate", stat_consumption: device.stat_consumption, estimate });
+      this._notice = this.t(estimate ? "computed_marked_done" : "computed_unmarked_done", { device: device.name });
+      this._marking = null;
+    } catch (err) {
+      this._marking = { stat: device.stat_consumption, busy: false, error: this.errorText(err) };
+    }
+    await this.loadTracking();
   }
 
   /** Self-test (#15, every user): how often the curve finds each hidden
@@ -1483,7 +1542,10 @@ export class EnergyMapperPanel extends LitElement {
       // nothing in the dashboard is probably it: Add (#108); a device is
       // replaced only when it is an estimate suggested for it (#140)
       line = html`<span>${t("takeover_available")}</span>
-        ${form ? nothing : this.textButton(t("add_action"), () => open("add"), false, "accent", actionHelp({ id: "add" }, t))}`;
+        ${form ? nothing : this.textButton(t("add_action"), () => open("add"), false, "accent", actionHelp({ id: "add" }, t))}
+        ${form || !state.others
+          ? nothing
+          : this.textButton(t("takeover_other_action"), () => open("take"), false, "plain", actionHelp({ id: "replace_other" }, t))}`;
     } else {
       const action = { id: "replace", device: state.device.name } as const;
       line = html`<span>${t("takeover_suggested", { device: state.device.name })}</span>
@@ -1540,12 +1602,15 @@ export class EnergyMapperPanel extends LitElement {
         </div>
       </div>`;
     } else if (form?.mode === "take") {
-      // only the estimates suggested for it (#140): a choice when several
-      const choices = pickList(this._tracking, c.key);
+      // the estimates only (#140), those suggested for it first, then the
+      // others (#164: a template marked as an estimate is never suggested);
+      // a choice when several or when none is suggested
+      const choices = replaceList(this._tracking, c.key);
       const picked = choices.find((d) => d.stat_consumption === form.stat);
+      const suggested = pickList(this._tracking, c.key).length > 0;
       const selectId = `takeover-${c.key}`;
       confirm = html`<div class="takeover-confirm" role="group" aria-label=${t("takeover_replace")}>
-        ${choices.length > 1
+        ${choices.length > 1 || !suggested
           ? html`<label class="field" for=${selectId}>
               <span>${t("takeover_device")}</span>
               <select
@@ -1557,11 +1622,15 @@ export class EnergyMapperPanel extends LitElement {
                   if (this._takeover) this._takeover = { ...this._takeover, stat: (ev.target as HTMLSelectElement).value, error: null };
                 }}
               >
+                ${picked ? nothing : html`<option value="" selected disabled>—</option>`}
                 ${choices.map(
                   (d) => html`<option value=${d.stat_consumption} ?selected=${d.stat_consumption === form.stat}>${d.name}</option>`,
                 )}
               </select>
             </label>`
+          : nothing}
+        ${picked && !isSuggested(this._tracking, c.key, picked.stat_consumption)
+          ? html`<p class="takeover-hint">${t("takeover_other_hint", { device: picked.name })}</p>`
           : nothing}
         <p>${picked ? t("takeover_confirm", { device: picked.name, name: c.name }) : t("takeover_confirm_pick")}</p>
         ${form.error ? html`<p class="takeover-error" role="alert">${form.error}</p>` : nothing}

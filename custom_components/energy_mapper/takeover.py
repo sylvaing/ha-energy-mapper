@@ -14,6 +14,9 @@ Home Assistant:
 - :func:`is_estimate` tells whether a device of the dashboard is an estimate
   (#140): only those may be replaced, never a real measurement (a smart
   plug, a CT clamp), which the analysis also subtracts as a sub-meter;
+- :func:`is_computed` tells whether it is computed by Home Assistant (a
+  template), which may be an estimate or a sum of real meters: the user may
+  mark it as an estimate (#164);
 - :func:`suggestion` tells whether a device of the dashboard is probably the
   appliance (estimated from one of its relays, or on the same Home Assistant
   device as one of them);
@@ -40,6 +43,10 @@ ESTIMATING_PLATFORMS = frozenset({"powercalc"})
 # integrations whose energy sensor only accumulates another sensor (its
 # ``source`` attribute): an estimate when what it accumulates is one
 WRAPPING_PLATFORMS = frozenset({"integration", "utility_meter"})
+# integrations whose sensors Home Assistant computes from a formula (#164): a
+# fixed power while a relay is on (an estimate) or a sum of real meters (a
+# measurement), which only the user can tell
+COMPUTED_PLATFORMS = frozenset({"template"})
 # why an appliance may neither be added nor replace a device (#140, #141)
 BLOCKED_MEASURED = "measured"  # a real sensor of its own measures it: nothing to estimate
 # a real sensor of the dashboard or of the settings measures it (#141): its
@@ -75,23 +82,60 @@ def others(devices: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     return [d for d in devices if stat_of(d) and not is_own(stat_of(d))]
 
 
+def _origin(
+    entity_id: str | None,
+    platform_of: Mapping[str, str | None],
+    wrapped_of: Mapping[str, str | None] | None,
+) -> str | None:
+    """The sensor at the end of the wrapping chain of ``entity_id`` (what a
+    Riemann sum or utility meter accumulates, followed), or None on a loop."""
+    seen: set[str] = set()
+    while entity_id and entity_id not in seen:
+        seen.add(entity_id)
+        if platform_of.get(entity_id) not in WRAPPING_PLATFORMS:
+            return entity_id
+        entity_id = (wrapped_of or {}).get(entity_id)
+    return None
+
+
+def is_computed(
+    entity_id: str | None,
+    platform_of: Mapping[str, str | None],
+    wrapped_of: Mapping[str, str | None] | None = None,
+) -> bool:
+    """Whether this energy sensor is computed by Home Assistant from a
+    formula (#164): a template (:data:`COMPUTED_PLATFORMS`), or a Riemann
+    sum or utility meter of one. It may compute a fixed power while a relay
+    is on (an estimate) or add up real meters (a measurement): only the user
+    can tell, so only these may be marked as an estimate. Never a sensor of
+    a device integration (a smart plug, a CT clamp), one whose integration
+    is unknown, nor an external statistic."""
+    origin = _origin(entity_id, platform_of, wrapped_of)
+    return bool(origin) and platform_of.get(origin) in COMPUTED_PLATFORMS
+
+
 def is_estimate(
     entity_id: str | None,
     source_of: Mapping[str, str | None],
     platform_of: Mapping[str, str | None],
     wrapped_of: Mapping[str, str | None] | None = None,
+    marked: Collection[str] = (),
 ) -> bool:
     """Whether this energy sensor estimates a device rather than measuring
     it (#140): it has a ``source_entity`` (powercalc and the estimation
     integrations that follow its convention), it comes from an estimating
     integration, or it accumulates (Riemann sum, utility meter) a sensor
-    that is one. Anything else counts as a real measurement: a smart plug,
-    a CT clamp, a template (it may well add up real meters).
+    that is one; or the user marked it as an estimate (``marked``, #164) and
+    it is computed (:func:`is_computed`: a mark on anything else is
+    ignored). Anything else counts as a real measurement: a smart plug, a
+    CT clamp, a template not marked (it may well add up real meters).
 
     ``source_of``: entity id -> its ``source_entity`` attribute;
     ``platform_of``: entity id -> its integration (entity registry);
     ``wrapped_of``: entity id -> the sensor it accumulates (its ``source``
     attribute), for the wrapping integrations."""
+    if entity_id in marked and is_computed(entity_id, platform_of, wrapped_of):
+        return True
     seen: set[str] = set()
     while entity_id and entity_id not in seen:
         seen.add(entity_id)

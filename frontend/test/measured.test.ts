@@ -36,7 +36,7 @@ test("the card says which sensor measures it and since when", () => {
 
 test("a duplicate is offered Merge and Delete, never Add, Replace or a teaching plug", () => {
   const device = { stat_consumption: "sensor.x", name: "X", included_in_stat: null, estimate: true };
-  const states: EnergyState[] = [{ kind: "none" }, { kind: "available" }, { kind: "suggested", device }];
+  const states: EnergyState[] = [{ kind: "none" }, { kind: "available" }, { kind: "available", others: true }, { kind: "suggested", device }];
   for (const energy of states) {
     const ids = cardActions(FREEZER, energy, { kind: "idle" }).map((a) => a.id);
     assert.deepEqual(ids, ["merge_measured", "delete_duplicate", "back", "settings"]);

@@ -143,6 +143,23 @@ const en = {
   takeover_cancel: "Cancel",
   takeover_done: "{name} now tracks {device} in the Energy dashboard.",
   takeover_undone: "{device} is back in the Energy dashboard.",
+  // a device the user picks, not suggested (#164)
+  takeover_other_action: "Replace a device of the Energy dashboard",
+  takeover_other_hint:
+    "{device} was not suggested for this appliance: replace it only if it estimates this appliance, and nothing else.",
+  // computed devices of the Energy dashboard the user may mark as estimates (#164)
+  computed_title: "Computed devices of the Energy dashboard ({count})",
+  computed_hint:
+    "These devices of the Energy dashboard are computed by Home Assistant (a template), not measured by a meter. A template may estimate an appliance (a fixed power while it is on) or add up real meters: Energy Mapper cannot tell, so it counts them as measurements and never replaces them. Mark as an estimate those that estimate an appliance: the appliance's card can then replace them. Nothing changes in the Energy dashboard until you replace one.",
+  computed_measured: "Counted as a measurement",
+  computed_marked: "Marked as an estimate",
+  computed_mark: "Mark as an estimate",
+  computed_mark_help:
+    "It only estimates an appliance (a fixed power, a formula on a switch): an appliance may replace it in the Energy dashboard.",
+  computed_unmark: "Count as a measurement",
+  computed_unmark_help: "It adds up real meters: never replaced, as before.",
+  computed_marked_done: "{device} is marked as an estimate: the card of its appliance can replace it.",
+  computed_unmarked_done: "{device} is counted as a measurement again.",
   // add to the Energy dashboard as a new device (#108)
   add_action: "Add to the Energy dashboard",
   // the actions of an appliance card and their help (#140)
@@ -151,6 +168,8 @@ const en = {
     "Adds its energy to the Energy dashboard as a new device. For an appliance nothing in the dashboard measures yet; never when a plug of the dashboard already measures it (counted twice).",
   help_replace:
     "Puts its energy in place of {device}, an estimate of the Energy dashboard, at the same place. Undo puts {device} back. A real measurement (a plug, a clamp) is never replaced.",
+  help_replace_other:
+    "Puts its energy in place of an estimate of the Energy dashboard that you pick (a template you marked as an estimate included), at the same place. Undo puts it back. A real measurement is never offered.",
   help_undo: "Puts {device} back in the Energy dashboard in place of this appliance.",
   help_remove: "Removes the entry this panel added to the Energy dashboard; nothing else changes.",
   help_learn_state:
@@ -838,12 +857,29 @@ const fr: Table = {
   takeover_cancel: "Annuler",
   takeover_done: "{name} suit maintenant {device} dans le tableau de bord Énergie.",
   takeover_undone: "{device} est de retour dans le tableau de bord Énergie.",
+  takeover_other_action: "Remplacer un appareil du tableau de bord Énergie",
+  takeover_other_hint:
+    "{device} n'a pas été proposé pour cet appareil : ne le remplacez que s'il estime cet appareil, et rien d'autre.",
+  computed_title: "Appareils calculés du tableau de bord Énergie ({count})",
+  computed_hint:
+    "Ces appareils du tableau de bord Énergie sont calculés par Home Assistant (un template), pas mesurés par un compteur. Un template peut estimer un appareil (une puissance fixe quand il marche) ou additionner de vrais compteurs : Energy Mapper ne peut pas le savoir, il les compte donc comme des mesures et ne les remplace jamais. Marquez comme estimation ceux qui estiment un appareil : la carte de l'appareil pourra alors les remplacer. Rien ne change dans le tableau de bord Énergie tant que vous n'en remplacez pas un.",
+  computed_measured: "Compté comme une mesure",
+  computed_marked: "Marqué comme estimation",
+  computed_mark: "Marquer comme estimation",
+  computed_mark_help:
+    "Il ne fait qu'estimer un appareil (une puissance fixe, une formule sur un interrupteur) : un appareil pourra le remplacer dans le tableau de bord Énergie.",
+  computed_unmark: "Compter comme une mesure",
+  computed_unmark_help: "Il additionne de vrais compteurs : jamais remplacé, comme avant.",
+  computed_marked_done: "{device} est marqué comme estimation : la carte de son appareil peut le remplacer.",
+  computed_unmarked_done: "{device} est de nouveau compté comme une mesure.",
   add_action: "Ajouter au tableau de bord Énergie",
   help_toggle: "À quoi servent ces actions ?",
   help_add:
     "Ajoute son énergie au tableau de bord Énergie comme un nouvel appareil. Pour un appareil que rien ne mesure encore dans le tableau de bord ; jamais si une prise du tableau de bord le mesure déjà (compté deux fois).",
   help_replace:
     "Met son énergie à la place de {device}, une estimation du tableau de bord Énergie, au même endroit. Rétablir remet {device}. Une vraie mesure (une prise, une pince) n'est jamais remplacée.",
+  help_replace_other:
+    "Met son énergie à la place d'une estimation du tableau de bord Énergie que vous choisissez (un template marqué comme estimation compris), au même endroit. Rétablir la remet. Une vraie mesure n'est jamais proposée.",
   help_undo: "Remet {device} dans le tableau de bord Énergie à la place de cet appareil.",
   help_remove: "Retire l'entrée que ce panneau a ajoutée au tableau de bord Énergie ; rien d'autre ne change.",
   help_learn_state:

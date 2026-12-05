@@ -72,6 +72,7 @@ def async_register_commands(hass: HomeAssistant) -> None:
         ws_tracking,
         ws_take_over,
         ws_undo_take_over,
+        ws_mark_estimate,
         ws_teaching,
         ws_teach,
         ws_stop_teaching,
@@ -584,6 +585,28 @@ async def ws_undo_take_over(
     to confirm)."""
     await _energy(
         hass, connection, msg, lambda coordinator: coordinator.async_undo_take_over(msg["appliance"])
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "energy_mapper/mark_estimate",
+        vol.Required("stat_consumption"): vol.All(str, vol.Length(min=1, max=255)),
+        vol.Required("estimate"): bool,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_mark_estimate(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Mark a computed device of the Energy dashboard (a template) as an
+    estimate an appliance may replace, or forget the mark (#164)."""
+    await _energy(
+        hass,
+        connection,
+        msg,
+        lambda coordinator: coordinator.async_mark_estimate(msg["stat_consumption"], msg["estimate"]),
     )
 
 

@@ -3747,7 +3747,7 @@ pushes the appliances and records `validate` with the appliance's key (`POST /ap
 the signature is `validated` and labelled with the appliance's name. A signature already used
 by an appliance is refused (`already_linked`).
 
-### 8.5 Replace a device of the Energy dashboard (#13, #140)
+### 8.5 Replace a device of the Energy dashboard (#13, #140, #164)
 
 Many users already track a device in the Energy dashboard with an estimate (a powercalc sensor
 driven by its relay, a fixed-power template). Once Energy Mapper measures the appliance, its
@@ -3760,8 +3760,9 @@ twice, so the replacement is a single update of `device_consumption`.
   (`is_estimate`), never a real measurement nor an Energy Mapper statistic. An estimate is an
   energy sensor with a `source_entity` attribute (powercalc and the estimation integrations
   that follow its convention), one of an estimating integration (`powercalc`), or a Riemann
-  sum / utility meter (`integration`, `utility_meter`) whose `source` is one. Anything else
-  is a real measurement (a smart plug, a CT clamp, a template, which may well add up real
+  sum / utility meter (`integration`, `utility_meter`) whose `source` is one, or a computed
+  sensor the user marked as an estimate (below, #164). Anything else
+  is a real measurement (a smart plug, a CT clamp, a template not marked, which may well add up real
   meters): replacing it would lose the measurement in the dashboard, and since the analysis
   reads the dashboard to know what to subtract (§ 5), the device would no longer be
   subtracted and would come back as a signature that the replacement partly measures itself.
@@ -3773,6 +3774,16 @@ twice, so the replacement is a single update of `device_consumption`.
   operation state or a signature source) are listed; one measured by a power sensor only is
   not. One that also has a sub-meter source (merged with a plug) is listed with `blocked:
   "measured"`: nothing to estimate, so no suggestion and not `addable`.
+- *Computed devices* (`is_computed`, #164): a template (`COMPUTED_PLATFORMS`), or a Riemann
+  sum / utility meter whose `source` chain ends at one. It may compute a fixed power while a
+  relay is on (an estimate) or add up real meters (a measurement), which only the user can
+  tell, so the user may **mark** it as an estimate; `is_estimate(..., marked)` honours a mark
+  only while the sensor is computed (a mark on a smart plug, a CT clamp's Riemann sum, an
+  external statistic or a sensor whose integration is unknown is ignored). A YAML template
+  without `unique_id` is not in the entity registry: the integration that loaded it
+  (`entity_platform.async_get_platforms` of the estimating, wrapping and computing
+  integrations) gives its platform; any other unregistered sensor has none and is never
+  computed (a YAML Modbus meter without `unique_id` is a real meter).
 - *Take over* (`take_over`): the entry is replaced **in place** by
   `{"stat_consumption": <statistic>}`, keeping its `included_in_stat`; no `name` (the
   statistic's metadata name is the appliance's and follows renames), no `stat_rate` (it was
@@ -3793,7 +3804,13 @@ statistic to be imported already (`no_statistic` otherwise: the dashboard would 
 nothing). Take-over and *Add* are refused for an appliance a sensor of its own measures
 (`measured`, `dashboard_blocker`; the duplicates of a real measurement, #141, will add their
 own reason there), and a take-over of a device that is not an estimate is refused
-(`measured`): the websocket enforces what the panel hides. The records live in the integration's store (`takeovers`: appliance key →
+(`measured`): the websocket enforces what the panel hides. *Mark as an estimate*
+(`energy_mapper/mark_estimate`, `{stat_consumption, estimate}`, administrators, #164) adds or
+removes the device in the store's `estimate_marks` (statistic ids, in Home Assistant's
+backups); marking is refused for a device that is not in the dashboard (`not_found`), one of
+ours (`invalid_format`) or one that is not computed (`measured`); removing a mark is always
+accepted. The mark changes nothing in the dashboard; `energy_mapper/tracking` lists each
+device with `estimate` (marks included), `computed` and `marked`. The records live in the integration's store (`takeovers`: appliance key →
 `{statistic_id, replaced, children, name, at}`), in Home Assistant's backups. A new take-over
 overwrites a stale record of the same appliance.
 
@@ -3813,6 +3830,18 @@ preselected; never the other devices), a text naming both sides and saying that 
 change too, *Replace* / *Cancel*. *Undo* has its own confirmation (*Put back*). Nothing
 changes before the confirmation. *Undo* and *Remove* stay offered whatever happened since
 (a plug merged in later included).
+
+*Computed devices* (#164, `computedList`): when the dashboard has computed devices, a
+collapsed section *Computed devices of the Energy dashboard (n)* after the appliance cards
+(open when one is marked) explains why they count as measurements and lists each with its
+state (*Counted as a measurement* / *Marked as an estimate*) and *Mark as an estimate* /
+*Count as a measurement*. A marked template is never suggested (nothing ties it to a relay;
+one attached to a relay's device is, by the `device` rule), so the Replace form lists
+`replaceList`: the suggested estimates first, then every other estimate of the dashboard by
+name; a card with no suggestion that is `addable` offers *Replace a device of the Energy
+dashboard* next to *Add* when there is any estimate (`available` with `others`). Its form has
+the picker with nothing preselected, and a device that was not suggested for the appliance
+comes with a reminder to replace it only if it estimates this appliance.
 
 **Add to the Energy dashboard** (#108). An appliance found from its signature alone (a
 fridge's cold cycles, a pump) is often tracked by nothing in the dashboard: there is nothing
@@ -3843,7 +3872,7 @@ statistic can also be **appended** as a new individual device:
   `added_removed_<key>` (recreated at start-up); its fix runs `remove` (the entry would point
   to a cleared statistic, or to one that is no longer fed).
 - *Panel*: for an appliance with no suggestion, "Not in the Energy dashboard" with *Add to the
-  Energy dashboard* (primary; no generic device picker since #140). The
+  Energy dashboard* (primary; no generic device picker since #140, only the estimates since #164). The
   confirmation in the card has the optional parent picker (none by default) and the
   double-counting warning; once added, "In the Energy dashboard" with *Remove* (its own
   confirmation).
@@ -3856,6 +3885,7 @@ what the user gets, and an action that makes no sense for the appliance is not o
 |---|---|---|
 | *Add to the Energy dashboard* | `addable` (above) | a new device; never when a plug of the dashboard measures it |
 | *Replace <device> in the Energy dashboard* | an estimate is suggested | in place of that estimate; Undo puts it back; a real measurement is never replaced |
+| *Replace a device of the Energy dashboard* | `addable` and the dashboard has an estimate (#164) | in place of an estimate the user picks, a marked template included; Undo puts it back |
 | *Undo* / *Remove* | it took over a device / the panel added it | puts the device back / removes only that entry |
 | *Learn to recognise it from its running state* | an operation-state source (#79), nothing teaching it | each run is measured on the curve and learned |
 | *Teach it with a temporary plug* | no relay (its relay measures it already), nothing teaching it; with a sub-meter of its own, only that sensor may teach it (the #14 flow: the plug teaches, then goes) | a few days on a smart plug, then recognised in the curve |
@@ -5001,7 +5031,10 @@ step stays. Multi-phase appliances (§ 4.9): two appliances back to
   device); a signature appliance gets no suggestion and is added instead. A device is an
   estimate only when Home Assistant says so (`source_entity`, powercalc, or a Riemann sum /
   utility meter of one, #140): a template sensor computing a fixed power is a real measurement
-  for the integration, so it is never replaced (remove it by hand in the Energy settings). Merging away a
+  for the integration until the user marks it as an estimate (#164). The mark is only the
+  integration's: the add-on still subtracts a marked template as a sub-meter until it is
+  replaced (§ 5). A YAML sensor of another computing integration (`group`, `min_max`,
+  `statistics`) cannot be marked. Merging away a
   taken-over appliance raises the same Repairs issue as a deletion; restoring then counts
   the former device next to the target appliance if the target's statistic is in the
   dashboard too (the target now includes the merged part): the user decides. The Energy
