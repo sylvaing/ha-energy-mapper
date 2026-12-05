@@ -12,6 +12,7 @@ from typing import NamedTuple
 
 from .activations import (
     Activation,
+    LoadLevel,
     find_cycling_sessions,
     group_bursts,
     pair_steps,
@@ -360,11 +361,16 @@ def same_pairs(kept: list[Activation], steps: list[Step]) -> list[Activation]:
     return out
 
 
-def _paired(steps: list[Step], kept: list[Activation] | None) -> list[Activation]:
-    """The pairs of ``steps``; ``kept`` (:func:`same_pairs`) are made first."""
+def _paired(steps: list[Step], kept: list[Activation] | None, points, base_w: float) -> list[Activation]:
+    """The pairs of ``steps``, none across a minute where the curve
+    (``points`` above ``base_w``) shows the load off (#184); ``kept``
+    (:func:`same_pairs`) are made first. ``points``: those the detector
+    read, a late solar reading set aside (#86): half a minute of a
+    production the solar meter had not reported yet is not a load off."""
+    level = LoadLevel(points, base_w)
     if not kept:
-        return pair_steps(steps)
-    return sorted([*same_pairs(kept, steps), *pair_steps(steps)], key=lambda a: a.start)
+        return pair_steps(steps, level=level)
+    return sorted([*same_pairs(kept, steps), *pair_steps(steps, level=level)], key=lambda a: a.start)
 
 
 def _without(samples, taken: dict[float, float]):
@@ -669,12 +675,12 @@ def _stepped(
     steps of the fixed thresholds make (sessions and pairs) and the switched
     loads; the steps found with the meter's reporting interval ``interval_s``.
     ``kept``: the pairs that stay as a first reading made them (#134)."""
-    every_step, _, _, _, _ = _detect(samples, config, interval_s=interval_s)
+    every_step, _, _, read, _ = _detect(samples, config, interval_s=interval_s)
     steps = [s for s in every_step if not s.low]
     points = [(s.ts, s.residual) for s in samples if s.residual is not None]
     known = resolve_known(histories, config, steps, points, until)
     sessions = find_cycling_sessions(steps)
-    pairs = validate_activations(_paired(steps, kept), points, base_w)
+    pairs = validate_activations(_paired(steps, kept, read, base_w), points, base_w)
     sessions, pairs = group_bursts(sessions, pairs)
     return points, sessions + pairs, known
 
@@ -782,9 +788,9 @@ def analyze(
         steps = [s for s in every_step if not s.low]
         known = resolve_known(histories, config, steps, points, end)
         sessions = find_cycling_sessions(steps)
-        pairs = _paired(steps, kept)
         in_period = [p for p in points if start <= p[0] < end]
         base_est = base_load(_minute_means(in_period))
+        pairs = _paired(steps, kept, read, base_est)
         pairs = validate_activations(pairs, points, base_est)
         paired = list(pairs)
         sessions, pairs = group_bursts(sessions, pairs)  # a thermostat's bursts: one cycling use (#87)

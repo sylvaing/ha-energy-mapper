@@ -18,6 +18,7 @@ Three kinds:
 from __future__ import annotations
 
 import bisect
+import math
 import statistics
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -28,6 +29,11 @@ from .steps import Step
 # overlapping uses must be carried together by the load (#107): this share of
 # the sum of their powers above the base, wherever they overlap
 JOINT_SHARE = 0.8
+# a load that runs from an on-step to an off-step is on the curve all along
+# (#184): the load above the base holds at least this share of its power in
+# every whole bucket of ABSENT_RES_S between the two steps
+ABSENT_SHARE = 0.5
+ABSENT_RES_S = 60.0
 
 
 @dataclass
@@ -414,12 +420,52 @@ def group_bursts(
     return out, [a for a in pairs if id(a) not in grouped]
 
 
+class LoadLevel:
+    """The load above the base, minute by minute (buckets of ``res_s``, the
+    mean of their readings; a bucket without a reading holds the last one,
+    as Home Assistant records a value when it changes): whether the curve
+    can hold a load between two steps (:meth:`absent`)."""
+
+    def __init__(
+        self, points: Sequence[tuple[float, float]], base_w: float, res_s: float = ABSENT_RES_S
+    ) -> None:
+        self.res = res_s
+        self.above: list[float | None] = []
+        self.t0 = 0.0
+        if not points:
+            return
+        self.t0 = math.floor(points[0][0] / res_s) * res_s
+        n = int((points[-1][0] - self.t0) // res_s) + 1
+        sums, counts = [0.0] * n, [0] * n
+        for t, v in points:
+            i = int((t - self.t0) // res_s)
+            if 0 <= i < n:
+                sums[i] += v
+                counts[i] += 1
+        last = None
+        for total, count in zip(sums, counts, strict=True):
+            if count:
+                last = total / count - base_w
+            self.above.append(last)
+
+    def absent(self, start: float, end: float, power_w: float, share: float = ABSENT_SHARE) -> bool:
+        """Whether a load of ``power_w`` said to run from ``start`` to
+        ``end`` is off in a whole bucket in between: the load above the base
+        holds less than ``share`` of its power there. Whatever else runs at
+        that time only adds to the load: the test can miss, never accuse."""
+        low = share * power_w
+        first = max(int(math.ceil((start - self.t0) / self.res)), 0)
+        last = min(int((end - self.t0) // self.res), len(self.above))
+        return any(v is not None and v < low for v in self.above[first:last])
+
+
 def pair_steps(
     steps: list[Step],
     tol_frac: float = 0.25,
     tol_w: float = 60.0,
     max_on_s: float = 6 * 3600.0,
     same: Callable[[Step, Step], bool] | None = None,
+    level: LoadLevel | None = None,
 ) -> list[Activation]:
     """Pair each off-step with the open on-step closest in size.
 
@@ -428,6 +474,14 @@ def pair_steps(
     it. Ties go to the most recent load. ``same(on, off)``, when given, must
     also say that the two steps can be one load's (their reactive steps
     agree, #112).
+
+    ``level`` (#184): an on-step is not a candidate when the curve shows the
+    load off between it and the off-step (:meth:`LoadLevel.absent`: a whole
+    minute under half the pair's power above the base). An up and a down of
+    the same size an hour apart, the load back near the base in between,
+    are two loads': the off-step takes the next closest on-step the curve
+    allows, or none (the on-step is left unpaired, as any step without its
+    match).
     """
     open_: list[Step] = []
     out: list[Activation] = []
@@ -444,6 +498,8 @@ def pair_steps(
             tol = max(tol_w, tol_frac * o.delta)
             err = abs(o.delta - size)
             if err > tol or (same is not None and not same(o, s)):
+                continue
+            if level is not None and level.absent(o.ts, s.ts, (o.delta + size) / 2):
                 continue
             rel = err / tol
             if best is None or rel < best_err - 1e-9 or (abs(rel - best_err) <= 1e-9 and o.ts > best.ts):
