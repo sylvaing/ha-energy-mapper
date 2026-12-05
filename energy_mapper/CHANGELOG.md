@@ -20,6 +20,23 @@
   the day of its start. Limits: a block is read as far as the look-ahead
   goes, and one that started more than 3 hours before midnight is still
   only counted up to midnight on the next day's side.
+## 0.44.0
+
+- Reports: each sub-meter of `submeters` has a compact profile of its day
+  (#162): `running_w`, its power while it runs (the level at which it uses
+  half of its energy, standby apart), and `on_s`, how long it ran. Unlike
+  its per-minute `power`, the day summaries keep it. It is computed from the
+  full per-minute power, so a device that switches more than 288 times a
+  day (whose `power` is averaged to fit) has it exact.
+- Duplicates of a real measurement (#141): the sub-meter's power is now
+  read from the summaries' profile, so the detection no longer depends on
+  the 7 days of full reports; the days summarised before this version still
+  use their full report while it is kept.
+- With integration 0.35.0, an appliance a real sensor duplicates also gets
+  a notice in **Settings → Repairs**, linking to the *Appliances* tab where
+  *Merge* and *Delete* are; it goes away once the appliance is merged or
+  deleted, or the mark removed.
+- The analysis itself is unchanged.
 
 ## 0.41.0
 

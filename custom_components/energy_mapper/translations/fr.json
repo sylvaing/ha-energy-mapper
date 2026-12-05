@@ -322,6 +322,10 @@
       "title": "Energy Mapper : signatures à examiner",
       "description": "Energy Mapper a trouvé des signatures récurrentes qui peuvent être des appareils (à examiner : {count}). Ouvrez le [panneau Energy Mapper]({url}) pour les nommer, attendre plus de données ou les ignorer. Cet avis peut être désactivé dans les options de l'intégration."
     },
+    "measured_duplicate": {
+      "title": "Energy Mapper : {name} est mesuré par {sensor}",
+      "description": "L'appareil {name} a été trouvé dans la courbe de la maison pendant que {sensor} ne mesurait pas. Maintenant que {sensor} le mesure, les deux comptent le même appareil : {name} est tenu hors du tableau Énergie pour ne pas être compté deux fois. Ouvrez l'[onglet Appareils]({url}) du panneau Energy Mapper pour fusionner {name} avec {sensor} (un seul appareil, son historique conservé) ou le supprimer. Cet avis disparaît une fois que c'est fait."
+    },
     "takeover_removed": {
       "title": "Energy Mapper : remettre {device} dans le tableau de bord Énergie ?",
       "fix_flow": {

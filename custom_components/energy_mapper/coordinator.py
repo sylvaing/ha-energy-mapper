@@ -49,6 +49,7 @@ from .const import (
     ISSUE_REVIEW,
     OPT_REVIEW_REPAIR,
     OPT_SETTINGS,
+    PANEL_APPLIANCES_PATH,
     PANEL_REVIEW_PATH,
     POWER_UNITS,
     STATE_SENSOR_CLASS,
@@ -94,6 +95,10 @@ ISSUE_TAKEOVER_PREFIX = "takeover_removed_"
 # Repairs issue offering to remove the entry of an appliance the panel added
 # to the Energy dashboard (#108) once the appliance is deleted
 ISSUE_ADDED_PREFIX = "added_removed_"
+# Repairs issue telling that a real sensor measures an appliance tracked by a
+# signature (#162, a duplicate of #141): it links to the Appliances tab, where
+# Merge and Delete are offered, and goes away once that is done
+ISSUE_DUPLICATE_PREFIX = "measured_duplicate_"
 
 
 class ReviewError(Exception):
@@ -265,6 +270,7 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for key in self.added:
             if key not in keys:
                 self._async_added_issue(key)
+        self._async_update_duplicate_issues()
 
     async def _async_save(self) -> None:
         await self._store.async_save(
@@ -781,6 +787,36 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise ReviewError("not_found", f"{key} is not a duplicate of a real measurement")
         return record
 
+    @callback
+    def _async_update_duplicate_issues(self) -> None:
+        """One Repairs issue per appliance a real sensor duplicates (#162):
+        it names the appliance and the sensor and links to the Appliances
+        tab, where Merge and Delete are offered. The issues of the
+        appliances that are no longer duplicates (merged, deleted, or no
+        longer marked by the add-on) are removed."""
+        wanted = {ISSUE_DUPLICATE_PREFIX + key: key for key in self.duplicates}
+        for domain, issue_id in list(ir.async_get(self.hass).issues):
+            if domain == DOMAIN and issue_id.startswith(ISSUE_DUPLICATE_PREFIX) and issue_id not in wanted:
+                ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+        for issue_id, key in wanted.items():
+            record = self.duplicates[key]
+            appliance = self.appliances.get(key)
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                issue_id,
+                is_fixable=False,
+                is_persistent=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="measured_duplicate",
+                translation_placeholders={
+                    "name": appliance.name if appliance is not None else key,
+                    "sensor": str(record.get("name") or record["entity_id"]),
+                    "url": PANEL_APPLIANCES_PATH,
+                },
+                learn_more_url=PANEL_APPLIANCES_PATH,
+            )
+
     async def async_merge_measured(self, key: str) -> dict[str, Any]:
         """The appliance ``key`` is tracked by a signature that a real sensor
         now measures (:attr:`duplicates`): make one appliance of the two.
@@ -819,6 +855,7 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     entry, appliance_subentries(entry)[target_id], data=merged.subentry_data()
                 )
         self.duplicates.pop(key, None)
+        self._async_update_duplicate_issues()
         await self._async_save()
         _LOGGER.info("%s merged with the sensor that measures it (%s)", current[target_id].name, source.id)
         await self._async_push(self.appliances_by_subentry().values())
@@ -850,6 +887,7 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             rest = tuple(s for s in target.sources if not (s.type == KIND_SIGNATURE and s.id == sid))
             removed = not rest and target.teacher is None
             self.duplicates.pop(key, None)
+            self._async_update_duplicate_issues()
             if sid in self.parked:
                 self._async_drop_parked(sid)
             if removed:
@@ -1761,6 +1799,7 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.appliances = current
         # the appliances a real sensor measures (#141)
         self.duplicates = measured_duplicates(current.values(), registry)
+        self._async_update_duplicate_issues()
 
         stored_ids = await async_statistic_ids(self.hass)
         new = {k for k, a in current.items() if a.estimated and a.statistic_id not in stored_ids}

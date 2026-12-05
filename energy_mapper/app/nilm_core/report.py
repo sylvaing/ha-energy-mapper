@@ -80,6 +80,9 @@ SUBMETER_POINTS = 288
 # a change is kept when it is larger than both, tried in turn until the
 # series fits: (W, share of the higher of the two powers)
 SUBMETER_TOLERANCES = ((1.0, 0.02), (2.0, 0.04), (4.0, 0.08), (8.0, 0.16))
+# a sub-meter under this share of its highest power of the day is on standby
+# (its compact profile, #162)
+SUBMETER_STANDBY_SHARE = 0.1
 # the devices named in a peak's measured (or estimated) part
 PEAK_DEVICES = 5
 PEAK_DEVICE_SHARE = 0.05  # ... of the part or more
@@ -1277,11 +1280,46 @@ def encode_changes(
     return encode(means, 0.0, 0.0)
 
 
+def running_power(levels: list[tuple[float, float]]) -> float | None:
+    """The power of a device while it runs, from ``(W, energy)`` pairs: the
+    power at which it uses half of its energy, its standby apart (what it
+    draws under :data:`SUBMETER_STANDBY_SHARE` of its highest power). A short
+    peak does not count (it uses little); None when it drew nothing."""
+    levels = [(w, e) for w, e in levels if w > 0 and e > 0]
+    if not levels:
+        return None
+    floor = SUBMETER_STANDBY_SHARE * max(w for w, _ in levels)
+    levels = sorted(x for x in levels if x[0] >= floor)
+    total = sum(e for _, e in levels)
+    acc = 0.0
+    for w, e in levels:
+        acc += e
+        if acc >= total / 2:
+            return w
+    return levels[-1][0]
+
+
+def submeter_profile(means: list[tuple[int, float]], res: float) -> dict:
+    """The compact profile of a sub-meter's day (#162), kept by the day
+    summaries when the per-minute ``power`` is not: ``running_w``, its power
+    while it runs (:func:`running_power` over its per-bucket powers, at full
+    resolution, whatever :func:`encode_changes` had to drop), and ``on_s``,
+    how long it ran (its buckets above standby). ``running_w`` None: it drew
+    nothing."""
+    values = [v for _, v in means if v >= 0.5]
+    running = running_power([(v, v) for v in values])
+    if running is None:
+        return {"running_w": None, "on_s": 0}
+    floor = SUBMETER_STANDBY_SHARE * max(values)
+    return {"running_w": round(running), "on_s": round(sum(1 for v in values if v >= floor) * res)}
+
+
 def _submeter_detail(config, rows: list[tuple[int, list]], res: float) -> list[dict]:
     """Each sub-meter's own part of the curve (#64): its energy over the
-    buckets of the curve (``rows``: bucket index and samples) and the changes
-    of its per-bucket power (:func:`encode_changes`). Only those that drew
-    something; the curve's ``submetered`` and ``estimated`` are their sums."""
+    buckets of the curve (``rows``: bucket index and samples), the changes
+    of its per-bucket power (:func:`encode_changes`) and its compact profile
+    (:func:`submeter_profile`, #162). Only those that drew something; the
+    curve's ``submetered`` and ``estimated`` are their sums."""
     out = []
     for i, m in enumerate(config.submeters):
         means = [(k, _mean([s.subs[i] for s in group if i < len(s.subs)])) for k, group in rows]
@@ -1296,6 +1334,7 @@ def _submeter_detail(config, rows: list[tuple[int, list]], res: float) -> list[d
                 "estimated": bool(m.estimated),
                 "energy_kwh": round(energy, 3),
                 "power": power,
+                **submeter_profile(means, res),
             }
         )
     return out
