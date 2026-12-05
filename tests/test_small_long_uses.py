@@ -400,6 +400,37 @@ class BesideAStateFollowedLoadTest(unittest.TestCase):
         self.assertEqual(stable(new), stable(old))
 
 
+class AcrossABurstSeriesTest(unittest.TestCase):
+    """A thermostat's bursts (900 W for some tens of seconds every few
+    minutes, one cycling use, #87) hide the level only around each burst
+    (#188): a long small use that crosses the series is found whole."""
+
+    RHYTHMS = ((40, 600), (40, 300), (45, 240), (50, 180))  # on for, every (s)
+
+    def bursts(self, on_s: float, period_s: float) -> list[Steady]:
+        start = DAY0 + 17.5 * HOUR
+        return [Steady(t, t + on_s, 900.0) for t in range(int(start), int(start + 70 * 60), period_s)]
+
+    def test_the_use_is_found_whole_whatever_the_rhythm(self):
+        for on_s, period_s in self.RHYTHMS:
+            with self.subTest(on_s=on_s, period_s=period_s):
+                rep = report_of([fridge(), tv(at=17.0, hours=3.0), *self.bursts(on_s, period_s)])
+                series = [a for a in rep["activations"] if a.get("cycling")]
+                self.assertEqual(len(series), 1)
+                self.assertAlmostEqual(series[0]["power_w"], 900, delta=20)
+                self.assertGreater(series[0]["end"] - series[0]["start"], 3600)
+                uses = long_uses(rep)
+                self.assertEqual(len(uses), 1)
+                self.assertAlmostEqual(uses[0]["start"], DAY0 + 17 * HOUR, delta=90)
+                self.assertAlmostEqual(uses[0]["end"], DAY0 + 20 * HOUR, delta=90)
+                self.assertAlmostEqual(uses[0]["power_w"], 100, delta=15)
+
+    def test_the_series_alone_makes_no_long_small_use(self):
+        for on_s, period_s in self.RHYTHMS:
+            with self.subTest(on_s=on_s, period_s=period_s):
+                self.assertEqual(long_uses(report_of([fridge(), *self.bursts(on_s, period_s)])), [])
+
+
 # ---------------------------------------------------------------------------
 # what is not a long small use
 # ---------------------------------------------------------------------------
