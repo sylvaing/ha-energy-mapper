@@ -288,7 +288,7 @@ export interface ApplianceRef {
 }
 
 /** The variable appliance, already named, a ``var-`` signature to review is
- * probably another power level of (#181, add-on 0.51.0+). */
+ * probably another power level of (#181, add-on 0.52.0+). */
 export interface PartOf extends ApplianceRef {
   via: "variable";
   /** the range the appliance's named signatures cover (W) */

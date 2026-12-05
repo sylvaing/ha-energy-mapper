@@ -1544,7 +1544,76 @@ light version (standard library, deterministic, a few ms per day) groups them:
    candidate. Two runs back to back of *different* lengths, or a chain cut for another
    reason than two runs, may still be cut inside a run; `adopt` then finds what is whole.
    With nothing declared, the candidates of noon are still those of a curve the steps do not
-   pair well (a use that straddles the end of a candidate is taken out of its last heating).
+   pair well (a use that straddles the end of a candidate was taken out of its last heating:
+   point 12).
+
+12. **A use paired across a heating** (#182, add-on 0.51.0+). The case point 11 left, on the
+   reference installation with nothing declared. A morning run of the dishwasher ends with a
+   heating of 1979 W from 10:01 to 10:13 (the load above the base: 2.1 kW during it, 130 W
+   the minute before). At 09:56 something of 770 W went on, and off before 10:00; the steps
+   did not pair that off, and paired the up of 09:56 with a down of that size at 10:57, in
+   the middle of another appliance's run. The "use" of 766 W from 09:56 to 10:57 is not part
+   of the candidate (it ends after it: the window stops at 10:14, where the next chain's
+   starts), so it is one of the `others` whose claim is taken out of the candidate's own
+   power, minute by minute: the heating read 1285 W, 38 % under the programme's, and the run
+   did not count for it.
+
+   The candidate's window and members are not the cause: a use that crosses the window's end
+   and does run during the heating must be taken out (the load then holds both, and the
+   heating would read 2.8 kW). What is wrong is the pair, and the curve says so: at 10:00
+   the load holds 130 W above the base, under a use that claims 766 W.
+   - **A use the curve shows off** (`_Load.absent`): a steady use (not a cycling session,
+     not a recognised cycle) with a whole minute of its span where the load above the base,
+     switched loads out, is under **half** its power. Half, not the 15 % of the other
+     tolerances: a minute's mean moves with the noise and with the base (a fridge that
+     stops), and the test must not doubt a use that is there.
+   - **During a heating of the cycle** (`_Load.own_power`), such a use claims at most what
+     the load holds besides the heating and the uses not in doubt: `min(claim, own -
+     heating)`, where `own` is the load above the base and the load around the cycle,
+     without the other claims, and `heating` what the cycle's heating members draw in that
+     minute by their steps. Only when the curve holds the heating itself (`own` at least
+     85 % of it, `bridge_tol`): a "heating" that is a wrong pair too tells nothing, and the
+     claim stays whole. A use on the curve during the heating and off later (an up paired
+     with the down of a later use of the same appliance) is thus still taken out: the load
+     holds it there.
+   - Outside the heatings nothing changes: under a low phase nothing tells a use that is
+     there from the cycle's own activity.
+
+   Both the candidates (`find_cycles`) and the cycles found from their heatings
+   (`find_skeletons`) read their own power this way.
+
+   **Considered and not kept.** (a) *Never take out a use that crosses the window's end*
+   (the issue's wording): wrong whenever the use is real. (b) *The heating's step power as a
+   floor under every heating minute, whatever the other use*: tried first; it moved the
+   heating powers of most candidates by a few tens of watts (every overlapping claim a
+   little above what the minute means hold was cut), and on the synthetic three-appliance
+   days it traded right cycles between seeds for no gain. The curve's verdict on the use
+   keeps the change to the pairs that are wrong. (c) *End the use at the first minute it is
+   off, everywhere*: it would also add its power to the low phases of every candidate under
+   it, with nothing to show that it is theirs. (d) *Repair the pair in the step engine*: the
+   right place for the day's uses, but another problem (which down was its end is not always
+   on the curve), and every score of the benchmark depends on it.
+
+   **Measured** (reference installation, 15 days, `tools/benchmark.py --cycle-truth`,
+   against add-on 0.50.0). Nothing declared: that candidate's last heating reads 1794 W
+   over 13 minutes (1979 W in its whole minutes, its two edge minutes included in the
+   phase) instead of 1285 W, and the programme counts **8 cycles, from 7**; runs found 8 of
+   10, 8 detections right of 9, energy 60 %: unchanged, as is the template's first heating
+   (2227 W 14 min; the second 2081 W 11 min, unchanged); one other candidate of that
+   morning reads differently. Add-on configuration and first configuration: scores,
+   template, recognised cycles and the benchmark's JSON identical; five and three
+   candidates read differently (heatings 5 to 200 W higher, or heatings of 1 kW that were
+   read as a low activity, on the busiest middays), two of them over a run of the
+   dishwasher (a heating 5 W and one 19 W higher). Synthetic evaluations: the eco
+   programme (20 days, seeds 3 to 6) unchanged to the last figure; three appliances (60
+   days), seeds 1 to 13: unchanged for twelve seeds, and on seed 11 one more cycle
+   recognised, wrongly (a washing machine running under a tumble dryer, read as the
+   dishwasher's programme; it was not recognised at all before): 74 recognised for 61
+   right, from 73.
+
+   **Not covered.** The use itself is still a use of the day, with its energy: the pairing
+   is not repaired. A wrong pair under a low phase, or over a heating the steps measured
+   with it (the heating's own step power is then wrong), is taken out as before.
 
 **Evaluation** on synthetic cycles (`tests/test_cycles.py`, `--eval`: a dishwasher, a washing
 machine and a tumble dryer on about half of the days each, random phase durations and powers,
@@ -3001,7 +3070,7 @@ The claimed uses leave the activations and the daily signatures as the absorbed 
 the blocks are found without them (kept where a named block or a claimed use was). The cost is
 one search of the blocks for each use inside a run of the appliance (about 10 ms each).
 
-**One appliance, one range** (#181, add-on 0.51.0+; `registry.VariableRanges`). The clusters
+**One appliance, one range** (#181, add-on 0.52.0+; `registry.VariableRanges`). The clusters
 of point 6 are centred, and made again from scratch each night. For an appliance whose high
 level goes from 0.4 to 3 kW that gave, once its signatures were named (the named replay of
 #133 below ended with 4 to 5 for one heat pump): a second cluster within the tolerance of a
@@ -3053,7 +3122,7 @@ ranges overlap share the blocks by the nearest centre, which nothing else tells 
 signatures of one appliance stay several records in the registry (one per level the user
 accepted), they are not merged into one.
 
-Measured on the installation of #133 (same replay, add-on 0.50.0 → 0.51.0; the blocks, their
+Measured on the installation of #133 (same replay, add-on 0.51.0 → 0.52.0; the blocks, their
 energy and the energy the sub-meter confirms are the same in every configuration):
 
 | `var-` signatures in the registry after nine days | before | after |
@@ -3510,7 +3579,7 @@ JSON in and out; request bodies are limited to 64 KB (413 above).
 | `PUT /api/settings` | Replaces the settings: `200 {"settings": <as stored>}`; `400 {"error": "invalid_settings" \| "invalid_json", "message"}` |
 | `GET /api/appliances` | `200 {"appliances": [...], "estimate_marks": [...]}`: the user's appliances (§ 8.2) and estimate marks (§ 8.5, #175) |
 | `PUT /api/appliances` | Replaces them: `{"appliances", "estimate_marks"?}` (absent: none) → `200 {"appliances": <as stored>, "estimate_marks": [...]}`; `400 {"error": "invalid_appliances" \| "invalid_json", "message"}` |
-| `GET /api/review` | `200 {"criteria": {min_uses, min_days, wait_days, wait_factor}, "now", "counts": {proposed, waiting, ignored, validated, measured (0.40.0+, § 8.12)}, "signatures": [...], "suggest": {computed_at, days, candidates, attribute_candidates, min_score, unrecorded_domains, unrecorded_entities}}`: the registry signatures `proposed` (most weighted energy first), `waiting` and `ignored`, each with its `review_state` (§ 8.3), when some entity matches, its `suggestions` (§ 8.4), and for a `var-` signature that is probably another level of a variable appliance already named (0.51.0+, § 4.17) `part_of: {key, name, via: "variable", range_w}` |
+| `GET /api/review` | `200 {"criteria": {min_uses, min_days, wait_days, wait_factor}, "now", "counts": {proposed, waiting, ignored, validated, measured (0.40.0+, § 8.12)}, "signatures": [...], "suggest": {computed_at, days, candidates, attribute_candidates, min_score, unrecorded_domains, unrecorded_entities}}`: the registry signatures `proposed` (most weighted energy first), `waiting` and `ignored`, each with its `review_state` (§ 8.3), when some entity matches, its `suggestions` (§ 8.4), and for a `var-` signature that is probably another level of a variable appliance already named (0.52.0+, § 4.17) `part_of: {key, name, via: "variable", range_w}` |
 | `POST /api/review` | `{"id", "action": "validate" \| "wait" \| "ignore" \| "restore" \| "reopen" (0.29.0+, back to review, § 8.3), "appliance"?}`: `200 {"signature"}` with its `review_state`; `404 not_found`; `400 invalid_review` (`validate` needs `appliance`) |
 | `POST /api/signatures` | `{"kind", "band", "power_w", "label"}`: the signature of an appliance not seen yet: `200 {"signature", "created"}` (an existing unnamed signature at that power is returned, `created: false`); `409 {"error": "conflict", "message", "id"}` when that signature belongs to another appliance; `400 invalid_signature` |
 | `GET /api/teaching` | `200 {"teachers": [...]}`: per appliance with a teacher, `{key, name, entity_id, since, days, first_day, last_day, uses, energy_kwh, learned, signature: {id, kind, band, power_w, label, in_registry, linked}, conflict: {id, appliance} \| null, evaluation, per_day}` (§ 8.6) A small appliance (add-on 0.22.0+, § 8.6) adds `small`: `{state: learning / ready / unreliable / unseen, template, observed, seen, evaluated_days, evaluation, bar: {min_uses, recall, precision}}`, and its `evaluation` (also `covered`, `inside_kwh`, `outside_kwh`, `inside_ratio`, `outside_ratio`) is that of the rehearsals. |
@@ -4146,7 +4215,7 @@ blocking anything. The integration relays the listing, and adds `appliances`.
 The form starts blank; the other suggested entities are chips in it, and another entity or mode can still be chosen.
 
 **A `var-` signature offered to a variable appliance** (#181, integration 0.38.0+, add-on
-0.51.0+; `partOf`, `openingForm` in `review.ts`). A signature the add-on marked `part_of`
+0.52.0+; `partOf`, `openingForm` in `review.ts`). A signature the add-on marked `part_of`
 (§ 4.17: its range touches that of a variable appliance already named) is the one case where
 the form does **not** start blank: it opens on *Merge into an appliance* with that appliance
 selected, so *Validate and next* (or `V`) sends `energy_mapper/merge_signature`. Above the

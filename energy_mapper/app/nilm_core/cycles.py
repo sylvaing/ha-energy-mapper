@@ -15,7 +15,9 @@ threshold). This module adds a light, deterministic layer on top of it:
    power outside its heating phases is a candidate (not one heating and the
    house's loads going on after it, #177). Its own power, minute by minute,
    is the load minus the base, the switched loads and the activations that are not part of it
-   (those overlapping its edges, or long ones such as a water heater).
+   (those overlapping its edges, or long ones such as a water heater; a use
+   the curve shows off in the middle of its span claims, during the
+   candidate's heatings, only what the load holds besides them, #182).
 2. **Phases** (:func:`segment`): the per-minute power is classified (heat,
    motor, idle), smoothed, split into runs, and runs shorter than
    ``min_phase_s`` are merged into their closest neighbour. Idle runs are
@@ -335,6 +337,69 @@ class _Load:
         v = self.load[i] if 0 <= i < self.n else None
         return 0.0 if v is None else v - self.base_w - self.claimed(i, others)
 
+    def absent(self, a: Activation) -> bool:
+        """Whether the curve shows the use off in a whole minute of its span:
+        the load above the base (switched loads out) holds less than half
+        its power there. The steps paired an up with a down that was not its
+        end. Not told of a cycling session nor of a recognised cycle, whose
+        power is not steady."""
+        if a.cycling or getattr(a, "multiphase", False):
+            return False
+        half = 0.5 * a.power_w
+        first = max(int(math.ceil((a.start - self.t0) / self.res)), 0)
+        for i in range(first, min(self.index(a.end), self.n)):
+            v = self.load[i]
+            if v is not None and v - self.base_w - self.claimed(i, ()) < half:
+                return True
+        return False
+
+    def own_power(
+        self,
+        i0: int,
+        i1: int,
+        others: Sequence[Activation],
+        heats: Sequence[Activation],
+        local: float,
+        tol: float,
+    ) -> list[float]:
+        """A cycle's own power in the buckets ``[i0, i1)``: what the load
+        draws above the base and the load around it (``local``), without the
+        switched loads and what ``others`` claim there. A use the steps
+        paired wrongly over one of its heatings (``heats``) is not taken out
+        of it (#182): an up of 770 W before the heating paired with a down
+        of that size an hour after it, the use itself off in between, would
+        make a heating of 2 kW read 1.3 kW. Such a use is known by the curve
+        (:meth:`absent`), and while a heating the curve holds (within
+        ``tol``) runs, it claims at most what the load holds besides the
+        heating and the other uses. A use that does run during the heating
+        is on the curve above it, and is taken out whole."""
+        res = self.res
+        span = (min((a.start for a in heats), default=0.0), max((a.end for a in heats), default=0.0))
+        doubt = [a for a in others if a.start < span[1] and a.end > span[0] and self.absent(a)]
+        if doubt:
+            ids = {id(a) for a in doubt}
+            others = [a for a in others if id(a) not in ids]
+        out = []
+        for i in range(i0, i1):
+            v = self.load[i] if 0 <= i < self.n else None
+            if v is None:
+                out.append(0.0)
+                continue
+            own = v - self.base_w - self.claimed(i, others) - local
+            if doubt:
+                b0 = self.t0 + i * res
+                claim = self.claimed(i, doubt) - self.claimed(i, ())
+                heat = sum(
+                    a.overlap_energy_wh(b0, b0 + res) * 3600.0 / res
+                    for a in heats
+                    if a.end > b0 and a.start < b0 + res
+                )
+                if heat > 0.0 and own >= (1.0 - tol) * heat:
+                    claim = min(claim, max(own - heat, 0.0))
+                own -= claim
+            out.append(max(own, 0.0))
+        return out
+
     def around(
         self, i0: int, i1: int, others: Sequence[Activation], cfg: CycleConfig
     ) -> tuple[float | None, float | None]:
@@ -583,7 +648,7 @@ def find_cycles(
         others = [a for a in activations if id(a) not in ids]
         # its own power: above what the load around it draws
         local = L.local_base(i0, i1, others, cfg)
-        raw = [max(L.own(k, others) - local, 0.0) for k in range(i0, i1)]
+        raw = L.own_power(i0, i1, others, [a for a in members if heating(a)], local, cfg.bridge_tol)
         # trimmed to its first and last active minute
         on = [k for k, p in enumerate(raw) if p >= cfg.low_w]
         if not on:
@@ -1502,7 +1567,7 @@ def find_skeletons(
         ids = {id(a) for a in members}
         others = [a for a in activations if id(a) not in ids]
         local = L.local_base(i0, i1, others, cfg)
-        raw = [max(L.own(k, others) - local, 0.0) for k in range(i0, i1)]
+        raw = L.own_power(i0, i1, others, [a for a in members if _heat_like(a, cfg)], local, cfg.bridge_tol)
         used.update(ids)
         spans.append((c0, c1))
         c = Cycle(L.time(i0), L.time(i1), res, raw, [], members, tid, d, skeleton=True, carried=before)

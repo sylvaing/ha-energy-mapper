@@ -123,7 +123,9 @@ one cycling use too, from its fourth regular burst.
   ever heats in the middle of another appliance's cycle is no longer proposed as a cycle of
   its own. Since add-on 0.50.0 a single heating followed by the evening's lights and
   television is no longer a candidate cycle, an undeclared water heater is no longer proposed
-  as a cycle, and two runs back to back are both learned from. A heating mixed with
+  as a cycle, and two runs back to back are both learned from. Since add-on 0.51.0 a use
+  the steps paired wrongly across a cycle's heating (it is not on the curve all along) is no
+  longer taken out of that heating. A heating mixed with
   another load, and a heat-pump dryer (no heating phase: follow its state instead) are not
   recognised, and one appliance can give several such signatures (one per programme)
   ([#26](https://github.com/sylvaing/ha-energy-mapper/issues/26));
@@ -444,7 +446,7 @@ you validate**. From the integration page you can:
   pairing took first (a hot-water run; add-on 0.49.0), and leave alone the appliances seen on
   their own: a signature you named or validated, or seen three times away from its blocks.
   Its power follows the weather and the hot water, so it can have several `var-…` signatures:
-  since add-on 0.51.0 those you named for it cover one range of power, every block in that
+  since add-on 0.52.0 those you named for it cover one range of power, every block in that
   range is its own without a new signature to review, and a new `var-…` signature next to
   that range is offered to it in the review ("Probably another power level of Heat pump",
   integration 0.38.0): *Validate* merges it into the appliance, or choose another way to
@@ -966,6 +968,9 @@ quatrième rafale régulière.
   Depuis l'add-on 0.50.0, une chauffe isolée suivie des lumières et de la télévision de la
   soirée n'est plus un cycle candidat, un chauffe-eau non déclaré n'est plus proposé comme un
   cycle, et deux cycles lancés à la suite servent tous les deux à l'apprentissage.
+  Depuis l'add-on 0.51.0, une utilisation mal appariée par les marches, à cheval sur une
+  chauffe d'un cycle (elle n'est pas sur la courbe tout du long), n'est plus retranchée de
+  cette chauffe.
   Une chauffe
   mêlée à une autre charge et un sèche-linge à pompe à chaleur (sans chauffe : suivez plutôt
   son état) ne sont pas reconnus, et un appareil peut donner plusieurs signatures de ce type
@@ -1321,7 +1326,7 @@ pour les **appareils pilotés** (dès que leur puissance a été apprise) et, de
   l'appariement avait prise d'abord (une production d'eau chaude ; add-on 0.49.0), et laissent
   tranquilles les appareils vus seuls : une signature que vous avez nommée ou validée, ou vue
   trois fois en dehors de ses blocs. Sa puissance suit la météo et l'eau chaude, elle peut donc
-  avoir plusieurs signatures `var-…` : depuis l'add-on 0.51.0, celles que vous avez nommées
+  avoir plusieurs signatures `var-…` : depuis l'add-on 0.52.0, celles que vous avez nommées
   pour elle couvrent une seule plage de puissance, tout bloc dans cette plage est le sien sans
   nouvelle signature à examiner, et une nouvelle signature `var-…` voisine de cette plage lui
   est proposée dans la revue (« Probablement un autre niveau de puissance de Pompe à

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.51.0
+## 0.52.0
 
 - A named variable appliance is one **range** of power, not several centres
   (#181). A heat pump's high level follows the weather and the hot water, so
@@ -34,6 +34,22 @@
 - Nothing changes while no variable signature is named: the reports and the
   reference benchmark are identical with `variable_blocks`, with and without
   `pulse_trains`.
+
+## 0.51.0
+
+- Multi-phase cycles: a use the steps paired wrongly over a cycle's heating
+  is no longer taken out of it (#182). On a busy morning the steps may pair
+  the switch-on of a use with a switch-off of the same size an hour later
+  that was not its own: the "use" then runs across whatever happened in
+  between. When that was the last heating of a dishwasher's run, 770 W were
+  taken out of it, the heating read 1.3 kW instead of 2 kW, and the run did
+  not count for its programme. Such a use is told from the curve (in a
+  whole minute of its span the load holds less than half its power), and
+  while a heating of the cycle runs it claims at most what the load holds
+  besides the heating and the other uses. A use that does run during the
+  heating is on the curve above it and is taken out whole, as before.
+  Engine only: the day's uses, their energy and the report are unchanged
+  but for the candidate cycles and the cycles recognised.
 
 ## 0.50.0
 

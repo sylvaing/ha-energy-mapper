@@ -383,7 +383,7 @@ moves. Since add-on 0.49.0:
   validate what is not the heat pump, and it stays out of it from the next
   analysis.
 
-**One appliance, one range of power** (add-on 0.51.0+). A heat pump's high
+**One appliance, one range of power** (add-on 0.52.0+). A heat pump's high
 level follows the weather and the hot water (0.4 to 3 kW on one
 installation), so its blocks make several `var-…` signatures. Once they are
 named for one appliance:
@@ -736,6 +736,11 @@ lights and television), and one whose "low activity" is at the heating
 power or whose heating phase lasts more than 2 h 30 (an undeclared water
 heater the steps did not pair whole). In the registry the programmes that
 already recur take their cycles inside the other candidates first.
+Since add-on 0.51.0 a use that is not on the curve all along (in a whole
+minute of its span the load holds less than half its power: the steps
+paired its switch-on with a switch-off that was not its own) claims, while
+a heating of a candidate runs, at most what the load holds besides that
+heating; it was taken out of the heating whole, which then read too low.
 
 The registry also remembers the **switched loads** (power and polarity
 learned on the days with transitions, with the same decay; a day without
@@ -786,7 +791,7 @@ announces itself to Home Assistant through Supervisor discovery.
 | `PUT /api/settings` | Replaces the settings (JSON object, below): `{"settings": {...}}` as stored, or 400 `invalid_settings` |
 | `GET /api/appliances` | The user's appliances: `{"appliances": [...], "estimate_marks": [...]}` (below) |
 | `PUT /api/appliances` | Replaces them: `{"appliances": [...], "estimate_marks"?: [...]}` as stored, or 400 `invalid_appliances` |
-| `GET /api/review` | The signatures to review, waiting and ignored, with their entity suggestions (below) and, for a `var-…` signature that is probably another power level of a variable appliance already named (0.51.0+), `part_of` |
+| `GET /api/review` | The signatures to review, waiting and ignored, with their entity suggestions (below) and, for a `var-…` signature that is probably another power level of a variable appliance already named (0.52.0+), `part_of` |
 | `POST /api/review` | `{"id", "action": "validate", "wait", "ignore", "restore" or "reopen" (0.29.0+), "appliance"?}`: records a decision: `{"signature": {...}}` with its `review_state`; 404 `not_found`, 400 `invalid_review` |
 | `POST /api/signatures` | `{"kind": "steady" or "cycling", "band": "short", "medium" or "long", "power_w", "label"}`: the signature of an appliance not seen yet: `{"signature": {...}, "created": true}`; an existing unnamed signature at that power is returned as is (`created: false`); 409 `conflict` when it already belongs to another appliance |
 | `GET /api/teaching` | The learning status of the appliances taught by a sensor (see [Learning from a measured device](#learning-from-a-measured-device)) |
