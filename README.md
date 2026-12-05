@@ -728,7 +728,8 @@ on/off states come with real-time detection
   off by default), a block that only shows as unexplained energy (a heat pump's ramp, its
   modulation, its end in stages) becomes one use, a stop of up to 5 minutes (a defrost)
   included since add-on 0.38.0, and a block running at midnight counted once, on the day it
-  started, since add-on 0.46.0; a low stage close to the house's own load ends the block, two
+  started, since add-on 0.46.0; a low stage close to the house's own load ends the block (only an entity telling when the
+  appliance runs follows it: declare it *variable*, see *Appliances in Home Assistant*), two
   variable appliances running at once are one block, an unpaired steady load of a quarter of an hour or more becomes a block too, and
   the live view does not show them.
 - The **meter rate** sets the shortest visible use: an appliance must last at least two meter

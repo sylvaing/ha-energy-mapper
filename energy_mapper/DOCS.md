@@ -414,7 +414,14 @@ own: nothing of its modulation is paired nor proposed for review. Another
 appliance used during one of its runs is counted in it.
 
 Limits: until it is named, the steps a heat pump's modulation makes can
-still be paired into short uses next to its block (not counted twice); two variable appliances
+still be paired into short uses next to its block (not counted twice), and a
+run the pairing took first (a hot-water run with its backup heater) stays
+in pieces; a low stage close to the house's own load (a heat pump idling at
+280 W while the fridge stops) ends the block, and only an entity telling
+when the appliance runs follows it (*Declared with an entity*, above: on a
+contributor's heat pump, with a state taken from its sub-meter, 95 % of
+the energy it measures instead of 84 % once
+named and 76 % before); two variable appliances
 at once are one block; an unpaired steady load of a quarter of an hour or
 more is a block too (on a house without a variable appliance, the blocks
 are cooking sessions and the like: ignore their signatures in the review);

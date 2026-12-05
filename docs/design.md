@@ -3265,20 +3265,52 @@ condition one evening was a block of 4 h 30 (two blocks of 0.6 kWh became one of
 
 **What was tried and left out** (same data), so that it is not tried again blind:
 
-- **The low stage.** This heat pump idles at about 280 W, under the step threshold. Seen
-  from the house, that is 120 to 240 W above the level before: around the half threshold
-  that keeps a block alive, so a block ends there. Keeping the block while what is left
-  stays a quarter of the threshold above the level (a margin "from the noise") follows the
-  low stage, and as well every evening whose own load is above the afternoon's: on the
-  reference installation the blocks went from 11.9 to 20.8 kWh, with blocks of five hours
-  that are an evening and no appliance. Nothing in the house curve tells the two apart: a
-  low stage and an evening's base are both flat to a few watts (median absolute deviation
-  of 1 to 18 W for the former, 1 to 25 W for nearly all of the latter). Restricted to a named appliance,
-  or to a low stage the block comes back from by the whole threshold, the blocks grew by 1.4
-  to 3.4 kWh for each kWh of heat pump gained, mostly by joining two runs across a pause and
-  keeping the first one's level through the evening. The low stage is
-  not followed; what would tell it is the appliance's own state (a declared variable load,
-  § 4.3) or its low level learned from clean nights.
+- **The low stage.** This heat pump idles at about 280 W, under the step threshold, for 5
+  to 100 minutes at a time (6.3 kWh of the 57.4). Most of it is followed already: on a quiet
+  house it is 245 to 330 W above the level before, over the half threshold that keeps a block
+  alive, and 4 kWh of it are inside the blocks. About 2.1 kWh are not: half of them under a
+  long use the pairing made of the step down from the high stage (below, the whole runs), the
+  other half where the low stage is only 110 to 150 W above the level before, because the
+  house's own load fell by a fridge's worth while the heat pump ran (300 W before the run,
+  155 W of house under the low stage later in the same run), or because the block started from a
+  level that already held the low stage. What was tried:
+  - *Keeping the block at a lower level* (`hold_share`). At a quarter of the threshold (a
+    margin "from the noise") the block follows the low stage, and as well every evening whose
+    own load is above the afternoon's: on the reference installation the blocks went from
+    11.9 to 20.8 kWh, with blocks of five hours that are an evening and no appliance. Nothing
+    in the house curve tells the two apart: a low stage and an evening's base are both flat to
+    a few watts (median absolute deviation of 1 to 18 W for the former, 1 to 25 W for nearly
+    all of the latter). Restricted to a named appliance, or to a low stage the block comes back
+    from by the whole threshold, the blocks grew by 1.4 to 3.4 kWh for each kWh of heat pump
+    gained, mostly by joining two runs across a pause and keeping the first one's level
+    through the evening.
+  - *How low, exactly* (add-on 0.52.0, the `var-` signatures named; confirmed / blocks'
+    energy): 150 W, the rule, 48.1 / 61.8 kWh; 144 W, 48.2 / 61.9; from 142 down to 120 W,
+    49.2 / 63.2 to 63.5 (one more run found, nothing more outside the heat pump's runs); 114 W,
+    44.9 / 57.1; 75 W, 44.7 / 57.0 (38 blocks instead of 45: they join, and the joined one
+    keeps the first one's level). So everything there is
+    to gain, 1.1 kWh (2 % of the heat pump), lies in a window of 22 W, 3 kWh are lost just
+    under it, and on the reference installation the blocks grow as soon as the level goes
+    down (14.6 kWh at 150 W, 15.1 at 135 W, 16.5 at 120 W, 18.9 at 75 W).
+  - *A low level learned from the appliance's own blocks.* It can be learned: a stretch of 10
+    minutes or more flat within 25 W, under 1.2 x the threshold, is found in 28 of this heat
+    pump's 66 blocks, around 285 W (the sub-meter reads 270 to 320 W under most of them); on the reference
+    installation in 4 blocks of 26 (an evening's base at 196 and 268 W), which a count over
+    several days tells from an appliance's stage. But it gives nothing to decide with: the
+    missed stretches are not at that level above the block's level (110 to 150 W, not 285),
+    so the learned level can only lower the level a block is kept at, and "half the lowest
+    stage" is 142 W, inside the window above by 2 W: a level learned 3 % higher gains nothing
+    and one 20 % lower loses 3 kWh. Nor does the low stage end in a way to look for: none of
+    the missed ones ends with a drop of its size back to the level (the heat pump ramps up
+    again over a quarter of an hour, or another load is on top by then).
+  - *The appliance's own state* is what tells, and it exists (§ 4.3, a switched load declared
+    `variable`, #16): with a state made from the outdoor unit's sub-meter (on above 150 W,
+    stops under 5 minutes merged) and no `variable_blocks`, the load is measured at 67.4 kWh,
+    54.5 of the 57.4 kWh confirmed minute by minute (95 %, the low stage included); the 12.9
+    kWh above are the other appliances used during its runs, which are counted in it (the
+    rule of a variable load).
+
+  The low stage is not followed on the curve alone.
 - **A lower mean** to keep a block (¾ of the threshold): one more run found of 41, three
   more blocks on the reference installation.
 - **A named appliance claiming before the pairing**: left out in add-on 0.38.0 (what a named
@@ -3290,6 +3322,23 @@ condition one evening was a block of 4 h 30 (two blocks of 0.6 kWh became one of
   that outlasts the low stage, 1.5 kWh on 27/11; a 1.5 kW load of 21 minutes at 22:17 each
   day, just before the night's run). Their signatures (`long-600w`…) can be named for the
   appliance by hand.
+  A resistive load is flat and a heat pump modulates, but that does not tell them either:
+  of the 12 uses of a quarter of an hour or more left paired in these six days, the heaters
+  alone are flat (the 5-minute medians of the curve under them stay within 0 to 0.4 x their
+  power; 0.7 to 7 x under the heat pump's), and the two that are a low stage with the
+  evening's load on top are not (1.3 to 1.5 x): taken back, 1.8 kWh for 0.4 of heat pump.
+- **Claiming first without a name** (every block of `variable_blocks` claims as a named one
+  does, the appliances of their own counted against every `var-` signature). On the
+  installation of #133 it gives what naming gives (43.7 / 53.5 kWh → 48.1 / 61.3; with
+  `pulse_trains` 44.8 / 52.9 → 48.4 / 58.2: the hot-water run of 29/11 is one block of
+  5.9 kWh). On the reference installation, where the blocks are cooking sessions, they take
+  uses of real appliances: the benchmark with `--variable` finds four of a hidden pump's
+  eight uses through the registry instead of six, with the adaptive threshold three of a
+  hidden plug's five instead of five and thirteen of another pump's fifteen instead of
+  fourteen, and the signatures go from 15 % to
+  12 % of the house. The claim stays with the name, which is the user saying that the blocks
+  are an appliance: named when the review proposes it (5 uses on 3 days), the same replay
+  gives 48.1 / 61.3 kWh and the hot-water run is whole.
 
 ### 4.18 Pulse trains (`pulses.py`, #134)
 
