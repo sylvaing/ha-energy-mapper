@@ -1264,9 +1264,11 @@ sub-meter over the stored days. They are the same load when:
 - **they are the same size**: a day of the sub-meter and a day of the
   signature use the same energy within a factor 2 (medians), and the
   sub-meter's power while it runs (the level at which it uses half of its
-  energy, standby apart, from the per-minute detail of the last full
-  reports) is the signature's within 30 %. When no full report has that
-  detail any more, the energies must be within a factor 1.5.
+  energy, standby apart) is the signature's within 30 %. That power is
+  kept in the day summaries (`submeters[].running_w`, add-on 0.44.0+), for
+  the days summarised before it is read from the per-minute detail of their
+  full report while it is kept. Without either, the energies must be within
+  a factor 1.5.
 
 The days a sub-meter measured only in part are left out: each report lists
 its sub-meters with the share of the day they had a reading
@@ -1283,7 +1285,9 @@ measures), also once the days it was found on are forgotten. It is removed
 at once when the integration declares an appliance with both the signature
 and the sub-meter as sources (merged: the sub-meter counts the appliance,
 the signature the days without it), and never given to an ignored
-signature.
+signature. The integration (0.35.0+) also raises one notice per such
+appliance in **Settings → Repairs**, linking to the *Appliances* tab; it goes
+away once the appliance is merged or deleted, or the mark removed.
 
 What it changes: the signature is not proposed in the review while the
 sub-meter measures (`review_state` `measured`), and is proposed again, with
@@ -1293,8 +1297,10 @@ appliance out of the Energy dashboard. The analysis itself does not read it.
 
 Limits: an appliance that shares its power with another one still in the
 curve (two kettles, one on a plug) keeps being "found" on the measured days
-and is not marked; a sub-meter that switches more than 288 times a day has
-no usable power detail; nothing is detected before three measured days.
+and is not marked; nothing is detected before three measured days. Before
+add-on 0.44.0 a sub-meter that switched more than 288 times a day had no
+usable power detail; its compact profile is computed from the full
+per-minute power.
 
 ### Entity suggestions
 

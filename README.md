@@ -627,6 +627,13 @@ measured by Freezer plug (since 5 March)*, with two actions instead of *Add* and
 - **Delete this duplicate**: the plug is enough. The signature is ignored and the appliance
   removed with its history; the days the plug is missing are then not estimated.
 
+**Settings → Repairs** also tells you, one notice per such appliance, with a link to the
+*Appliances* tab (integration 0.35.0+,
+[#162](https://github.com/sylvaing/ha-energy-mapper/issues/162)); the notice goes away once
+you merged or deleted it, or when the add-on no longer sees the plug as measuring it. The
+plug's power while it runs is kept in the day summaries (add-on 0.44.0+), so the detection
+also works on days whose full report is no longer kept.
+
 Such a signature is not proposed in *To review* either while the plug measures; if the plug
 stops reporting it is proposed again, with a note saying since when.
 
@@ -1477,6 +1484,13 @@ avec deux actions à la place d'*Ajouter* et de *Remplacer* :
   sont conservés ;
 - **Supprimer ce doublon** : la prise suffit. La signature est ignorée et l'appareil retiré
   avec son historique ; les jours où la prise manque ne sont alors pas estimés.
+
+**Paramètres → Réparations** vous le signale aussi, un avis par appareil concerné, avec un
+lien vers l'onglet *Appareils* (intégration 0.35.0+,
+[#162](https://github.com/sylvaing/ha-energy-mapper/issues/162)) ; l'avis disparaît une fois
+l'appareil fusionné ou supprimé, ou quand l'add-on ne voit plus la prise le mesurer. La
+puissance de la prise en marche est gardée dans les résumés des jours (add-on 0.44.0+) : la
+détection marche aussi sur les jours dont le rapport complet n'est plus conservé.
 
 Une telle signature n'est pas non plus proposée dans *À examiner* tant que la prise mesure ;
 si la prise ne répond plus, elle est proposée à nouveau, avec une note qui dit depuis quand.

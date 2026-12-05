@@ -322,6 +322,10 @@
       "title": "Energy Mapper: signatures to review",
       "description": "Energy Mapper found recurring signatures that may be appliances (to review: {count}). Open the [Energy Mapper panel]({url}) to name them, wait for more data or ignore them. This notice can be turned off in the options of the integration."
     },
+    "measured_duplicate": {
+      "title": "Energy Mapper: {name} is measured by {sensor}",
+      "description": "The appliance {name} was found in the house curve while {sensor} was not measuring. Now that {sensor} measures it, the two count the same appliance: {name} is kept out of the Energy dashboard so that it is not counted twice. Open the [Appliances tab]({url}) of the Energy Mapper panel to merge {name} with {sensor} (one appliance, its history kept) or to delete it. This notice goes away once it is done."
+    },
     "takeover_removed": {
       "title": "Energy Mapper: restore {device} in the Energy dashboard?",
       "fix_flow": {

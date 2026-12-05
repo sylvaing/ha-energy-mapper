@@ -24,9 +24,11 @@ sub-meter describe the same load when:
 2. **they are the same size**: the energy of a day of the signature (on the
    days without the sub-meter) and of the sub-meter (on the days it
    measured) are within a factor 2, and the sub-meter's power while it runs
-   (:func:`profile`, from the per-minute detail the full reports keep) is
-   the signature's within ``power_tol``. Without that detail (reports
-   pruned, or made before it existed) the energies must be closer.
+   is the signature's within ``power_tol``. That power is the ``running_w``
+   of the sub-meter's compact profile in the day summaries (add-on 0.44.0,
+   #162), kept as long as the summaries; for the days summarised before, it
+   is taken from the per-minute detail of their full report (:func:`profile`,
+   kept 7 days). Without either the energies must be closer.
 
 The days on which the sub-meter measured a part of the day only are left
 out (its ``coverage``, in the report's ``config.submeters`` since add-on
@@ -53,15 +55,14 @@ from __future__ import annotations
 import math
 import statistics
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from nilm_core.registry import Matcher, annotate_report, is_ignored
+from nilm_core.report import running_power
 
 MEASURED, UNAVAILABLE = "measured", "unavailable"
 # how much of a day a sub-meter measured
 FULL, PARTIAL, NONE = "full", "partial", "none"
-# under this share of its highest power a device is on standby (profile)
-STANDBY_SHARE = 0.1
 
 
 @dataclass(frozen=True)
@@ -78,7 +79,7 @@ class DuplicateConfig:
     blind_energy_ratio: float = 1.5  # the same, when the sub-meter's power is not known
     full_coverage: float = 0.9  # the sub-meter measured the day from this share
     no_coverage: float = 0.1  # ... and did not under this one
-    profile_days: int = 7  # full reports read for the power of a sub-meter, at most
+    profile_days: int = 7  # days whose power of a sub-meter is read, at most
 
 
 @dataclass
@@ -89,6 +90,8 @@ class _Meter:
     name: str
     presence: dict[str, str]  # day -> FULL | PARTIAL (missing: NONE)
     energy_kwh: dict[str, float]  # day -> its energy
+    # day -> its power while it runs (the compact profile of the summary, #162)
+    running_w: dict[str, float] = field(default_factory=dict)
 
     def on(self, day: str) -> str:
         return self.presence.get(day, NONE)
@@ -129,6 +132,9 @@ def meters(summaries: Mapping[str, Mapping], config: DuplicateConfig | None = No
                 continue
             m = meter(entity, item.get("name"))
             m.energy_kwh[day] = float(item.get("energy_kwh") or 0.0)
+            running = item.get("running_w")
+            if isinstance(running, (int, float)) and not isinstance(running, bool) and running > 0:
+                m.running_w[day] = float(running)
             if not isinstance(listed, list):
                 m.presence[day] = FULL
         if isinstance(listed, list):
@@ -179,8 +185,10 @@ def profile(power: list, buckets: int) -> float | None:
     per-minute power (a report's ``submeters[].power``: ``[[bucket, W]]``,
     each value holding until the next entry, over ``buckets`` buckets): the
     power at which it uses half of its energy, its standby apart (what it
-    draws under a tenth of its highest power). A short peak does not count
-    (it uses little); None for a device that drew nothing."""
+    draws under a tenth of its highest power; ``running_power``, the rule
+    of the summaries' compact profile). A short peak does not count (it uses
+    little); None for a device that drew nothing. For the reports made
+    before the compact profile (add-on 0.44.0, #162)."""
     levels: list[tuple[float, float]] = []  # (W, energy)
     try:
         rows = [(int(k), float(w)) for k, w in power]
@@ -190,29 +198,23 @@ def profile(power: list, buckets: int) -> float | None:
         until = rows[i + 1][0] if i + 1 < len(rows) else buckets
         if w > 0 and until > k:
             levels.append((w, w * (until - k)))
-    if not levels:
-        return None
-    floor = STANDBY_SHARE * max(w for w, _ in levels)
-    levels = sorted(x for x in levels if x[0] >= floor)
-    total = sum(e for _, e in levels)
-    acc = 0.0
-    for w, e in levels:
-        acc += e
-        if acc >= total / 2:
-            return w
-    return levels[-1][0]
+    return running_power(levels)
 
 
 def _meter_power(
     meter: _Meter, days: list[str], load_report: Callable[[str], Mapping | None], config: DuplicateConfig
 ) -> float | None:
     """The sub-meter's power while it runs: the median over its most recent
-    measured days that still have their full report."""
+    measured days, from the compact profile of their summary (#162), else
+    from their full report while it is kept."""
     values: list[float] = []
     for day in sorted(days, reverse=True):
         if len(values) >= config.profile_days:
             break
         if not meter.energy_kwh.get(day):
+            continue
+        if day in meter.running_w:
+            values.append(meter.running_w[day])
             continue
         report = load_report(day)
         if not report:

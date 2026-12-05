@@ -989,6 +989,13 @@ the long-lived identity is the registry id (below). A burst series (§ 4.5) is `
   that still has more (it switches every minute) gets its 5-minute means. The energy is
   integrated from the full per-minute means, never from the changes. The curve rows are not
   changed: `submetered` and `estimated` stay the sums, which is what an older panel reads.
+  Each device also has a **compact profile** (add-on 0.44.0+, #162, `submeter_profile`),
+  computed from the full per-minute means too, so a device that switches every minute keeps
+  it exact: `running_w`, its power while it runs (`running_power`: the level at which it
+  uses half of its energy among its per-minute powers above a tenth of the day's highest;
+  null when it drew nothing), and `on_s`, the time it spent above that tenth. Unlike
+  `power`, the day summaries keep it, so what needs a sub-meter's power (the duplicates of
+  a real measurement, § 8.12) does not depend on the 7 days of full reports.
 - **Totals** (`energy_kwh`) are integrated from the curve.
 - **Peaks**: episodes where the house load is above 80 % of the day's maximum (samples less
   than 2 minutes apart merge into one episode), the top 5 by maximum. For each, what was running
@@ -3050,7 +3057,7 @@ powers that do not compress, is 37 KB a day (3.3 MB over 90 days). A summary kee
 | `max_house_w`, `peak_threshold_w` | Highest house power of the day and the notable threshold |
 | `curve` | Per-minute rows `{t, house, grid, pv, submetered, estimated, base, known: {name: W}, signatures: {daily id: W}, other}` |
 | `curve_step_s` | Width of a bucket of the curve, s (add-on 0.28.0+; 60) |
-| `submeters` | The measured and estimated devices one by one (add-on 0.28.0+, § 4.7): `[{entity_id, name, estimated, energy_kwh, power: [[bucket, W]]}]`, in the order of the configuration, without those that drew nothing; `power` are the changes of the per-minute power, the bucket counted from `start` in `curve_step_s`; a summary has no `power`. `energy_kwh.submetered` and `.estimated` stay their sums |
+| `submeters` | The measured and estimated devices one by one (add-on 0.28.0+, § 4.7): `[{entity_id, name, estimated, energy_kwh, power: [[bucket, W]], running_w, on_s}]`, in the order of the configuration, without those that drew nothing; `power` are the changes of the per-minute power, the bucket counted from `start` in `curve_step_s`; a summary has no `power` but keeps `running_w` (power while it runs, null when it drew nothing) and `on_s` (time above standby), the compact profile of add-on 0.44.0+ (§ 4.7, #162). `energy_kwh.submetered` and `.estimated` stay their sums |
 | `peaks` | `{start, end, max_ts, house_w, grid_w, pv_w, parts: [{kind: submetered\|estimated\|known\|signature, name, power_w, scaled_from_w?, since?, registry_id?, devices?}], unexplained_w, notable}`; a `submetered` or `estimated` part has `devices` (add-on 0.28.0+): `[{entity_id, name, power_w}]`, its devices drawing 5 % of it or more, the 5 largest; the parts are capped like the curve (#107: sub-meters as measured, then known loads, then signatures, scaled to what is left; `scaled_from_w` the power before; a part with nothing left is not listed), so `unexplained_w` ≥ 0 |
 | `known_loads` | Switched loads: `{name, entity_id, power_w, transitions, matched, on_states, inverted, on_s}`; an operation-state load (add-on 0.14.0+) adds `mode: "run"` and `runs`, a variable load (add-on 0.26.0+, § 4.3) `mode: "variable"` and `runs` |
 | `activations` | `{start, end, power_w, cycling, duty, on_s, period_s, signature, registry_id}`; a burst series (add-on 0.16.0+, § 4.5) is `cycling` and adds `blocks` (`[[start, end]]`: when it was on, bursts less than 2 minutes apart as one); a recognised multi-phase cycle (add-on 0.10.0+) adds `multiphase: true` and `phases`, its `power_w` is its mean power and its `signature` the registry id of its template; a block of variable power (add-on 0.25.0+, § 4.17) adds `variable: true`, `level_w` and `max_w`, its `power_w` is its high level and `duty` its mean over it; a long small use of a known signature (add-on 0.19.0+, § 4.14) adds `small: true`, `how`, `on`, `off` A long small use found by the template of a taught appliance (add-on 0.22.0+, § 4.16) also has `taught`, the registry id of that signature. |
@@ -4724,11 +4731,15 @@ sub-meters each signature's own appliance declares.
    appliance used twice a week proves nothing.
 4. *Size*: the median energy of a day of the sub-meter (measured days, from the summaries)
    over that of the signature (days without the sub-meter) within `energy_ratio` (2); the
-   sub-meter's power while it runs (`profile`: the level at which it uses half of its energy
-   among its per-minute levels above a tenth of the highest, from `submeters[].power` of at
-   most 7 recent full reports, their median) within `power_tol` (30 %) of the signature's
-   `power_w`. Without that detail, the energies within `blind_energy_ratio` (1.5). The full
-   reports are read only for the pairs that alternate.
+   sub-meter's power while it runs (the level at which it uses half of its energy among its
+   per-minute levels above a tenth of the highest; the median over at most 7 recent measured
+   days) within `power_tol` (30 %) of the signature's `power_w`. A day's value is the
+   `running_w` of its summary (the compact profile of add-on 0.44.0+, #162, kept as long as
+   the summaries, exact for a device that switches every minute); for a day summarised
+   before, `profile` computes it with the same rule (`running_power`) from
+   `submeters[].power` of its full report, while it is kept (7 days). Without either, the
+   energies within `blind_energy_ratio` (1.5). The full reports are read only for the pairs
+   that alternate, and only for the days without a profile.
 5. Of several sub-meters, the nearest in power. A pair found the night before is kept while
    the signature stays away from the days the sub-meter measures and the sub-meter is still
    in the stored days (the days the signature was found on are pruned after ~200 days, the
@@ -4783,7 +4794,19 @@ of the appliance that has the sensor as a sub-meter source, if any. Kept in `.st
   imported again without it. The days the sensor is missing are then not estimated: the
   confirmation says so.
 
-No Repairs issue is raised (optional in the ticket, not by default).
+**Repairs** (#162, integration 0.35.0+; `coordinator._async_update_duplicate_issues`). One
+non-fixable warning per duplicate appliance, `measured_duplicate_<key>` (translation key
+`measured_duplicate`, placeholders `name`, `sensor`, `url`), whose description and *learn
+more* link open the *Appliances* tab (`PANEL_APPLIANCES_PATH`, `/energy-mapper?tab=appliances`)
+where Merge and Delete are. The set of issues is made equal to `duplicates` (created or
+updated for each, the other `measured_duplicate_*` issues deleted) whenever it changes: at
+each synchronisation, after *Merge* and *Delete*, and at load from `.storage`. So an issue
+goes away when the appliance is merged or deleted, when the add-on removes the mark (the
+signature found again on the measured days, the two merged by hand), and with the config
+entry; it follows a rename. Both states (`measured`, `unavailable`) raise it: the appliance
+is a duplicate either way, kept out of the Energy dashboard. Not persistent: rebuilt at
+start from the stored duplicates. A single issue per appliance rather than one for all,
+because each has its own sensor and resolution.
 
 **Panel** (`frontend/src/measured.ts`, `card-actions.ts`, unit tested). The card of such an
 appliance has a line for every user, "Now measured by <sensor> (since <day>): nothing left
