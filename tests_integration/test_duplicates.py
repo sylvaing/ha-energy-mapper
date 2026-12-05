@@ -9,6 +9,7 @@ from typing import Any
 
 from homeassistant.components.energy.data import async_get_manager
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant_custom_component.typing import WebSocketGenerator
@@ -20,11 +21,13 @@ from custom_components.energy_mapper.appliances import (
     Appliance,
     Source,
 )
+from custom_components.energy_mapper.const import DOMAIN, PANEL_APPLIANCES_PATH
+from custom_components.energy_mapper.coordinator import ISSUE_DUPLICATE_PREFIX
 from custom_components.energy_mapper.duplicates import duplicates
 from custom_components.energy_mapper.takeover import BLOCKED_DUPLICATE, BLOCKED_MEASURED
 
 from .conftest import URL
-from .test_appliances import pushed, subentries, two_days
+from .test_appliances import pushed, reconfigure, subentries, two_days
 from .test_review import decisions
 from .test_statistics import KETTLE, device, mock_addon, our_ids, refresh, rows, settle, setup
 
@@ -80,6 +83,15 @@ async def start(hass: HomeAssistant, mock: AiohttpClientMocker, entry: MockConfi
     addon(mock)
 
 
+def _issues(hass: HomeAssistant) -> dict[str, ir.IssueEntry]:
+    """The Repairs issues of the duplicates (#162), by issue id."""
+    return {
+        issue_id: issue
+        for (domain, issue_id), issue in ir.async_get(hass).issues.items()
+        if domain == DOMAIN and issue_id.startswith(ISSUE_DUPLICATE_PREFIX)
+    }
+
+
 async def _call(client, **msg):
     await client.send_json_auto_id(msg)
     return await client.receive_json()
@@ -127,6 +139,14 @@ async def test_duplicate_is_told_and_kept_out_of_the_energy_dashboard(
     await start(hass, aioclient_mock, entry)
     coordinator = entry.runtime_data.coordinator
     assert coordinator.duplicates == {KEY: RECORD}
+    # a Repairs issue names the appliance and the plug, and links to the Appliances tab (#162)
+    issue = _issues(hass)[ISSUE_DUPLICATE_PREFIX + KEY]
+    assert set(_issues(hass)) == {ISSUE_DUPLICATE_PREFIX + KEY}
+    assert issue.translation_key == "measured_duplicate"
+    placeholders = {"name": "Kettle", "sensor": "Kettle plug", "url": PANEL_APPLIANCES_PATH}
+    assert issue.translation_placeholders == placeholders
+    assert issue.learn_more_url == PANEL_APPLIANCES_PATH
+    assert issue.is_fixable is False and issue.severity == ir.IssueSeverity.WARNING
     client = await hass_ws_client(hass)
     listed = await _appliances(client)
     assert listed[KEY]["measured_by"] == RECORD
@@ -159,13 +179,16 @@ async def test_duplicate_is_told_and_kept_out_of_the_energy_dashboard(
     # kept across a restart, before the first synchronisation
     await coordinator._async_save()
     coordinator.duplicates = {}
+    ir.async_delete_issue(hass, DOMAIN, ISSUE_DUPLICATE_PREFIX + KEY)  # not persistent
     await coordinator.async_load()
     assert coordinator.duplicates == {KEY: RECORD}
+    assert set(_issues(hass)) == {ISSUE_DUPLICATE_PREFIX + KEY}
 
     # the add-on no longer says so (the signature is found again with the plug): gone
     addon(aioclient_mock, reg(measured=False))
     await refresh(hass, entry)
     assert coordinator.duplicates == {}
+    assert _issues(hass) == {}
     assert (await _tracking(client))[KEY]["blocked"] is None
 
 
@@ -195,8 +218,10 @@ async def test_merge_makes_the_plug_a_source(
     # no longer a duplicate, whatever the add-on still says until its next night
     coordinator = entry.runtime_data.coordinator
     assert coordinator.duplicates == {}
+    assert _issues(hass) == {}
     await refresh(hass, entry)
     assert coordinator.duplicates == {}
+    assert _issues(hass) == {}
     assert (await _appliances(client))[KEY]["measured_by"] is None
     # measured by a sensor of its own: nothing for the Energy dashboard (#140)
     assert (await _tracking(client))[KEY]["blocked"] == BLOCKED_MEASURED
@@ -240,6 +265,7 @@ async def test_merge_joins_the_appliance_that_has_the_plug(
     assert [(t, v) for t, v, _ in await rows(hass, plug.statistic_id)] == [(t, v) for t, v, _ in history]
     assert KETTLE not in await our_ids(hass)
     assert coordinator.duplicates == {}
+    assert _issues(hass) == {}
     assert (await _tracking(client))[PLUG_KEY]["blocked"] == BLOCKED_MEASURED
 
 
@@ -264,6 +290,7 @@ async def test_delete_ignores_the_signature_and_removes_the_appliance(
     coordinator = entry.runtime_data.coordinator
     assert coordinator.duplicates == {}
     assert coordinator.parked == {}
+    assert _issues(hass) == {}
     # the ignored signature does not come back as an appliance
     ignored = reg(named=False)
     ignored["signatures"][0].update(label=None, review={"state": "ignored", "at": 1.0})
@@ -314,3 +341,28 @@ async def test_delete_changes_nothing_when_the_add_on_refuses(
     assert not answer["success"]
     assert set(subentries(entry)) == {HEATER_KEY, KEY}
     assert entry.runtime_data.coordinator.duplicates == {KEY: RECORD}
+    assert set(_issues(hass)) == {ISSUE_DUPLICATE_PREFIX + KEY}
+
+
+async def test_duplicate_issue_follows_the_name_and_the_state(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entry: MockConfigEntry,
+) -> None:
+    """The Repairs issue (#162) follows a rename and the plug stopping (the
+    appliance is still a duplicate); it goes with the config entry."""
+    await start(hass, aioclient_mock, entry)
+    result = await reconfigure(hass, entry, KEY, "rename", {"name": "Kettle (kitchen)"})
+    assert result["reason"] == "reconfigure_successful"
+    await settle(hass)
+    gone = reg()
+    gone["signatures"][0]["measured_by"].update(state="unavailable", since="2027-03-08")
+    addon(aioclient_mock, gone)
+    await refresh(hass, entry)
+    issue = _issues(hass)[ISSUE_DUPLICATE_PREFIX + KEY]
+    assert issue.translation_placeholders["name"] == "Kettle (kitchen)"
+    assert issue.translation_placeholders["sensor"] == "Kettle plug"
+
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _issues(hass) == {}
