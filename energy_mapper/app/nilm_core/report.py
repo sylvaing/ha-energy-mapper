@@ -330,6 +330,9 @@ class _Stepwise(NamedTuple):
     every: list
     candidates: list
     paired: list  # the validated pairs, before the bursts and the cycles take theirs
+    # the curve going on after the day, the uses only it has there and its
+    # switched loads (#163); None without the hours after the day
+    beyond: tuple | None = None
 
 
 def same_pairs(kept: list[Activation], steps: list[Step]) -> list[Activation]:
@@ -612,7 +615,8 @@ def settle_known(
 
 def split_histories(histories: dict[str, list[tuple[float, str]]], end: float) -> tuple[dict, dict]:
     """``histories`` up to ``end`` (what a day's analysis reads) and after it
-    (``ahead``, read for the cycles only, #131)."""
+    (``ahead``, read for the cycles, #131, and the blocks of variable power,
+    #163, only)."""
     upto = {e: [x for x in rows if x[0] <= end] for e, rows in histories.items()}
     ahead = {e: [x for x in rows if x[0] > end] for e, rows in histories.items()}
     return upto, ahead
@@ -736,8 +740,9 @@ def analyze(
 
     ``ahead``: the same entities after ``end`` (:func:`split_histories`), for
     ``config.cycles.lookahead_s``. It is read for the multi-phase cycles
-    only (#131): a cycle that starts before ``end`` is found whole, and
-    everything else is analysed as without it."""
+    (#131) and for the blocks of variable power (#163) only: a cycle or a
+    block that starts before ``end`` is found whole, and everything else is
+    analysed as without it."""
     local_hour = local_hour or (lambda ts: time.localtime(ts).tm_hour)
     t0 = time.perf_counter()
 
@@ -794,13 +799,21 @@ def analyze(
             view, base_est, every, templates, switched, start, end, config.cycles, carried=True
         )
         every = absorb_cycles(skeletons, every)
+        beyond = None
         if seen is not uses:
+            # what explains the hours after the day for the blocks of variable
+            # power (#163): the uses that end there, a recognised cycle apart
+            mine = {id(a) for a in uses}
+            later = [
+                a for a in every if id(a) not in mine and a.end > end and not getattr(a, "multiphase", False)
+            ]
+            beyond = (view, later, switched)
             every = own_uses(every, uses, seen, config.cycles)
         # a cycle that began the day before is reported by that day (#131)
         candidates = sorted((c for c in [*candidates, *skeletons] if not c.carried), key=lambda c: c.start)
         return _Stepwise(
             points, held, every_step, echoes, window_s, read, read_from, steps, known, base_est, every,
-            candidates, paired,
+            candidates, paired, beyond,
         )  # fmt: skip
 
     result = stepwise()
@@ -839,6 +852,7 @@ def analyze(
         every,
         candidates,
         _,
+        beyond,
     ) = result
     # the uses found during the runs of an operation-state load (#130): its
     # own are in it, the others are taken out of it
@@ -901,9 +915,11 @@ def analyze(
         vcfg = config.variable
 
         def blocks_of(uses: list[Activation], named: list[Activation]) -> list[Activation]:
+            # with the hours after the day, a block running at midnight is
+            # found whole (#163)
             found = find_blocks(
                 points, config.step_threshold_w, explained=[*uses, *known_small, *tracks], known=known,
-                start=start, end=end, config=vcfg, base_w=base_est,
+                start=start, end=end, config=vcfg, base_w=base_est, ahead=beyond,
             )  # fmt: skip
             if config.variable_blocks:
                 return found
@@ -918,9 +934,12 @@ def analyze(
         blocks = blocks_of(every, [])
         # a named variable appliance (#16): the uses its modulation made
         # inside its blocks are its own; measured again without them
-        absorbed = absorb(blocks, every, config.variable_models, vcfg)
+        later = beyond[1] if beyond else []
+        absorbed = absorb(blocks, [*every, *later], config.variable_models, vcfg)
         if absorbed:
             every = [a for a in every if id(a) not in absorbed]
+            if beyond:  # and those it made after midnight
+                beyond = (beyond[0], [a for a in later if id(a) not in absorbed], beyond[2])
             named = [b for b in blocks if of_model(b, config.variable_models, vcfg)]
             blocks = blocks_of(every, named)
             stepped = [a for a in acts if id(a) not in absorbed and a not in known_small]
@@ -1212,6 +1231,9 @@ def _activation(a) -> dict:
         # a block of variable power (#109): power_w is its high level, duty
         # its mean over it; what was left before it, and its highest minute
         out.update({"variable": True, "level_w": round(a.level_w), "max_w": round(a.max_w)})
+        if getattr(a, "carried", False):
+            # it began the day before, which reports it (#163): here, its energy only
+            out["carried"] = True
     return out
 
 

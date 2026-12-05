@@ -682,7 +682,8 @@ on/off states come with real-time detection
 - **Variable loads**: with the experimental *blocks of variable power* option (add-on 0.25.0,
   off by default), a block that only shows as unexplained energy (a heat pump's ramp, its
   modulation, its end in stages) becomes one use, a stop of up to 5 minutes (a defrost)
-  included since add-on 0.38.0; a low stage close to the house's own load ends the block, two
+  included since add-on 0.38.0, and a block running at midnight counted once, on the day it
+  started, since add-on 0.45.0; a low stage close to the house's own load ends the block, two
   variable appliances running at once are one block, an unpaired steady load of a quarter of an hour or more becomes a block too, and
   the live view does not show them.
 - The **meter rate** sets the shortest visible use: an appliance must last at least two meter
@@ -1535,7 +1536,8 @@ La puissance et l'état de marche en direct viendront avec la détection en temp
 - **Charges variables** : avec l'option expérimentale *blocs de puissance variable* (add-on
   0.25.0, désactivée par défaut), un bloc qui n'apparaît que comme énergie inexpliquée (la
   rampe d'une pompe à chaleur, sa modulation, sa fin par paliers) devient un usage, arrêt de
-  5 minutes au plus (un dégivrage) compris depuis l'add-on 0.38.0 ; un palier bas proche de la
+  5 minutes au plus (un dégivrage) compris depuis l'add-on 0.38.0, et un bloc en cours à minuit
+  compté une seule fois, le jour de son départ, depuis l'add-on 0.45.0 ; un palier bas proche de la
   consommation propre de la maison termine le bloc, deux appareils variables en même temps font
   un seul bloc, une charge constante non appariée d'un
   quart d'heure ou plus devient aussi un bloc, et la vue en direct ne les montre pas.

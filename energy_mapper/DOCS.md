@@ -45,7 +45,9 @@ sub-meters are measured.
 Days run from midnight to midnight in the time zone of Home Assistant. The
 analysis of a day reads the 3 hours before it (the appliances already on)
 and, since add-on 0.32.0, the 4 h 20 after it for the multi-phase cycles
-only (a dishwasher started late in the evening): this is why the default
+(a dishwasher started late in the evening) and, since add-on 0.45.0, for
+the blocks of variable power (a heat pump running at midnight), and for
+nothing else: this is why the default
 `analysis_time` is 04:30. A day analysed earlier (the add-on restarted just
 after midnight, an earlier `analysis_time`) is analysed with what is
 recorded, and again at a later pass.
@@ -329,6 +331,13 @@ the analysis with a look at what is left unexplained, minute by minute:
   it again: a heat pump that defrosts, or goes from heating to hot water.
   It is kept when it lasts 15 minutes to 12 hours with a mean of at least
   the threshold above the level.
+- **A block running at midnight** (add-on 0.45.0+) is one use, of the day
+  it started: that day reads it whole in the hours after it (up to 4 h 20,
+  as far as it runs within them). The next day finds it again and gives it
+  the energy of its own hours, without counting a second use (`carried:
+  true` in the report). Before, it was a stub on the first day and a second
+  block on the next. A block that started more than 3 hours before midnight
+  is still only counted up to midnight.
 - **One use**, measured by its energy above the level before it, minute by
   minute; its power is its high level (`power_w`, the 90th percentile) and
   `duty` its mean over it. Blocks of similar power (50 % apart; 30 % before
@@ -495,7 +504,8 @@ Each report is a JSON document with:
   and `period_s`, and `blocks`: `[[start, end]]`, when it was on. A block of
   variable power (add-on 0.25.0+, only with `variable_blocks`) is one
   activation with `variable: true`, `level_w` (what was left before it) and
-  `max_w` (its highest minute); its `power_w` is its high level and `duty`
+  `max_w` (its highest minute), and (add-on 0.45.0+) `carried: true` when it
+  began the day before, whose use it is; its `power_w` is its high level and `duty`
   its mean over it, and its signature is of kind `variable`. A pulse train
   (add-on 0.33.0+, only with `pulse_trains`) is a `cycling` activation
   with `pulses: true`: `power_w` the power of its pulses, `blocks` when it
