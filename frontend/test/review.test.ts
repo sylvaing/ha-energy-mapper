@@ -13,6 +13,7 @@ import {
   nextAfter,
   openingForm,
   partOf,
+  partOfKeys,
   reviewProgress,
   reviewQueue,
   shortcutFor,
@@ -469,6 +470,30 @@ test("a var- signature offered to the variable appliance already named (#181)", 
     assert.ok(t("review_part_of_range", { name: "Heat pump", low: "400 W", high: "2 kW", power: "2.9 kW" }).includes("2.9 kW"));
     assert.ok(t("review_part_of_hint", { name: "Heat pump" }).includes("Heat pump"));
     assert.ok(t("review_part_of_other", { name: "Heat pump" }).includes("Heat pump"));
+  }
+});
+
+test("a long steady signature offered as a whole run of the variable appliance (#190)", () => {
+  const part = { key: "signature:var-800w", name: "Heat pump", via: "run" as const, range_w: [600, 2400] as [number, number] };
+  const offered: ReviewSignature = { ...sig("long-800w", "proposed"), kind: "steady", band: "long", duration_s: 6000, part_of: part };
+  const appliances = [{ key: "signature:var-800w", name: "Heat pump" }];
+  assert.equal(partOf(offered, appliances), part);
+  // the same merge as another power level: validating adds it to the appliance
+  const form = openingForm(offered, appliances);
+  assert.deepEqual(form, { id: "long-800w", mode: "merge", name: "", entity: "", appliance: "signature:var-800w" });
+  assert.deepEqual(validateMessage(offered, "merge", "", "", undefined, form.appliance), {
+    msg: { type: "energy_mapper/merge_signature", signature_id: "long-800w", appliance: "signature:var-800w" },
+  });
+  assert.equal(partOf({ ...offered, review_state: "ignored" }, appliances), undefined);
+  // its own words
+  assert.deepEqual(partOfKeys(part), { title: "review_part_of_run", range: "review_part_of_run_range" });
+  assert.deepEqual(partOfKeys({ via: "variable" }), { title: "review_part_of", range: "review_part_of_range" });
+  for (const lang of ["en", "fr"]) {
+    const t = translator(lang);
+    assert.ok(t("review_part_of_run", { name: "Heat pump" }).includes("Heat pump"));
+    assert.notEqual(t("review_part_of_run", { name: "Heat pump" }), t("review_part_of", { name: "Heat pump" }));
+    const text = t("review_part_of_run_range", { name: "Heat pump", low: "600 W", high: "2.4 kW", power: "800 W", duration: "1 h 40" });
+    for (const part of ["Heat pump", "600 W", "2.4 kW", "800 W", "1 h 40"]) assert.ok(text.includes(part), `${lang}: ${part}`);
   }
 });
 

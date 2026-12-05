@@ -288,10 +288,12 @@ export interface ApplianceRef {
 }
 
 /** The variable appliance, already named, a ``var-`` signature to review is
- * probably another power level of (#181, add-on 0.52.0+). */
+ * probably another power level of (#181, add-on 0.52.0+), or a long steady
+ * signature a whole run of (``run``, #190, add-on 0.54.0+). */
 export interface PartOf extends ApplianceRef {
-  via: "variable";
-  /** the range the appliance's named signatures cover (W) */
+  via: "variable" | "run";
+  /** the range the appliance's named signatures cover (W); for a run, the
+   * powers the appliance was seen at */
   range_w?: [number, number];
 }
 

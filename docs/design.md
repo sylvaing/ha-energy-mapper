@@ -3187,6 +3187,49 @@ nothing after. The signature left immature in the last two rows is the hot-water
 backup heater (2.2 to 3.1 kW, two or three uses); it will be offered to the heat pump when it
 is mature.
 
+**A whole run offered to the appliance** (#190, add-on 0.54.0+; `review.run_offer`,
+`review.seen_ranges`). A heat pump's run is sometimes steady enough for the step pairing to make
+one long use of it (§ "What was tried and left out" below: 30/11 01:09 → 02:35, 600 W), which
+then has a steady signature of its own (`long-600w`) instead of being one of the appliance's
+blocks. Claiming such uses automatically also takes every long use of that power that touches a
+block (a 700 W load of two hours, a 1.5 kW load of 21 minutes each evening), so the review
+offers the signature and the user decides. `offer_parts` gives a signature `part_of: {key,
+name, via: "run", range_w}` when, besides being `proposed` or `waiting` and not a `var-` one
+offered as another level:
+
+1. it is `steady` (not cycling, small, multiphase or cold), and the median of its uses lasts
+   **an hour or more** (`RUN_MIN_S`; a steady signature of the `long` band, whose every use is
+   an hour or more). That is what keeps the short appliances out: a kettle or a toaster lasts
+   minutes, an oven's preheat, a hob or a dishwasher's or washing machine's heating 10 to 40
+   minutes. On the days of #133 (every `var-` signature named), the long steady uses in the
+   heat pump's range lasted 70 minutes to 3 h 40, and the medium ones there were the oven and
+   the hob with the evening's load (`medium-500w`, 40 minutes, 350 W of the 480 on their
+   sub-meters), the 21-minute load (`medium-1500w`) and short ones; at 30 minutes the first of
+   them would be offered;
+2. its power lies where the appliance **was seen**: from the lowest to the highest of its
+   named signatures' powers and of their `seen_w`, the range of the blocks (`range_w`, § 4.17
+   "One appliance, one range") without the tolerance around each signature. A run paired as one
+   use measures one of the appliance's high levels; the tolerance (50 %) would also take a
+   350 W load for a heat pump named at 800 W. `range_w` of the offer is that range, and the
+   nearest named signature decides between two appliances.
+
+Measured (read-only replays, the review run on the registry after the last day):
+
+| | offered as a run |
+|---|---|
+| #133's nine days, every `var-` signature named for the heat pump (seen 412 W to 3.1 kW) | none: the three long signatures in that range (`long-450w`, `long-600w`, `long-800w`, 1 to 3 uses) are not mature yet |
+| the same, every signature counted mature | those three; `long-600w` is a whole run (the sub-meter reads 810 W under its 600 W step), `long-800w` holds one (02/12, 510 W of its 710 W) and the two-hour 700 W load of 27/11 (180 W of heat pump): the user sees both in its examples |
+| the reference installation (§ 8.11), nothing named (the benchmark) | none (no named variable appliance) |
+| the same, every `var-` signature named for one appliance (seen 464 W to 3.2 kW) | none with the review's criteria; counted mature, six long signatures of 1 to 3 uses (495 W to 1.9 kW, 1 h to 2 h 10) |
+
+With the range of the blocks instead (the tolerance around the signatures), the reference
+installation's mature `long-350w` (a 350 W load of 1 h 40, seven uses) was offered under the
+last row. The analysis, the registry and the reports do not change (the reference benchmark
+is identical by construction: nothing in `nilm_core` changed). Limits: another long steady
+appliance at that power (a resistive water heater) is offered too, and a signature whose
+uses are partly the appliance's runs and partly another load is offered whole; the panel
+shows its examples, and the user decides.
+
 **Measured.** Synthetic days (`tests/test_variable.py`): blocks with ramps of 60 s, 2 min
 and 4 min (the step engine finds nothing of them) are one use each, within 2 minutes of
 their bounds and 5 % of their energy; the three ends (step, stages, ramp down) too; a night
@@ -3679,7 +3722,7 @@ JSON in and out; request bodies are limited to 64 KB (413 above).
 | `PUT /api/settings` | Replaces the settings: `200 {"settings": <as stored>}`; `400 {"error": "invalid_settings" \| "invalid_json", "message"}` |
 | `GET /api/appliances` | `200 {"appliances": [...], "estimate_marks": [...]}`: the user's appliances (§ 8.2) and estimate marks (§ 8.5, #175) |
 | `PUT /api/appliances` | Replaces them: `{"appliances", "estimate_marks"?}` (absent: none) → `200 {"appliances": <as stored>, "estimate_marks": [...]}`; `400 {"error": "invalid_appliances" \| "invalid_json", "message"}` |
-| `GET /api/review` | `200 {"criteria": {min_uses, min_days, wait_days, wait_factor}, "now", "counts": {proposed, waiting, ignored, validated, measured (0.40.0+, § 8.12)}, "signatures": [...], "suggest": {computed_at, days, candidates, attribute_candidates, min_score, unrecorded_domains, unrecorded_entities}}`: the registry signatures `proposed` (most weighted energy first), `waiting` and `ignored`, each with its `review_state` (§ 8.3), when some entity matches, its `suggestions` (§ 8.4), and for a `var-` signature that is probably another level of a variable appliance already named (0.52.0+, § 4.17) `part_of: {key, name, via: "variable", range_w}` |
+| `GET /api/review` | `200 {"criteria": {min_uses, min_days, wait_days, wait_factor}, "now", "counts": {proposed, waiting, ignored, validated, measured (0.40.0+, § 8.12)}, "signatures": [...], "suggest": {computed_at, days, candidates, attribute_candidates, min_score, unrecorded_domains, unrecorded_entities}}`: the registry signatures `proposed` (most weighted energy first), `waiting` and `ignored`, each with its `review_state` (§ 8.3), when some entity matches, its `suggestions` (§ 8.4), and for a `var-` signature that is probably another level of a variable appliance already named (0.52.0+, § 4.17) `part_of: {key, name, via: "variable", range_w}`, or a long steady one that is probably a whole run of it (0.54.0+) `part_of: {key, name, via: "run", range_w}` |
 | `POST /api/review` | `{"id", "action": "validate" \| "wait" \| "ignore" \| "restore" \| "reopen" (0.29.0+, back to review, § 8.3), "appliance"?}`: `200 {"signature"}` with its `review_state`; `404 not_found`; `400 invalid_review` (`validate` needs `appliance`) |
 | `POST /api/signatures` | `{"kind", "band", "power_w", "label"}`: the signature of an appliance not seen yet: `200 {"signature", "created"}` (an existing unnamed signature at that power is returned, `created: false`); `409 {"error": "conflict", "message", "id"}` when that signature belongs to another appliance; `400 invalid_signature` |
 | `GET /api/teaching` | `200 {"teachers": [...]}`: per appliance with a teacher, `{key, name, entity_id, since, days, first_day, last_day, uses, energy_kwh, learned, signature: {id, kind, band, power_w, label, in_registry, linked}, conflict: {id, appliance} \| null, evaluation, per_day}` (§ 8.6) A small appliance (add-on 0.22.0+, § 8.6) adds `small`: `{state: learning / ready / unreliable / unseen, template, observed, seen, evaluated_days, evaluation, bar: {min_uses, recall, precision}}`, and its `evaluation` (also `covered`, `inside_kwh`, `outside_kwh`, `inside_ratio`, `outside_ratio`) is that of the rehearsals. |
@@ -4325,7 +4368,10 @@ Validating adds it to Heat pump. Choose another way to track it below if it is a
 appliance"; after another choice in the form the box offers *Merge* to come back to it. The
 queue row says "known appliance?". The offer is dropped when the listing's `appliances` no
 longer hold the key, and for an ignored signature. The integration relays `part_of` as it is
-(no Python change).
+(no Python change). A long steady signature offered as a whole run (`via: "run"`, § 4.17,
+integration 0.39.0+, add-on 0.54.0+; `partOfKeys`) opens the same way, with its own words:
+"Probably a whole run of Heat pump. Heat pump was seen from 600 W to 2.4 kW so far; this one
+draws about 800 W for 1 h 40 at a time, as long as one of its runs."
 `energy_mapper/validate` accepts `on_states`, sent when the entity is one of the edge state
 suggestions and its on states are not just `on`. Any linked entity becomes a **switched load**
 (§ 4.3): the engine handles any state values once the on states are known (and still tries the

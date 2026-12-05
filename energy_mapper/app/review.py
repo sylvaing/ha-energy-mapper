@@ -34,6 +34,10 @@ named at 0.8 kW, a new signature at 1.4 kW) is offered to that appliance
 (#181, :func:`offer_parts`): ``part_of``, ``{"key", "name", "via":
 "variable", "range_w": [low, high]}``. The panel then proposes to merge it
 into the appliance instead of naming a new one; the user still decides.
+A long steady signature to review (its uses last an hour or more, the
+median) at a power such an appliance was seen at is probably a whole run
+of it the pairing made one use of (a heat pump's hot-water run, #190): it
+is offered the same way, with ``"via": "run"``.
 
 The decision is stored in the registry signature as ``review``:
 ``{"state": "waiting", "at", "count", "until_count", "until"}``,
@@ -50,7 +54,7 @@ import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
-from nilm_core.registry import variable_offer, variable_ranges
+from nilm_core.registry import VariableRanges, variable_offer, variable_ranges
 
 DAY_S = 86400.0
 ACTIONS = ("validate", "wait", "ignore", "restore", "reopen")
@@ -158,6 +162,63 @@ def listing(registry: Mapping | None, now: float, criteria: Criteria, appliances
 
 # the review states in which a signature is offered to a named appliance
 OFFERED = ("proposed", "waiting")
+# a steady signature whose uses last at least this long (the median) is
+# offered as a whole run of the named variable appliance that was seen at
+# its power (#190). An hour: the whole runs a heat pump's step pairing made
+# last 70 min to 4 h, while the steady uses of 20 to 60 min that sit in such
+# a range are other appliances (an oven or a hob with the evening's load, a
+# dishwasher's or a washing machine's heating, a 1.5 kW load of 21 minutes
+# each evening); a kettle or a toaster lasts minutes. A steady signature
+# with that median is one of the ``long`` band (every use an hour or more).
+# Another long steady appliance in the range (a resistive water heater)
+# is offered too: the user decides
+RUN_MIN_S = 3600.0
+
+
+def seen_ranges(registry: Mapping | None, ranges: VariableRanges) -> dict[str, tuple[float, float]]:
+    """Per named variable appliance (the owners of ``ranges``), the powers
+    it was seen at: from the lowest to the highest of its named signatures'
+    powers and of what their uses covered since they are named
+    (``seen_w``). The range of :class:`VariableRanges` without the
+    tolerance around the signatures (#190)."""
+    out: dict[str, tuple[float, float]] = {}
+    for s in (registry or {}).get("signatures") or []:
+        owner = ranges.ids.get(s.get("id"))
+        if owner is None:
+            continue
+        powers = [float(s["power_w"])]
+        try:
+            lo, hi = (float(v) for v in s.get("seen_w") or ())
+            if 0 < lo <= hi:
+                powers += [lo, hi]
+        except (TypeError, ValueError):
+            pass
+        a, b = out.get(owner, (math.inf, -math.inf))
+        out[owner] = (min(a, *powers), max(b, *powers))
+    return out
+
+
+def run_offer(sig: Mapping, ranges: VariableRanges, seen: Mapping[str, tuple[float, float]]) -> dict | None:
+    """The named variable appliance a long steady signature is probably a
+    whole run of (#190): ``{"appliance": key, "range_w": [low, high]}``,
+    the appliance (named by its key) that was seen at the signature's power
+    (``seen``, :func:`seen_ranges`: a whole run paired as one use measures
+    one of its high levels), the nearest of its signatures deciding between
+    two. None for a signature that is not ``steady``, shorter than
+    :data:`RUN_MIN_S`, or at a power no appliance was seen at."""
+    if sig.get("kind") != "steady" or float(sig.get("duration_s") or 0) < RUN_MIN_S:
+        return None
+    power = float(sig.get("power_w") or 0)
+    near = [
+        (min(abs(power - p) for p, _ in ranges.owners[owner]), owner)
+        for owner, (lo, hi) in seen.items()
+        if owner.startswith("key:") and lo <= power <= hi
+    ]
+    if power <= 0 or not near:
+        return None
+    owner = min(near)[1]
+    lo, hi = seen[owner]
+    return {"appliance": owner.partition(":")[2], "range_w": [round(lo), round(hi)]}
 
 
 def offer_parts(listing: dict, registry: Mapping | None, appliances: Iterable[Mapping]) -> dict:
@@ -165,21 +226,27 @@ def offer_parts(listing: dict, registry: Mapping | None, appliances: Iterable[Ma
     another power level of a variable appliance already named (#181,
     ``registry.variable_offer``): ``{"key", "name", "via": "variable",
     "range_w"}``, the appliance (one of the declared ``appliances``:
-    ``{"key", "name"}``) and the range its named signatures cover. Modifies
-    and returns ``listing``."""
+    ``{"key", "name"}``) and the range its named signatures cover; and on
+    the long steady signatures that are probably a whole run of it (#190,
+    :func:`run_offer`), with ``"via": "run"`` and the range the appliance
+    was seen at. Modifies and returns ``listing``."""
     names = {a["key"]: a["name"] for a in appliances or ()}
     ranges = variable_ranges(registry)
     if not ranges or not names:
         return listing
+    seen = seen_ranges(registry, ranges)
     for sig in listing.get("signatures") or []:
         if sig.get("review_state") not in OFFERED:
             continue
+        via = "variable"
         offer = variable_offer(registry, sig, ranges)
+        if offer is None:
+            via, offer = "run", run_offer(sig, ranges, seen)
         if offer and offer["appliance"] in names:
             sig["part_of"] = {
                 "key": offer["appliance"],
                 "name": names[offer["appliance"]],
-                "via": "variable",
+                "via": via,
                 "range_w": offer["range_w"],
             }
     return listing

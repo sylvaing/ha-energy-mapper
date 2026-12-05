@@ -452,7 +452,11 @@ you validate**. From the integration page you can:
   range is its own without a new signature to review, and a new `var-…` signature next to
   that range is offered to it in the review ("Probably another power level of Heat pump",
   integration 0.38.0): *Validate* merges it into the appliance, or choose another way to
-  track it if it is something else;
+  track it if it is something else. A whole run of it the pairing made one long steady use of
+  (a hot-water run) has a signature of its own (`long-…`): since add-on 0.54.0 one whose uses
+  last an hour or more, at a power the appliance was seen at, is offered to it the same way
+  ("Probably a whole run of Heat pump", integration 0.39.0); a kettle or an oven at that power
+  is not;
 - **rename** it (its menu → *Reconfigure* → *Rename*): the device, its entities and its energy
   statistic take the new name; entity ids and statistic ids do not change;
 - **change its link**: to another switch (and on-states), or to a **power sensor** that
@@ -1336,7 +1340,12 @@ pour les **appareils pilotés** (dès que leur puissance a été apprise) et, de
   nouvelle signature à examiner, et une nouvelle signature `var-…` voisine de cette plage lui
   est proposée dans la revue (« Probablement un autre niveau de puissance de Pompe à
   chaleur », intégration 0.38.0) : *Valider* la fusionne dans l'appareil, ou choisissez un
-  autre suivi s'il s'agit d'autre chose ;
+  autre suivi s'il s'agit d'autre chose. Une marche entière dont l'appariement a fait une seule
+  longue utilisation stable (une production d'eau chaude) a sa propre signature (`long-…`) :
+  depuis l'add-on 0.54.0, celle dont les utilisations durent une heure ou plus, à une puissance
+  où l'appareil a été vu, lui est proposée de la même façon (« Probablement une marche entière
+  de Pompe à chaleur », intégration 0.39.0) ; une bouilloire ou un four à cette puissance ne
+  l'est pas ;
 - le **renommer** (son menu → *Reconfigurer* → *Renommer*) : l'appareil, ses entités et sa
   statistique d'énergie prennent le nouveau nom ; les identifiants d'entités et de
   statistique ne changent pas ;

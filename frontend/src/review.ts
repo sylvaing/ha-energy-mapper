@@ -242,6 +242,17 @@ export function partOf(
   return p;
 }
 
+/** The texts of an offer (#181, #190): another power level of the
+ * appliance, or a whole run of it (a long steady signature). */
+export function partOfKeys(part: Pick<PartOf, "via">): {
+  title: "review_part_of" | "review_part_of_run";
+  range: "review_part_of_range" | "review_part_of_run_range";
+} {
+  return part.via === "run"
+    ? { title: "review_part_of_run", range: "review_part_of_run_range" }
+    : { title: "review_part_of", range: "review_part_of_range" };
+}
+
 /** The form a signature opens with: a merge into the appliance it is
  * offered to (#181), else a blank one. */
 export function openingForm(

@@ -117,6 +117,7 @@ import {
   bestSuggestion,
   openingForm,
   partOf,
+  partOfKeys,
   currentOf,
   drivesLoad,
   entityChoices,
@@ -3352,8 +3353,9 @@ export class EnergyMapperPanel extends LitElement {
   }
 
   /** A ``var-`` signature offered to the variable appliance already named
-   * (#181): why, and "Merge" (the form opens on it; the button brings it
-   * back after another choice). */
+   * (#181), or a long steady signature offered as a whole run of it (#190):
+   * why, and "Merge" (the form opens on it; the button brings it back after
+   * another choice). */
   private renderPartOf(s: ReviewSignature, t: Translate): TemplateResult | typeof nothing {
     const part = partOf(s, this._review?.appliances);
     if (!part) return nothing;
@@ -3361,18 +3363,20 @@ export class EnergyMapperPanel extends LitElement {
     const busy = this._reviewBusy !== null;
     const form = this.formOf(s);
     const merging = form.mode === "merge" && form.appliance === part.key;
+    const keys = partOfKeys(part);
     const range = part.range_w
-      ? t("review_part_of_range", {
+      ? t(keys.range, {
           name: part.name,
           low: formatPower(part.range_w[0], info),
           high: formatPower(part.range_w[1], info),
           power: formatPower(s.power_w, info),
+          duration: formatDuration(s.duration_s ?? 0, info),
         })
       : "";
     return html`<div class="rq-suggestion">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d=${mdiLightbulbOutline}></path></svg>
       <div class="rq-suggestion-text">
-        <strong>${t("review_part_of", { name: part.name })}</strong>
+        <strong>${t(keys.title, { name: part.name })}</strong>
         <span class="secondary">${range} ${t(merging ? "review_part_of_hint" : "review_part_of_other", { name: part.name })}</span>
       </div>
       <span class="rq-suggestion-actions">

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.54.0
+
+- The review offers a **whole run** of a named variable appliance to it
+  (#190). A heat pump's hot-water run is sometimes steady enough for the
+  step pairing to make one long use of it (600 W for an hour and a half,
+  ~1 to 3 kWh), which then has a steady signature of its own (`long-…`)
+  instead of being one of the appliance's blocks. Taking such uses back
+  automatically would also take other long loads of that power, so you
+  decide: a steady signature to review whose uses last **an hour or more**
+  (the median) and whose power lies where the appliance was seen (from the
+  lowest to the highest of its named `var-…` signatures and of their uses
+  since they are named, without the tolerance of the blocks) gets the same
+  `part_of` as another power level (#181), with `"via": "run"`. With
+  integration 0.39.0 its card says "Probably a whole run of Heat pump" and
+  opens on *Merge into an appliance* with the appliance chosen; nothing is
+  merged before you validate.
+  - The duration test is what keeps short appliances out: a kettle or a
+    toaster lasts minutes, an oven, a hob or a dishwasher's heating 10 to
+    40 minutes; on a contributor's days the long uses in the heat pump's
+    range lasted 70 minutes to 4 hours, and the uses of 20 to 60 minutes
+    there were the oven, the hob or a load of 21 minutes each evening.
+  - Another long steady appliance at that power (a water heater) is offered
+    too: choose another way to track it in the form.
+- Nothing changes in the analysis, the registry or the reports, nor while
+  no variable signature is named.
+
 ## 0.53.0
 
 - Steps: a switch-on is no longer paired with a switch-off of the same size

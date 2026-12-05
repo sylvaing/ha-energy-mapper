@@ -539,6 +539,10 @@
           if (s.kind === "variable" && s.review_state !== "ignored") {
             s.part_of = { ...APPLIANCES[1], via: "variable", range_w: [650, 1800] };
           }
+          // a long steady signature offered as a whole run of it (#190): synthetic
+          if (s.kind === "steady" && s.band === "long" && s.review_state !== "ignored") {
+            s.part_of = { ...APPLIANCES[1], via: "run", range_w: [650, 1800] };
+          }
         }
         return {
           criteria: { min_uses: 5, min_days: 3, wait_days: 14, wait_factor: 2 },
