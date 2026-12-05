@@ -125,7 +125,9 @@ one cycling use too, from its fourth regular burst.
   television is no longer a candidate cycle, an undeclared water heater is no longer proposed
   as a cycle, and two runs back to back are both learned from. Since add-on 0.51.0 a use
   the steps paired wrongly across a cycle's heating (it is not on the curve all along) is no
-  longer taken out of that heating. A heating mixed with
+  longer taken out of that heating, and since add-on 0.53.0 the steps no longer make such a
+  pair: a switch-on is not given a switch-off across a whole minute where the house draws
+  less than half the pair's power. A heating mixed with
   another load, and a heat-pump dryer (no heating phase: follow its state instead) are not
   recognised, and one appliance can give several such signatures (one per programme)
   ([#26](https://github.com/sylvaing/ha-energy-mapper/issues/26));
@@ -970,7 +972,9 @@ quatrième rafale régulière.
   cycle, et deux cycles lancés à la suite servent tous les deux à l'apprentissage.
   Depuis l'add-on 0.51.0, une utilisation mal appariée par les marches, à cheval sur une
   chauffe d'un cycle (elle n'est pas sur la courbe tout du long), n'est plus retranchée de
-  cette chauffe.
+  cette chauffe ; depuis l'add-on 0.53.0, les marches ne font plus cet appariement : un
+  allumage ne reçoit pas une extinction par-dessus une minute entière où la maison tire moins
+  de la moitié de la puissance de la paire.
   Une chauffe
   mêlée à une autre charge et un sèche-linge à pompe à chaleur (sans chauffe : suivez plutôt
   son état) ne sont pas reconnus, et un appareil peut donner plusieurs signatures de ce type

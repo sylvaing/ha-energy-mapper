@@ -741,6 +741,14 @@ minute of its span the load holds less than half its power: the steps
 paired its switch-on with a switch-off that was not its own) claims, while
 a heating of a candidate runs, at most what the load holds besides that
 heating; it was taken out of the heating whole, which then read too low.
+Since add-on 0.53.0 the steps no longer make such a pair in the first
+place: a switch-off is not given to a switch-on when, in a whole minute
+between the two, the house draws less than half the pair's power above its
+base (the load was off: an appliance of 770 W that ran four minutes was a
+use of an hour, closed by another appliance's switch-off). The switch-off
+takes the next closest switch-on the curve allows, or stays alone. Other
+appliances running at that time hold the curve up: the test can miss such a
+pair, it does not refuse a use that is there.
 
 The registry also remembers the **switched loads** (power and polarity
 learned on the days with transitions, with the same decay; a day without

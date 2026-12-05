@@ -907,6 +907,54 @@ that can be paired with the other appliance.
   recent one: with several loads on, the off-step of a kettle must not close the water heater
   that started before it. Ties go to the most recent. Open on-steps older than 6 hours are
   dropped.
+- **No pair across a minute where the load is off** (#184, add-on 0.53.0+;
+  `LoadLevel.absent`, the `level` of `pair_steps`). An on-step is not a candidate for an
+  off-step when, in a whole minute between the two (the minutes of the two steps apart), the
+  load above the base holds less than **half** the pair's power (`ABSENT_SHARE`; half and
+  not more, as for `_Load.absent` of § 4.9 point 12: a minute's mean moves with the noise
+  and with the base). The case, on the reference installation with nothing declared: 770 W
+  on at 09:56 and off at 09:59:59, the house 130 W above its base at 10:00. Two on-steps of
+  that size from 09:15, whose off-steps were not seen, were still open: the off-step of
+  09:59:59 (−753 W) was closer in size to one of them (+737 W) than to its own (+789 W),
+  that pair of 45 minutes was dropped by the validation (below), which frees the steps but
+  pairs nothing again, and the on-step of 09:56 was closed by an off-step of another
+  appliance at 10:57. The validation let that one through: an hour with one minute off is
+  far from its 10 % of low readings. With the level, the pair of 09:15 is refused **when it
+  is chosen**, so the off-step takes its own on-step (09:56 → 09:59:59), and the later
+  off-steps theirs (10:46 → 10:52, 10:54 → 10:57, each visible on the curve).
+  - The level is read on the points the detector read (a late solar reading set aside,
+    #86), in minutes, a minute without a reading holding the last one. On the raw curve,
+    30 s of a production the solar meter had not reported yet lowers a minute's mean by
+    most of a pump's power: measured, a pump of 950 W lost its run of 4 h 30 that way.
+  - The switched loads and whatever else runs are **not** taken out: they only raise the
+    level, so the test can miss a wrong pair (another load running where this one was off),
+    never refuse a load that is there. An absence is final for an on-step (every later
+    off-step spans the same minute): it stays unpaired, as any step without its match.
+  - Not applied to the small uses of the adaptive threshold (`small_uses` has its own test
+    of the level, `pair_ok`; half of 60 W is within what the base estimate is off by), nor
+    to the live view's own pairing (`live.py`: the feed pairs as steps come).
+  - Measured on the reference installation (15 days, `tools/benchmark.py`, against add-on
+    0.52.0). Nothing declared, the morning of the case: the uses are 09:56 → 09:59:59
+    (771 W), 10:46 → 10:52 (786 W) and 10:54 → 10:57 (718 W) for 09:56 → 10:57 (766 W)
+    and 10:54 → 11:47 (678 W). The add-on's configuration, each measured appliance hidden
+    in turn: the pump 10 of 15 runs found by its signature as before (13 detections for
+    12, 92 % right), 11 for 10 by the uses of its power whatever their signature
+    (24 detections for 23, all right); the dishwasher's programme 8 runs of 10 for 7
+    (8 right of 9 for 7 of 8, energy 95 % for 94 %); a television on a test plug the
+    analysis does not know: the same 3 runs of 9, 22 detections for 24, their energy
+    outside its runs 59 % of its own for 81 %; the cold appliances unchanged. The first
+    configuration (fixed thresholds): the pump 6 of 8 for 5 by the uses of its power, the
+    rest unchanged. One loss on both: the single run of a 676 W plug (4 minutes) is no
+    longer "found" by the uses of its power; it was covered by a use of 800 W lasting
+    3 h 37 made of an unrelated on-step and its own off-step (counted as a wrong
+    detection), which is no longer made, and its own on-step is not a step. Three more
+    days (December): a thermostat's bursts of 900 W, three of which were paired with one
+    another's steps and dropped, are all paired and become one cycling use of 70 minutes
+    (§ burst series); three long small uses of three hours that crossed it are no longer
+    found (the level is unknown while a use is on), and with them 4 of the 19 freezer runs
+    of 65 that the uses of its power covered. Synthetic evaluations of the cycles: eco
+    programme (20 days, seeds 3–6) unchanged to the last figure; three appliances
+    (60 days): seed 7 unchanged, seeds 11 and 13 one more cycle right each.
 - **Validation** drops phantom pairings: steps from clouds (grid and PV are not sampled
   together) or from two unrelated appliances can be paired into a load lasting hours, during
   which the load falls back to the base. A low percentile (10 %) of the load during the
