@@ -359,9 +359,14 @@ def _chains(heats: Sequence[Activation], cfg: CycleConfig) -> list[list[Activati
     The chains may interleave (#132): what heats at another power between two
     heatings of an appliance, or over them, is in a chain of its own."""
     chains: list[list[Activation]] = []
+    longest = cfg.max_cycle_s - cfg.resolution_s
     for a in heats:
         near = [
-            c for c in chains if a.start - c[-1].end <= cfg.bridge_s and _similar(a, c[-1], cfg.bridge_tol)
+            c
+            for c in chains
+            if a.start - c[-1].end <= cfg.bridge_s
+            and _similar(a, c[-1], cfg.bridge_tol)
+            and a.end - c[0].start <= longest
         ]
         if near:
             max(near, key=lambda c: c[-1].end).append(a)
@@ -530,9 +535,16 @@ def find_cycles(
         # the low activity after its last heating does not make it too long
         # (a load running on beside it): it is cut at the longest cycle
         longest = int(cfg.max_cycle_s // res)
-        if len(raw) > longest and all(a.end <= t0 + (i0 + longest) * res for a in chain if heating(a)):
-            on = [k for k, p in enumerate(raw[:longest]) if p >= cfg.low_w]
-            i1, raw = i0 + on[-1] + 1, raw[: on[-1] + 1]
+        if len(raw) > longest:
+            heats = [a for a in chain if heating(a)]
+            last = up(max(a.end for a in heats))
+            if last - i0 > longest and last - longest <= L.index(min(a.start for a in heats)):
+                # ... nor does the one before its first heating, when the
+                # heatings alone leave no room for it (#161)
+                raw, i0 = raw[last - longest - i0 :], last - longest
+            if last - i0 <= longest:
+                on = [k for k, p in enumerate(raw[:longest]) if p >= cfg.low_w]
+                i0, i1, raw = i0 + on[0], i0 + on[-1] + 1, raw[on[0] : on[-1] + 1]
         seg0, seg1 = t0 + i0 * res, t0 + i1 * res
         if not cfg.min_cycle_s <= seg1 - seg0 <= cfg.max_cycle_s:
             continue
@@ -829,6 +841,8 @@ class Sample:
     energy_kwh: float
     phases: list[Phase]
     weight: float
+    # a cycle found inside a candidate that holds more than it (:func:`adopt`)
+    part: bool = False
 
     @property
     def duration(self) -> float:
@@ -897,8 +911,11 @@ def cluster(samples: Sequence[Sample], max_distance: float, iterations: int = 3)
 
 def template_of(members: list[Sample], medoid: Sample | None = None) -> list[Phase]:
     """The medoid's phases, each one's power, duration and offset replaced by
-    the weighted medians over the members' phases aligned to it."""
-    medoid = medoid or _medoid(members)
+    the weighted medians over the members' phases aligned to it. The cycles
+    found inside a longer candidate (``part``) are left out when others are
+    there: their low phases are that candidate's, with what else ran in it."""
+    members = [s for s in members if not s.part] or members
+    medoid = medoid if any(medoid is s for s in members) else _medoid(members)
     n = len(medoid.phases)
     powers: list[list[tuple[float, float]]] = [[] for _ in range(n)]
     durations: list[list[tuple[float, float]]] = [[] for _ in range(n)]
@@ -941,6 +958,145 @@ def template_of(members: list[Sample], medoid: Sample | None = None) -> list[Pha
             )
         )
     return out
+
+
+def _inside(s: Sample, template: Sequence[Phase], cfg: CycleConfig) -> list[tuple[float, list[int]]]:
+    """Where the heatings of ``template`` (its skeleton) are among the
+    heating phases of ``s`` when it has more of them: ``(skeleton distance,
+    indexes of the phases)``, one per phase that fits the first heating, each
+    next heating being the phase that fits it nearest to where the template
+    puts it (as :func:`find_skeletons` does among the activations)."""
+    h = skeleton(template)
+    heats = [(i, p) for i, p in enumerate(s.phases) if p.kind == HEAT]
+    if not h or len(heats) <= len(h):
+        return []
+    out = []
+    for i0, p0 in heats:
+        if not _fits(p0, h[0], cfg):
+            continue
+        chosen = [(i0, p0)]
+        for hi in h[1:]:
+            delay = hi.offset_s - h[0].offset_s
+            tol = max(cfg.skeleton_tol_s, cfg.skeleton_tol * delay)
+            last = chosen[-1][1]
+            near = [
+                (abs(p.offset_s - p0.offset_s - delay), i, p)
+                for i, p in heats
+                if p.offset_s >= last.offset_s + last.duration_s
+                and abs(p.offset_s - p0.offset_s - delay) <= tol
+                and _fits(p, hi, cfg)
+            ]
+            if not near:
+                break
+            chosen.append(min(near, key=lambda x: x[:2])[1:])
+        if len(chosen) < len(h):
+            continue
+        seen = [
+            Phase(HEAT, h[0].offset_s + p.offset_s - p0.offset_s, p.duration_s, p.power_w) for _, p in chosen
+        ]
+        out.append((skeleton_distance(seen, h, cfg), [i for i, _ in chosen]))
+    return out
+
+
+def _part(s: Sample, template: Sequence[Phase], chosen: Sequence[int]) -> Sample:
+    """The cycle of ``template`` inside ``s`` whose heatings are its phases
+    ``chosen``: the span of the template from its first heating, those
+    heatings and the low phases there (the other heatings are not its own)."""
+    h0 = next(p for p in template if p.kind == HEAT)
+    w0 = max(s.phases[chosen[0]].offset_s - h0.offset_s, 0.0)
+    last = s.phases[chosen[-1]]
+    w1 = max(w0 + max(p.offset_s + p.duration_s for p in template), last.offset_s + last.duration_s)
+    w1 = min(w1, s.end - s.start)
+    phases = []
+    for i, p in enumerate(s.phases):
+        if i in chosen:
+            phases.append(Phase(HEAT, p.offset_s - w0, p.duration_s, p.power_w))
+        elif p.kind != HEAT:
+            a, b = max(p.offset_s, w0), min(p.offset_s + p.duration_s, w1)
+            if b > a:
+                phases.append(Phase(p.kind, a - w0, b - a, p.power_w))
+    return Sample(
+        day=s.day,
+        start=s.start + w0,
+        end=s.start + w1,
+        energy_kwh=sum(p.energy_kwh for p in phases),
+        phases=phases,
+        weight=s.weight,
+        part=True,
+    )
+
+
+def adopt(
+    clusters: Sequence[list[Sample]],
+    max_distance: float,
+    min_size: int,
+    seed: int = 2,
+    config: CycleConfig | None = None,
+) -> list[list[Sample]]:
+    """The cycles of the clusters found inside the candidates that recur
+    nowhere (#161). A candidate may hold more than a cycle: an unrelated
+    heating of the cycle's own power between its heatings, which nothing on
+    the day's curve tells from a heating of it; two runs back to back; the
+    heatings of a morning chained together. Its phases are then like no
+    other candidate's, and it is in a cluster of its own. What tells the
+    cycle in it is the other days: the heatings of a programme seen whole at
+    least ``seed`` times (a cluster of that many candidates whose template
+    has a skeleton), at their delays.
+
+    For each candidate of a cluster smaller than ``min_size`` (not
+    recurring) with more heating phases than such a template, the template's
+    heatings are looked for among them (:func:`_inside`); within
+    ``max_distance``, nearest first and a heating phase used once, the part
+    of the candidate they span (:func:`_part`, marked ``part``) joins the
+    cluster, and the candidate leaves its own. No cluster is made this way,
+    and the templates stay those of the candidates that are a cycle whole
+    (:func:`template_of`). Returns the clusters (the empty ones left out)."""
+    cfg = config or CycleConfig()
+    clusters = [list(c) for c in clusters]
+    templates = {k: t for k, c in enumerate(clusters) if len(c) >= seed and skeleton(t := template_of(c))}
+    if not templates:
+        return clusters
+    found = []
+    for j, c in enumerate(clusters):
+        if len(c) >= min_size:
+            continue
+        for s in c:
+            for k, t in templates.items():
+                if k == j:
+                    continue
+                for d, chosen in _inside(s, t, cfg):
+                    if d <= max_distance:
+                        found.append((d, s.start, k, chosen, s))
+    used: set[tuple[int, int]] = set()
+    gone: set[int] = set()
+    for _, _, k, chosen, s in sorted(found, key=lambda x: x[:4]):
+        if any((id(s), i) in used for i in chosen):
+            continue
+        used.update((id(s), i) for i in chosen)
+        gone.add(id(s))
+        clusters[k].append(_part(s, templates[k], chosen))
+    return [m for c in clusters if (m := [s for s in c if id(s) not in gone])]
+
+
+def between(s: Sample, others: Iterable[Sample]) -> bool:
+    """Whether ``s``, a candidate of a single heating, heats between two
+    heatings of one of ``others`` (#161): the low activity around its heating
+    is then that cycle's as far as the curve tells (the two candidates share
+    those minutes, #132), and it shows no appliance of its own."""
+    heats = [p for p in s.phases if p.kind == HEAT]
+    if len(heats) != 1:
+        return False
+    a = s.start + heats[0].offset_s
+    b = a + heats[0].duration_s
+    for o in others:
+        if o is s or o.end <= a or o.start >= b:
+            continue
+        spans = [
+            (o.start + p.offset_s, o.start + p.offset_s + p.duration_s) for p in o.phases if p.kind == HEAT
+        ]
+        if any(y <= a for _, y in spans) and any(x >= b for x, _ in spans):
+            return True
+    return False
 
 
 def match(phases: Sequence[Phase], templates: Mapping[str, Sequence[Phase]], max_distance: float):

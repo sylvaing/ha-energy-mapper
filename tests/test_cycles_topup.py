@@ -184,11 +184,14 @@ class TestLongTail(unittest.TestCase):
         self.assertLessEqual(c.duration_s, cfg.max_cycle_s)
         self.assertEqual(len(heat_phases(c)), 2)
 
-    def test_heatings_too_far_apart_are_still_no_cycle(self):
-        # the cut never leaves a heating of the chain out
+    def test_heatings_too_far_apart_are_not_one_cycle(self):
+        # the cut never leaves a heating of the chain out; since #161 the
+        # chain itself never spans more than a cycle: the third heating is
+        # another one's (they were one chain, dropped whole)
         acts = [act(0, 15, 2000), act(140, 15, 2000), act(280, 15, 2000)]
         found = cycles_of(acts, pump=(0, 300, 60.0))
-        self.assertEqual(found, [])
+        self.assertEqual([len(c.members) for c in found], [2, 1])
+        self.assertLessEqual(found[0].end, found[1].start)
 
 
 # ---------------------------------------------------------------------------
