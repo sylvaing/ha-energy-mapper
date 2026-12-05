@@ -51,10 +51,16 @@ class TestLongChains(unittest.TestCase):
     def test_a_chain_never_spans_more_than_a_cycle(self):
         # two runs of a programme back to back: four heatings of one power
         # within bridge_s of each other, 4 h 35 from the first to the last.
-        # They were one chain, too long for a cycle, and nothing was kept.
+        # They were one chain, too long for a cycle, and nothing was kept;
+        # then cut at the heating that made it too long, inside the second
+        # run (#161). Cut where the longer piece is the shortest, each run is
+        # a candidate (#177).
         acts = [act(600, 13, 2050), act(693, 12, 2000), act(770, 13, 2050), act(863, 12, 2000)]
         found = find(acts, pump=(586, 890, 60.0))
-        self.assertEqual([len([m for m in c.members if m.power_w > 1000]) for c in found], [3, 1])
+        self.assertEqual([len([m for m in c.members if m.power_w > 1000]) for c in found], [2, 2])
+        for c in found:
+            h = heat_phases(c)
+            self.assertAlmostEqual((h[1].offset_s - h[0].offset_s) / MIN, 93, delta=1)
         cfg = CycleConfig()
         for c in found:
             self.assertLessEqual(c.duration_s, cfg.max_cycle_s)
@@ -105,8 +111,9 @@ class TestClosestPower(unittest.TestCase):
         self.assertEqual(len(h), 2)
         self.assertAlmostEqual((h[1].offset_s - h[0].offset_s) / MIN, 94, delta=1)
 
-    def test_else_the_latest(self):
-        # two chains of one power, the first one full: the next heating goes on with the second
+    def test_a_chain_too_long_is_cut_where_its_pieces_are_the_shortest(self):
+        # five heatings of one power in 6 h 13: cut after the second (pieces
+        # of 1 h 53 and 2 h 38) rather than after the third (3 h 48 and 1 h 33)
         acts = [
             act(600, 13, 2000),
             act(700, 13, 2000),
@@ -115,7 +122,7 @@ class TestClosestPower(unittest.TestCase):
             act(960, 13, 2000),
         ]
         found = find(acts, pump=(590, 1000, 60.0))
-        self.assertEqual([len(c.members) for c in found], [3, 2])
+        self.assertEqual([len(c.members) for c in found], [2, 3])
 
 
 def sample(day: int, phases, start_min: float = 600.0, weight: float = 1.0) -> Sample:
