@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.49.0
+
+- A named variable appliance (a heat pump whose `var-…` signature an
+  appliance names) and the uses around its blocks (#133):
+  - **It claims its runs before the pairing.** A run the pairing took first
+    (a hot-water run on top of the heating, paired into dozens of uses of
+    every size) left pieces of a block, and a block only took back the uses
+    lying inside it. The run is now looked for with those uses left in the
+    curve; where a block of the named power lies in it, a use of the run is
+    the appliance's when the run is there without it (a load that starts or
+    carries on the run stays itself) and when the block does not then go
+    beyond what the uses and the blocks it replaces covered (no evening
+    taken along).
+  - **It leaves the appliances of their own alone.** The registry tells the
+    analysis the signatures of simple and cycling uses that an appliance
+    names, that the review validated, or that were seen three times not
+    inside a block of a named variable signature: a kettle, a hob, a water
+    heater are no longer absorbed when they run during a block.
+  On a contributor's six days against the heat pump's own sub-meter
+  (57.4 kWh), with its signatures named: 46.0 → 48.1 kWh of the blocks
+  confirmed minute by minute (46.3 → 48.4 with `pulse_trains`), the
+  hot-water run of 5.6 kWh from 1.9 to 5.9 kWh in blocks, and no more energy
+  in blocks that the sub-meter does not confirm (13.8 → 13.7 kWh; 9.8 → 9.9).
+- Nothing changes while no variable signature is named: the reports and the
+  reference benchmark are identical with `variable_blocks`, with and without
+  `pulse_trains`.
+
 ## 0.48.0
 
 - A template the user marked as an estimate is no longer subtracted as a

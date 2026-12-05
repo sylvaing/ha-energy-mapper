@@ -367,7 +367,21 @@ its blocks are looked for even with the option off, and a block of its power
 absorbs the uses found inside it that are not above 1.25 times its power
 (the steps of its modulation, paired): they leave the uses and the review,
 and the block is measured again with them. Before you name it, nothing
-moves.
+moves. Since add-on 0.49.0:
+
+- it **claims its runs before the pairing**: a run the pairing took first (a
+  hot-water run on top of the heating, paired into dozens of uses) left only
+  pieces of a block. The run is looked for with those uses left in the
+  curve, and where one of its blocks lies in it, a use of the run is taken
+  back when the run is there without that use (a load that starts the run or
+  carries it on stays itself) and the block does not then go beyond what the
+  uses and the blocks it replaces covered;
+- it **leaves the appliances of their own alone**: a signature of simple or
+  cycling uses that an appliance names, that the review validated, or that
+  was seen three times not inside one of its blocks (a kettle, a hob, a water
+  heater) keeps its uses, also when they fall during a block. So name or
+  validate what is not the heat pump, and it stays out of it from the next
+  analysis.
 
 **Declared with an entity** (add-on 0.26.0+): a switched load can carry
 `variable: true` (in `switched_loads`, or *Power varies while it runs* on an
