@@ -616,7 +616,9 @@ so Energy Mapper counts it as a measurement. When the Energy dashboard has such 
 *Appliances* tab (administrators) lists them under **Computed devices of the Energy
 dashboard**, each *Counted as a measurement* with **Mark as an estimate**. Mark the ones that
 only estimate an appliance: nothing changes in the Energy dashboard, but an appliance may now
-replace them. A marked template is never *suggested* (nothing ties it to a switch), so the
+replace them, and the analysis no longer subtracts them as sub-meters, so their load is found
+like any other ([#175](https://github.com/sylvaing/ha-energy-mapper/issues/175), add-on
+0.48.0+ with integration 0.37.0+, from the next analysis). A marked template is never *suggested* (nothing ties it to a switch), so the
 card of an appliance nothing in the dashboard is probably offers **Replace a device of the
 Energy dashboard** next to *Add*: pick the device among the estimates of the dashboard (a
 device not suggested for this appliance comes with a reminder to check it really is this
@@ -1500,7 +1502,10 @@ vrais compteurs, une mesure : Home Assistant ne peut pas le dire, Energy Mapper 
 comme une mesure. Quand le tableau Énergie en contient, l'onglet *Appareils* (administrateurs)
 les liste sous **Appareils calculés du tableau de bord Énergie**, chacun *Compté comme une
 mesure* avec **Marquer comme estimation**. Marquez ceux qui ne font qu'estimer un appareil :
-rien ne change dans le tableau Énergie, mais un appareil peut désormais les remplacer. Un
+rien ne change dans le tableau Énergie, mais un appareil peut désormais les remplacer, et
+l'analyse ne les soustrait plus comme des sous-compteurs : leur consommation est trouvée comme
+les autres ([#175](https://github.com/sylvaing/ha-energy-mapper/issues/175), module
+complémentaire 0.48.0+ avec l'intégration 0.37.0+, dès la prochaine analyse). Un
 template marqué n'est jamais *proposé* (rien ne le relie à un interrupteur) : la carte d'un
 appareil que rien dans le tableau n'est probablement propose donc **Remplacer un appareil du
 tableau de bord Énergie** à côté d'*Ajouter* : choisissez l'appareil parmi les estimations du

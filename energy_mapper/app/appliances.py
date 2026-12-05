@@ -39,6 +39,13 @@ most ``MAX_EXAMPLES`` uses the user pointed at in the live view, ``{"t_on",
 "guided", "created", "signature_id"? (the signature named at the time),
 "live"? ({"id", "session"}: the live event, while open)}``. The nightly
 analysis finds them again in the day summaries (``examples.py``).
+
+With the appliances the integration may push the **estimate marks**
+(``estimate_marks``, #175): the devices of the Energy dashboard (their energy
+sensor) the user marked as estimates (#164), computed sensors (a template)
+Home Assistant cannot tell from a sum of real meters. ``derive()`` does not
+subtract them as sub-meters: their load stays in the whole-house curve, to
+be found. Absent (an older integration, or no mark): none.
 """
 
 from __future__ import annotations
@@ -59,6 +66,7 @@ SOURCE_TYPES = ("switched_load", "signature", "submeter")
 MAX_EXAMPLES = 20
 EXAMPLE_SOURCES = ("live", "guided")
 MAX_EXAMPLE_S = 86400.0  # one use lasts at most a day
+MAX_MARKS = 200
 
 
 class AppliancesError(ValueError):
@@ -129,9 +137,11 @@ def _source(where: str, item) -> dict:
 
 
 def validate(data) -> list[dict]:
-    """Check and normalise ``{"appliances": [...]}``; returns the list."""
-    if not isinstance(data, dict) or set(data) != {"appliances"}:
+    """Check and normalise ``{"appliances": [...], "estimate_marks"?: [...]}``;
+    returns the list of appliances (the marks: :func:`estimate_marks`)."""
+    if not isinstance(data, dict) or "appliances" not in data or set(data) - {"appliances", "estimate_marks"}:
         raise AppliancesError('expected {"appliances": [...]}')
+    estimate_marks(data)
     items = data["appliances"]
     if not isinstance(items, list) or len(items) > MAX_APPLIANCES:
         raise AppliancesError(f"appliances: expected a list of at most {MAX_APPLIANCES} items")
@@ -177,6 +187,17 @@ def validate(data) -> list[dict]:
                 ]
         out.append(appliance)
     return out
+
+
+def estimate_marks(data) -> list[str]:
+    """The checked estimate marks of ``{"appliances", "estimate_marks"?}``
+    (#175): energy sensors, sorted, each once; [] when absent."""
+    marks = data.get("estimate_marks") if isinstance(data, dict) else None
+    if marks is None:
+        return []
+    if not isinstance(marks, list) or len(marks) > MAX_MARKS:
+        raise AppliancesError(f"estimate_marks: expected a list of at most {MAX_MARKS} items")
+    return sorted({_entity(f"estimate_marks[{i}]", m, "sensor") for i, m in enumerate(marks)})
 
 
 def _number(where: str, value, lo: float = -math.inf, hi: float = math.inf) -> float:

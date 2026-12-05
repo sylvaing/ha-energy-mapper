@@ -11,8 +11,9 @@ POST /api/analyze?day=YYYY-MM-DD
                               {"day", "ok": true} or {"day", "ok": false, "error", "message"}
 GET  /api/settings            {"settings", "options", "defaults", "automatic"}
 PUT  /api/settings            replaces the settings: {"settings": <as stored>}
-GET  /api/appliances          {"appliances": [...]}: the user's appliances (appliances.py)
-PUT  /api/appliances          replaces them: {"appliances": <as stored>}
+GET  /api/appliances          {"appliances": [...], "estimate_marks": [...]}: the user's
+                              appliances and estimate marks (appliances.py, #175)
+PUT  /api/appliances          replaces them: {"appliances": <as stored>, "estimate_marks"?: [...]}
 POST /api/signatures          {"kind", "band", "power_w", "label"}: the signature of an
                               appliance expected before it is seen: {"signature", "created"}
 GET  /api/review              {"criteria", "now", "counts", "signatures", "suggest"}: the
@@ -52,6 +53,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 from appliances import AppliancesError
+from appliances import estimate_marks as validate_marks
 from appliances import validate as validate_appliances
 from const import VERSION
 from ha_client import HAError
@@ -371,7 +373,7 @@ def route(
         return 200, {"settings": settings}
 
     if path == "/api/appliances" and method == "GET":
-        return 200, {"appliances": analyzer.appliances}
+        return 200, {"appliances": analyzer.appliances, "estimate_marks": analyzer.estimate_marks}
 
     if path == "/api/appliances" and method == "PUT":
         try:
@@ -380,10 +382,11 @@ def route(
             return 400, {"error": "invalid_json", "message": "the body is not JSON"}
         try:
             appliances = validate_appliances(data)
+            marks = validate_marks(data)
         except AppliancesError as err:
             return 400, {"error": "invalid_appliances", "message": str(err)}
-        analyzer.set_appliances(appliances)
-        return 200, {"appliances": appliances}
+        analyzer.set_appliances(appliances, marks)
+        return 200, {"appliances": appliances, "estimate_marks": marks}
 
     if path == "/api/signatures" and method == "POST":
         return _expect_signature(analyzer, body)

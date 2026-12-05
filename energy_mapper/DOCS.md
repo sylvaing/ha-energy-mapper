@@ -74,6 +74,14 @@ is an estimate, never a real measurement such as a smart plug, integration
 the panel, integration 0.36.0+); the replaced sensor is then no longer read, so it is no longer
 subtracted from the house curve.
 
+A template you marked as an estimate in the panel (add-on 0.48.0+ with
+integration 0.37.0+, #175) is not subtracted either, even before an appliance
+replaces it: a fixed power computed while a relay is on is no measurement, so
+its load stays in the house curve, to be found as a signature or measured
+from its appliance's relay. The integration sends the marks with the
+appliances; *Count as a measurement* makes it a sub-meter again. Both apply
+from the next analysis (a past day keeps its report until analysed again).
+
 All other options are manual overrides, for installations without an Energy
 dashboard or when the automatic choice is wrong. With the **Energy Mapper
 integration**, set them in its options instead (Settings → Devices & services
@@ -732,8 +740,8 @@ announces itself to Home Assistant through Supervisor discovery.
 | `POST /api/analyze?day=YYYY-MM-DD` | Analyses that day now: `{"day": "...", "ok": true}`, or `{"day": "...", "ok": false, "error": "<code>", "message": "..."}` |
 | `GET /api/settings` | The settings pushed by the integration and what applies without them (below) |
 | `PUT /api/settings` | Replaces the settings (JSON object, below): `{"settings": {...}}` as stored, or 400 `invalid_settings` |
-| `GET /api/appliances` | The user's appliances: `{"appliances": [...]}` (below) |
-| `PUT /api/appliances` | Replaces them: `{"appliances": [...]}` as stored, or 400 `invalid_appliances` |
+| `GET /api/appliances` | The user's appliances: `{"appliances": [...], "estimate_marks": [...]}` (below) |
+| `PUT /api/appliances` | Replaces them: `{"appliances": [...], "estimate_marks"?: [...]}` as stored, or 400 `invalid_appliances` |
 | `GET /api/review` | The signatures to review, waiting and ignored, with their entity suggestions (below) |
 | `POST /api/review` | `{"id", "action": "validate", "wait", "ignore", "restore" or "reopen" (0.29.0+), "appliance"?}`: records a decision: `{"signature": {...}}` with its `review_state`; 404 `not_found`, 400 `invalid_review` |
 | `POST /api/signatures` | `{"kind": "steady" or "cycling", "band": "short", "medium" or "long", "power_w", "label"}`: the signature of an appliance not seen yet: `{"signature": {...}, "created": true}`; an existing unnamed signature at that power is returned as is (`created: false`); 409 `conflict` when it already belongs to another appliance |
@@ -931,6 +939,14 @@ An appliance may also have `examples` (add-on 0.12.0+, #17), at most 20: the
 uses labelled in the panel's *Live* tab, see [Labelled examples](#labelled-examples).
 They do not change the analysis options (labelling never restarts the live
 view).
+
+With the list, the integration may send `estimate_marks` (add-on 0.48.0+,
+#175): the energy sensors of the Energy dashboard you marked as estimates in
+the panel (`["sensor.oven_template_energy"]`, at most 200). The add-on does
+not subtract them as sub-meters (role `marked` in the report's
+`config.tracked`): their load stays in the house curve. Absent means none
+(an older integration, or no mark); an add-on before 0.48.0 refuses the key,
+so the integration sends it only to a newer one.
 
 ### Labelled examples
 

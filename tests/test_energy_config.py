@@ -433,6 +433,54 @@ class DeriveTests(unittest.TestCase):
         )
         self.assertEqual(d.config.submeters, [])
 
+    def test_marked_estimate_is_not_subtracted(self):
+        """A template the user marked as an estimate (#164, #175) is not a
+        sub-meter: its load stays in the residual, to be found. The mark is
+        per device and reversible; nothing else changes."""
+        h = self._plug_and_relay()
+        h.add(energy("sensor.oven_template_energy"), None, "template")
+        h.add(power("sensor.oven_template_power", "1500"), None, "template")
+        h.devices.append({"stat_consumption": "sensor.oven_template_energy", "name": "Oven"})
+        plug, oven = "sensor.fridge_plug_power", "sensor.oven_template_power"
+        unmarked = derive(h.prefs(), h.states, h.registry)
+        self.assertEqual([s.entity_id for s in unmarked.config.submeters], [plug, oven])
+        self.assertEqual({t.name: t.role for t in unmarked.tracked}["Oven"], "submeter")
+        marks = {"estimate_marks": ["sensor.oven_template_energy"]}
+        d = derive(h.prefs(), h.states, h.registry, marks)
+        self.assertEqual([s.entity_id for s in d.config.submeters], [plug])
+        roles = {t.name: (t.role, t.power_entity) for t in d.tracked}
+        self.assertEqual(roles["Oven"], ("marked", oven))
+        self.assertEqual(roles["Fridge"], ("submeter", plug))
+        self.assertEqual([s.entity_id for s in d.config.switched_loads], ["switch.water_heater"])
+        self.assertEqual(d.findings, unmarked.findings)
+        # a mark of a device that is not in the dashboard changes nothing
+        other = derive(h.prefs(), h.states, h.registry, {"estimate_marks": ["sensor.nope_energy"]})
+        self.assertEqual(other.config.submeters, unmarked.config.submeters)
+        # a relay's estimate stays a switched load, a nested device nested
+        h.devices.append(
+            {
+                "stat_consumption": "sensor.fridge_plug_energy",
+                "included_in_stat": "sensor.oven_template_energy",
+            }
+        )
+        h.devices.pop(0)
+        d = derive(
+            h.prefs(),
+            h.states,
+            h.registry,
+            {"estimate_marks": ["sensor.water_heater_energy", "sensor.fridge_plug_energy"]},
+        )
+        roles = {t.energy_entity: t.role for t in d.tracked}
+        self.assertEqual(roles["sensor.water_heater_energy"], "switched")
+        self.assertEqual(roles["sensor.fridge_plug_energy"], "nested")
+        # unavailable now: not kept to be subtracted on a past day either (#104)
+        h = self._plug_and_relay()
+        h.add(energy("sensor.oven_template_energy", "unavailable"), None, "template")
+        h.add(power("sensor.oven_template_power", "unavailable"), None, "template")
+        h.devices.append({"stat_consumption": "sensor.oven_template_energy", "name": "Oven"})
+        self.assertEqual([m.entity_id for m in derive(h.prefs(), h.states, h.registry).dormant], [oven])
+        self.assertEqual(derive(h.prefs(), h.states, h.registry, marks).dormant, [])
+
     def test_power_for_ignores_power_factor(self):
         h = meter_with_channels()
         idx = _Index(h.states, h.registry)

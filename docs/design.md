@@ -3087,6 +3087,7 @@ read.
 | `switched` | Estimated from a `switch` or `input_boolean` | A switched load: measured from the steps at its transitions |
 | `estimated` (excluded) | Estimated from a switch listed in `excluded_switched_loads` | Subtracted like any estimate (§ 8.2) |
 | `excluded` | Sub-meter or estimate whose power sensor is listed in `excluded_submeters` | Not subtracted: its power stays in the residual (§ 9) |
+| `marked` | Its energy sensor is one the user marked as an estimate (`estimate_marks`, pushed with the appliances, #164, #175), not driven by a switch nor nested | Not subtracted: a template computing a fixed power is no measurement; its load stays in the residual, to be found (never kept to be subtracted on a past day either, #104) |
 | `nested` | `included_in_stat` points to another tracked device | Not subtracted (never twice) |
 | `teacher` | Its power sensor teaches an appliance (§ 8.6) | Not subtracted, read for the ground truth |
 | `energy_only` | No power sensor found; or (#79) its power sensor stayed flat all day while its energy counter increased | Not used; finding `no_power_sensor`, or `flat_power_sensor` for that day |
@@ -3269,8 +3270,8 @@ JSON in and out; request bodies are limited to 64 KB (413 above).
 | `POST /api/analyze?day=YYYY-MM-DD` | `200 {"day", "ok": true}`, else `{"day", "ok": false, "error", "message"}` with `invalid_day` 400 (not a date, or not over), `no_grid` / `no_data` / `partial_day` 422, `ha_error` 502, `internal` 500 |
 | `GET /api/settings` | `200 {"settings", "options", "defaults", "automatic"}` (§ 9) |
 | `PUT /api/settings` | Replaces the settings: `200 {"settings": <as stored>}`; `400 {"error": "invalid_settings" \| "invalid_json", "message"}` |
-| `GET /api/appliances` | `200 {"appliances": [...]}`: the user's appliances (§ 8.2) |
-| `PUT /api/appliances` | Replaces them: `200 {"appliances": <as stored>}`; `400 {"error": "invalid_appliances" \| "invalid_json", "message"}` |
+| `GET /api/appliances` | `200 {"appliances": [...], "estimate_marks": [...]}`: the user's appliances (§ 8.2) and estimate marks (§ 8.5, #175) |
+| `PUT /api/appliances` | Replaces them: `{"appliances", "estimate_marks"?}` (absent: none) → `200 {"appliances": <as stored>, "estimate_marks": [...]}`; `400 {"error": "invalid_appliances" \| "invalid_json", "message"}` |
 | `GET /api/review` | `200 {"criteria": {min_uses, min_days, wait_days, wait_factor}, "now", "counts": {proposed, waiting, ignored, validated, measured (0.40.0+, § 8.12)}, "signatures": [...], "suggest": {computed_at, days, candidates, attribute_candidates, min_score, unrecorded_domains, unrecorded_entities}}`: the registry signatures `proposed` (most weighted energy first), `waiting` and `ignored`, each with its `review_state` (§ 8.3) and, when some entity matches, its `suggestions` (§ 8.4) |
 | `POST /api/review` | `{"id", "action": "validate" \| "wait" \| "ignore" \| "restore" \| "reopen" (0.29.0+, back to review, § 8.3), "appliance"?}`: `200 {"signature"}` with its `review_state`; `404 not_found`; `400 invalid_review` (`validate` needs `appliance`) |
 | `POST /api/signatures` | `{"kind", "band", "power_w", "label"}`: the signature of an appliance not seen yet: `200 {"signature", "created"}` (an existing unnamed signature at that power is returned, `created: false`); `409 {"error": "conflict", "message", "id"}` when that signature belongs to another appliance; `400 invalid_signature` |
@@ -3999,7 +4000,14 @@ removes the device in the store's `estimate_marks` (statistic ids, in Home Assis
 backups); marking is refused for a device that is not in the dashboard (`not_found`), one of
 ours (`invalid_format`) or one that is not computed (`measured`); removing a mark is always
 accepted. The mark changes nothing in the dashboard; `energy_mapper/tracking` lists each
-device with `estimate` (marks included), `computed` and `marked`. The records live in the integration's store (`takeovers`: appliance key →
+device with `estimate` (marks included), `computed` and `marked`. The marks the integration
+honours (those of computed devices of the dashboard) go to the add-on with the appliances
+(`PUT /api/appliances`, `estimate_marks`, #175), at once after a mark and at each
+synchronisation (`_pushed` holds the appliances and the marks): the add-on's `derive()` gives
+the device the role `marked` (§ 5), not subtracted, so its load stays to be found until an
+appliance replaces it. The key is sent only when there are marks and to an add-on 0.48.0+
+(`ESTIMATE_MARKS_MIN_ADDON`; an older one refuses unknown keys); if the add-on still refuses
+them (`invalid_appliances`, its version unknown), the appliances are sent again without them. The records live in the integration's store (`takeovers`: appliance key →
 `{statistic_id, replaced, children, name, at}`), in Home Assistant's backups. A new take-over
 overwrites a stale record of the same appliance.
 
@@ -5238,9 +5246,11 @@ step stays. Multi-phase appliances (§ 4.9): two appliances back to
   device); a signature appliance gets no suggestion and is added instead. A device is an
   estimate only when Home Assistant says so (`source_entity`, powercalc, or a Riemann sum /
   utility meter of one, #140): a template sensor computing a fixed power is a real measurement
-  for the integration until the user marks it as an estimate (#164). The mark is only the
-  integration's: the add-on still subtracts a marked template as a sub-meter until it is
-  replaced (§ 5). A YAML sensor of another computing integration (`group`, `min_max`,
+  for the integration until the user marks it as an estimate (#164); the add-on then stops
+  subtracting it (#175, add-on 0.48.0+; an older add-on still subtracts it until it is
+  replaced), from the next analysis: the past days keep their reports until analysed again.
+  A marked template is suggested for an appliance only when it is attached to a relay's
+  device; the relay its formula reads is not looked for. A YAML sensor of another computing integration (`group`, `min_max`,
   `statistics`) cannot be marked. Merging away a
   taken-over appliance raises the same Repairs issue as a deletion; restoring then counts
   the former device next to the target appliance if the target's statistic is in the
