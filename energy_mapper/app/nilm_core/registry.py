@@ -411,6 +411,8 @@ def update(
                 continue
             if x.get("multiphase"):
                 continue  # a recognised cycle: its signature is learned from the candidates
+            if x.get("carried"):
+                continue  # a block that began the day before: that day's use (#163)
             if a.power > 0 and a.end > a.start:
                 if a.taught:  # the use of a taught appliance: its signature's, not clustered
                     taught_acts.setdefault(a.taught, []).append(a)

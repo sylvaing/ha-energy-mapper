@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.46.0
+## 0.47.0
 
 - Multi-phase cycles: a programme is learned from the days where its cycle
   is not alone too (#161).
@@ -31,6 +31,27 @@
 - Nothing changes in the cycles recognised once a programme is validated,
   nor in the rest of the analysis; `cycles` (the candidates) of a day can
   differ.
+
+## 0.46.0
+
+- Blocks of variable power (`variable_blocks`, or a named variable
+  appliance): a block running at midnight is one use, of the day it started
+  (#163). A heat pump's night block was a stub on the first day (up to
+  midnight, or nothing when it started in the last quarter of an hour) and a
+  second block on the next day: two uses, two occurrences in the registry,
+  often two signatures. As for the multi-phase cycles (#131):
+  - the day of its start reads it whole in the hours after the day (the
+    4 h 20 already read for the cycles, as far as they are recorded), what
+    explains those hours taken out (the uses paired there, the switched
+    loads);
+  - the next day finds it again as a `carried` block (`carried: true` in the
+    report's activations): the energy of its own hours, no use of its own
+    (not counted by the registry nor in the hourly statistics' uses);
+  - the energy is split at midnight, not moved.
+  A steady use running through midnight no longer leaves a stub block on
+  the day of its start. Limits: a block is read as far as the look-ahead
+  goes, and one that started more than 3 hours before midnight is still
+  only counted up to midnight on the next day's side.
 
 ## 0.45.0
 

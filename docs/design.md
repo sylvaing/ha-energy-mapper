@@ -142,7 +142,8 @@ sequenceDiagram
   read from 3 hours before midnight so that loads already on at midnight are seen, and (add-on
   0.32.0+, #131) up to 4 h 20 after the end of the day, as far as the recorder has them
   (`CycleConfig.lookahead_s`): those hours are read **for the multi-phase cycles only** (§ 4.9,
-  point 7; and, add-on 0.39.0+, to measure whole the runs of an appliance that learns from its
+  point 7; add-on 0.46.0+, also for the blocks of variable power running at midnight,
+  § 4.17; and, add-on 0.39.0+, to measure whole the runs of an appliance that learns from its
   operation state, § 8.6), split from the day's history before anything else reads it (`split_histories`).
   The report keeps how long was read (`ahead_s`). A day analysed before those hours exist (a
   restart just after midnight, an `analysis_time` before 04:20) is analysed with what there
@@ -2783,7 +2784,58 @@ engine paired it; a block whose level before is itself unexplained load (another
 just ended, a load on since before the context) is measured from that level; an unpaired
 steady load of a quarter of an hour or more is a block too, so on an installation without a
 variable appliance the `var-` signatures are cooking sessions and the like, which the review
-lets the user ignore; a block crossing midnight is two.
+lets the user ignore.
+
+**A block and midnight** (#163, add-on 0.46.0+). A day was analysed on its curve up to
+midnight, so a heat pump's night block was a stub on the day of its start (23:10 → 00:00, or
+nothing when it started in the last quarter of an hour) and a second block on the next day,
+which finds it whole in its 3 hours of context: two uses, two occurrences in the registry and
+often two signatures, the stub's high level being that of the first hour. The rules are those
+of the cycles (§ 4.9, point 7), on the same look-ahead:
+
+- **The day of its start finds it whole.** `find_blocks(..., ahead=(points, uses, loads))`
+  reads the curve going on after the day (the view of the cycles, `_ahead_view`, as far as
+  the hours after the day are recorded: 4 h 20 at most). What explains those hours is taken
+  out as it is during the day: the uses that view pairs and that end after midnight
+  (`_Stepwise.beyond`; a recognised cycle is already an activation of the day), and its
+  switched loads from midnight on (`left_over(later=...)`; before midnight the day's own
+  stay). Without them a water heater switched on at 00:12, two minutes after the end of a
+  block, would carry the block on at 3 kW. A named appliance's block absorbs the pairs of
+  its modulation after midnight too. The blocks that **start** after midnight are still the
+  next day's.
+- **The next day carries it.** A block that began before the day is `carried`
+  (`VariableActivation.carried`, `carried: true` in the report): it stays an activation of
+  that day, so that the curve, the hourly statistics and the named appliance's absorption
+  have it, but it is no use of that day: the registry does not cluster it nor list its
+  occurrence (`registry.update`), and the hourly statistics do not count it in `uses`.
+- **The energy is split at midnight, not moved**, as for a cycle: each day's curve takes
+  what the block drew during its own hours (`overlap_energy_wh`).
+
+A steady use that runs through midnight (a heater from 23:30 to 00:30) is still a pair of
+the next day only; the day of its start, which now sees it paired in the hours after it, no
+longer makes a block of its first half hour (that stub was a use of a `var-` signature; its
+energy before midnight is *other* again, as without the option). Away from midnight a report
+is the same with and without the hours after the day (tested).
+
+Limits: a block still running at the end of the look-ahead is reported as far as it was read
+(a night block that ends at 04:30 is reported to 04:20; the next day's curve has the rest); a
+block that started more than 3 hours before midnight is not found again by the next day (its
+level before is not in the context), so its hours after midnight stay *other* there, as
+before; the two days measure the block with their own base load and their own uses, and when
+they disagree on its start around midnight it is a use of both days or of none; a day
+analysed before the hours after it are recorded reports the stub, and is analysed again
+(§ 3, `ahead_s`).
+
+Measured on the installation of #133 below (same replay, add-on 0.41.0 → 0.46.0): the three
+night blocks that run through midnight were a stub and a block each and are one block, of
+the day of their start (23:20 → 03:36, 3.15 kWh; 23:10 → 04:20, 4.5 kWh; 22:32 → 04:20,
+4.2 kWh), and the block running at the end of the data is whole. 48 → 45 blocks (47 → 44
+with `pulse_trains`, 47 → 44 named, 45 → 42 named with `pulse_trains`); the runs found, the
+energy in the blocks and the energy the sub-meter confirms are equal in the
+four configurations (each day's curve had those hours already), and the registry keeps its 2
+signatures (4 named) with 66 uses instead of 71. On the reference installation (15 days, no
+heat pump) no block touches midnight and the benchmark is identical with `--variable` and
+with `--variable --pulses`.
 
 **Against a heat pump's own sub-meter** (#133, add-on 0.38.0). A contributor's house meter
 replayed day by day as the service does (the registry carried from day to day; the heat pump's
@@ -3087,7 +3139,7 @@ powers that do not compress, is 37 KB a day (3.3 MB over 90 days). A summary kee
 | `submeters` | The measured and estimated devices one by one (add-on 0.28.0+, § 4.7): `[{entity_id, name, estimated, energy_kwh, power: [[bucket, W]], running_w, on_s}]`, in the order of the configuration, without those that drew nothing; `power` are the changes of the per-minute power, the bucket counted from `start` in `curve_step_s`; a summary has no `power` but keeps `running_w` (power while it runs, null when it drew nothing) and `on_s` (time above standby), the compact profile of add-on 0.44.0+ (§ 4.7, #162). `energy_kwh.submetered` and `.estimated` stay their sums |
 | `peaks` | `{start, end, max_ts, house_w, grid_w, pv_w, parts: [{kind: submetered\|estimated\|known\|signature, name, power_w, scaled_from_w?, since?, registry_id?, devices?}], unexplained_w, notable}`; a `submetered` or `estimated` part has `devices` (add-on 0.28.0+): `[{entity_id, name, power_w}]`, its devices drawing 5 % of it or more, the 5 largest; the parts are capped like the curve (#107: sub-meters as measured, then known loads, then signatures, scaled to what is left; `scaled_from_w` the power before; a part with nothing left is not listed), so `unexplained_w` ≥ 0 |
 | `known_loads` | Switched loads: `{name, entity_id, power_w, transitions, matched, on_states, inverted, on_s}`; an operation-state load (add-on 0.14.0+) adds `mode: "run"` and `runs`, a variable load (add-on 0.26.0+, § 4.3) `mode: "variable"` and `runs` |
-| `activations` | `{start, end, power_w, cycling, duty, on_s, period_s, signature, registry_id}`; a burst series (add-on 0.16.0+, § 4.5) is `cycling` and adds `blocks` (`[[start, end]]`: when it was on, bursts less than 2 minutes apart as one); a recognised multi-phase cycle (add-on 0.10.0+) adds `multiphase: true` and `phases`, its `power_w` is its mean power and its `signature` the registry id of its template; a block of variable power (add-on 0.25.0+, § 4.17) adds `variable: true`, `level_w` and `max_w`, its `power_w` is its high level and `duty` its mean over it; a long small use of a known signature (add-on 0.19.0+, § 4.14) adds `small: true`, `how`, `on`, `off` A long small use found by the template of a taught appliance (add-on 0.22.0+, § 4.16) also has `taught`, the registry id of that signature. |
+| `activations` | `{start, end, power_w, cycling, duty, on_s, period_s, signature, registry_id}`; a burst series (add-on 0.16.0+, § 4.5) is `cycling` and adds `blocks` (`[[start, end]]`: when it was on, bursts less than 2 minutes apart as one); a recognised multi-phase cycle (add-on 0.10.0+) adds `multiphase: true` and `phases`, its `power_w` is its mean power and its `signature` the registry id of its template; a block of variable power (add-on 0.25.0+, § 4.17) adds `variable: true`, `level_w` and `max_w`, its `power_w` is its high level and `duty` its mean over it, and (add-on 0.46.0+) `carried: true` when it began the day before, which reports it: here it is the energy of its hours after midnight, not a use; a long small use of a known signature (add-on 0.19.0+, § 4.14) adds `small: true`, `how`, `on`, `off` A long small use found by the template of a taught appliance (add-on 0.22.0+, § 4.16) also has `taught`, the registry id of that signature. |
 | `small_uses` | Only with the noise-adaptive threshold (add-on 0.17.0+, § 4.2): the uses under the fixed thresholds, `{start, end, power_w, on_w, off_w}` (`on_w` / `off_w`: the size of its two steps). Kept apart: never in `activations`, `signatures`, the curve's breakdown nor the registry. A long one (add-on 0.19.0+, § 4.14) adds `long: true`, `how: detected\|completed`, `on` and `off` (`detected\|level`); the registry reads those, and once they are a signature of kind `small` its uses are activations instead |
 | `cold` | Only with the cold appliances (add-on 0.18.0+, § 4.13): per appliance `{id, on_w, off_w, power_w, on_s, on_modes_s, run_s, pause_s, period_s, duty, learned_cycles, cycles: [{start, end, how: detected\|completed\|placed\|filled}], counts, estimated: [{start, end, power_w}], energy_kwh, estimated_kwh, model?, registry_id}`; `estimated_kwh` is the part of `energy_kwh` estimated from the duty where the appliance was not followed |
 | `reactive_var` | Only with the reactive power (add-on 0.20.0+, § 4.15), on a small use, an activation made of two steps, a cold appliance, where it was measured: the reactive power of the load, var. `quality.reactive`: `{source: power_factor\|reactive_power, usable, reason?, resolution, sign_readings?, sign_against?, steps, low_steps}` |
@@ -4618,7 +4670,8 @@ after.
   repository**. Days are the whole local days of the export (`--tz`).
 - **Real analysis**: each day is analysed with every sub-meter subtracted, on **the window the
   service analyses it on** (`service._run_day`): its 3 hours of context before the day and
-  nothing after its end (#115), but the 4 h 20 the cycles alone read (#131, § 4.9: `ahead`,
+  nothing after its end (#115), but the 4 h 20 the cycles and the blocks of variable power
+  alone read (#131, § 4.9, and #163, § 4.17: `ahead`,
   as the service gives it; a recognised cycle that runs through midnight is in the
   activations of its two days and is counted once). The tool used to add half an hour on each side; a load that
   runs across midnight was then closed in the benchmark and not in the service, which on one

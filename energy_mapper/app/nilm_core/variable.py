@@ -17,6 +17,14 @@ for a quarter of an hour or more; a stop of a few minutes it comes back from
 the level before (its exact energy), whatever the shape of its start, of its
 plateau and of its end.
 
+A block and midnight (#163). A day's analysis reads the hours before it (the
+context) and, when it is given them, a few hours after it (``ahead``, the
+look-ahead of the multi-phase cycles, #131): a block running at midnight is
+found whole from either side. The day of its **start** reports it, once;
+the next day finds it again in its context as a ``carried`` block, which is
+that day's energy after midnight and no use of it. Its energy is not moved:
+each day counts what the block drew during its own hours.
+
 It is additive: nothing the step engine found moves (the pairs inside a
 block are taken out before it is measured), only the unexplained energy
 shrinks. Pure Python, standard library only; a day costs a few thousand
@@ -88,6 +96,9 @@ class VariableActivation(Activation):
     level_w: float = 0.0  # what was left before it started
     max_w: float = 0.0  # its highest minute
     variable: bool = True
+    # began before the period and runs into it (#163): the day of its start
+    # reports it; here it is the energy of its hours, not a use
+    carried: bool = False
 
     def _bucket(self, ts: float) -> int:
         return int((ts - self.start) // self.resolution_s)
@@ -176,6 +187,7 @@ def left_over(
     known: Iterable = (),
     res: float = 60.0,
     base_w: float | None = None,
+    later: tuple[float, Iterable] | None = None,
 ) -> tuple[float, list[float | None]]:
     """``(t0, values)``: what is left of the residual load in each bucket of
     ``res`` seconds from ``t0`` once the switched loads (``known``:
@@ -186,13 +198,24 @@ def left_over(
     the buckets, the rule of the report's base load): a relay on whose
     thermostat is open is counted at its power while it draws nothing, and
     the curve gives it only what is there. Without the floor, the end of such
-    an on-period would be a rise of its whole power."""
+    an on-period would be a rise of its whole power.
+
+    ``later``: ``(since, loads)``, the switched loads of the hours read after
+    the period (#163): taken out from ``since`` on only, ``known`` being
+    those of the period."""
     t0 = math.floor(points[0][0] / res) * res
     n = int((points[-1][0] - t0) // res) + 1
     load = _bucket_means(points, t0, n, res)
     claimed = [0.0] * n
     for k in known:
         _claim_known(claimed, t0, res, k)
+    if later is not None:
+        since, loads = later
+        after = [0.0] * n
+        for k in loads:
+            _claim_known(after, t0, res, k)
+        for i in range(max(int(math.ceil((since - t0) / res)), 0), n):
+            claimed[i] += after[i]
     for a in explained:
         if isinstance(a, Track):  # a cold appliance: its runs, and its estimate where not followed
             for c0, c1, _ in a.cycles:
@@ -258,13 +281,20 @@ def find_blocks(
     end: float | None = None,
     config: VariableConfig | None = None,
     base_w: float | None = None,
+    ahead: tuple[Sequence[tuple[float, float]], Iterable, Iterable] | None = None,
 ) -> list[VariableActivation]:
     """The blocks of variable power in what the analysis left (see the
-    module docstring), those overlapping ``[start, end)``.
+    module docstring), those overlapping ``[start, end)``; one that began
+    before ``start`` is marked ``carried`` (#163).
 
     ``points`` is the residual load; ``explained`` the uses already found
     (activations, cold appliances, small uses); ``known`` the switched
     loads; ``base_w`` the base load (see :func:`left_over`).
+
+    ``ahead`` (#163): ``(points, uses, loads)``, the same curve going on
+    after ``end``, the uses only it has and its switched loads. A block
+    running at ``end`` is then measured to its own end (the blocks that
+    start after ``end`` are still the next period's).
 
     The candidate multi-phase cycles (#26) are not taken out: one is found
     around any heating-like use, and a recognised one is an activation."""
@@ -272,7 +302,14 @@ def find_blocks(
     if not points or threshold_w <= 0:
         return []
     res = cfg.resolution_s
-    t0, free = left_over(points, explained, known, res, base_w)
+    later = None
+    if ahead is not None and end is not None:
+        more, uses, loads = ahead
+        last = points[-1][0]
+        points = [*points, *(p for p in more if p[0] > last)]
+        explained = [*explained, *uses]
+        later = (end, loads)
+    t0, free = left_over(points, explained, known, res, base_w, later)
     n = len(free)
     before = max(int(cfg.before_s // res), 1)
     rise = max(int(math.ceil(cfg.rise_s / res)), 1)
@@ -342,6 +379,7 @@ def find_blocks(
                     resolution_s=res,
                     level_w=round(level, 1),
                     max_w=round(max(profile), 1),
+                    carried=start is not None and b0 < start,
                 )
             )
         i = j  # a run that is not a block is passed over as a whole

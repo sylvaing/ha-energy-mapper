@@ -117,7 +117,7 @@ one cycling use too, from its fourth regular burst.
   another appliance heating at another power between a cycle's heatings, or over one of
   them (a towel rail, an oven, a car charging: the usual night of a house that starts its
   loads at the same off-peak hour), no longer cuts the cycle in pieces: the programme is
-  learned on those nights too. Since add-on 0.46.0 a programme seen whole twice is also found
+  learned on those nights too. Since add-on 0.47.0 a programme seen whole twice is also found
   inside the cycles that hold more than it (an unrelated use of the same power between its
   heatings, two runs back to back), which then count as cycles of it, and a load that only
   ever heats in the middle of another appliance's cycle is no longer proposed as a cycle of
@@ -713,7 +713,8 @@ on/off states come with real-time detection
 - **Variable loads**: with the experimental *blocks of variable power* option (add-on 0.25.0,
   off by default), a block that only shows as unexplained energy (a heat pump's ramp, its
   modulation, its end in stages) becomes one use, a stop of up to 5 minutes (a defrost)
-  included since add-on 0.38.0; a low stage close to the house's own load ends the block, two
+  included since add-on 0.38.0, and a block running at midnight counted once, on the day it
+  started, since add-on 0.46.0; a low stage close to the house's own load ends the block, two
   variable appliances running at once are one block, an unpaired steady load of a quarter of an hour or more becomes a block too, and
   the live view does not show them.
 - The **meter rate** sets the shortest visible use: an appliance must last at least two meter
@@ -945,7 +946,7 @@ quatrième rafale régulière.
   chauffes d'un cycle, ou par-dessus l'une d'elles (un sèche-serviettes, un four, une voiture
   en charge : la nuit ordinaire d'une maison qui lance ses appareils à la même heure creuse),
   ne coupe plus le cycle en morceaux : le programme est appris ces nuits-là aussi.
-  Depuis l'add-on 0.46.0, un programme vu deux fois en entier est aussi retrouvé à l'intérieur
+  Depuis l'add-on 0.47.0, un programme vu deux fois en entier est aussi retrouvé à l'intérieur
   des cycles qui contiennent autre chose (une utilisation sans rapport, de la même puissance,
   entre ses chauffes ; deux cycles à la suite), qui comptent alors comme des cycles de ce
   programme, et un appareil qui ne chauffe jamais qu'au milieu du cycle d'un autre n'est plus
@@ -1601,7 +1602,8 @@ La puissance et l'état de marche en direct viendront avec la détection en temp
 - **Charges variables** : avec l'option expérimentale *blocs de puissance variable* (add-on
   0.25.0, désactivée par défaut), un bloc qui n'apparaît que comme énergie inexpliquée (la
   rampe d'une pompe à chaleur, sa modulation, sa fin par paliers) devient un usage, arrêt de
-  5 minutes au plus (un dégivrage) compris depuis l'add-on 0.38.0 ; un palier bas proche de la
+  5 minutes au plus (un dégivrage) compris depuis l'add-on 0.38.0, et un bloc en cours à minuit
+  compté une seule fois, le jour de son départ, depuis l'add-on 0.46.0 ; un palier bas proche de la
   consommation propre de la maison termine le bloc, deux appareils variables en même temps font
   un seul bloc, une charge constante non appariée d'un
   quart d'heure ou plus devient aussi un bloc, et la vue en direct ne les montre pas.
