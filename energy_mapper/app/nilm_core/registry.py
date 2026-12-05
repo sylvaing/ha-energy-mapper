@@ -1048,6 +1048,54 @@ def variable_models(registry: Mapping | None) -> list[dict]:
     return out
 
 
+def variable_others(registry: Mapping | None, config: vb.VariableConfig | None = None) -> list[dict]:
+    """``[{id, kind, band, power_w}]``: the appliances of their own next to
+    the named variable appliances (#133), for the daily analysis
+    (``AnalysisConfig.variable_others``).
+
+    The steps of a variable appliance's modulation are paired into uses that
+    only exist inside its blocks, of whatever size the modulation had. So a
+    signature of simple or cycling uses that an appliance names or the review
+    validated, or whose occurrences were seen ``own_uses`` times **not
+    inside** a block of a named variable signature (theirs, with the margin
+    of the absorption), is another appliance: a kettle, a hob, a water
+    heater. A named block leaves its uses alone, also when they fall inside
+    it. Empty while no variable signature is named."""
+    cfg = config or vb.VARIABLE
+    sigs = (registry or {}).get("signatures") or []
+    named = {m["id"] for m in variable_models(registry)}
+    if not named:
+        return []
+    margin = cfg.absorb_margin_s
+    blocks = sorted(
+        (float(o[0]) - margin, float(o[0]) + float(o[1]) + margin)
+        for s in sigs
+        if s["id"] in named
+        for o in s.get("occurrences") or []
+    )
+    starts = [b[0] for b in blocks]
+    ends: list[float] = []  # the furthest end of the blocks begun by each one
+    for _, e in blocks:
+        ends.append(max(e, ends[-1]) if ends else e)
+
+    def inside(o) -> bool:
+        i = bisect.bisect_right(starts, float(o[0]))
+        return i > 0 and ends[i - 1] >= float(o[0]) + float(o[1])
+
+    out = []
+    for s in sigs:
+        if s.get("kind") not in ("steady", "cycling") or is_taught(s) or not (s.get("power_w") or 0) > 0:
+            continue
+        own = bool(s.get("label")) or (s.get("review") or {}).get("state") == "validated"
+        if not own:
+            own = sum(1 for o in s.get("occurrences") or [] if not inside(o)) >= cfg.own_uses
+        if own:
+            out.append(
+                {"id": s["id"], "kind": s["kind"], "band": s.get("band"), "power_w": float(s["power_w"])}
+            )
+    return out
+
+
 def small_models(registry: Mapping | None) -> list[dict]:
     """The signatures of the long small uses (#110), for the daily analysis
     (``AnalysisConfig.small_models``): ``{id, power_w}``, with

@@ -162,7 +162,13 @@ from nilm_core.groundtruth import Run, merge_evaluations, runs_of  # noqa: E402
 from nilm_core.known import RUN, UNAVAILABLE, Envelope, measure_run, state_intervals  # noqa: E402
 from nilm_core.quality import visible_w  # noqa: E402
 from nilm_core.reactive import agree as same_reactive  # noqa: E402
-from nilm_core.registry import MULTIPHASE, cold_models, small_models, variable_models  # noqa: E402
+from nilm_core.registry import (  # noqa: E402
+    MULTIPHASE,
+    cold_models,
+    small_models,
+    variable_models,
+    variable_others,
+)
 from nilm_core.registry import update as update_registry  # noqa: E402
 from nilm_core.report import reactive_of, split_histories  # noqa: E402
 from nilm_core.signal import build_samples, parse_numeric, scaled, sum_series  # noqa: E402
@@ -463,6 +469,7 @@ def _in_order(
             cold_models=cold_models(registry) if config.cold_config() is not None else [],
             small_models=small_models(registry),
             variable_models=variable_models(registry),
+            variable_others=variable_others(registry),
             taught_watch=watch,
         )
         reports[day] = analyze(windows[day], cfg, start, end, local_hour=hour, ahead=(aheads or {}).get(day))

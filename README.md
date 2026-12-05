@@ -121,7 +121,7 @@ one cycling use too, from its fourth regular burst.
   inside the cycles that hold more than it (an unrelated use of the same power between its
   heatings, two runs back to back), which then count as cycles of it, and a load that only
   ever heats in the middle of another appliance's cycle is no longer proposed as a cycle of
-  its own. Since add-on 0.49.0 a single heating followed by the evening's lights and
+  its own. Since add-on 0.50.0 a single heating followed by the evening's lights and
   television is no longer a candidate cycle, an undeclared water heater is no longer proposed
   as a cycle, and two runs back to back are both learned from. A heating mixed with
   another load, and a heat-pump dryer (no heating phase: follow its state instead) are not
@@ -440,7 +440,9 @@ you validate**. From the integration page you can:
   whatever its power does, and the power changes inside a run are its own, never other
   appliances to review (an appliance used during one of its runs is counted in it). Without
   such an entity, with the *blocks of variable power* option, name its `var-…` signature in
-  the review: its blocks then take back the short uses its modulation made;
+  the review: its blocks then take back the uses its modulation made, also those of a run the
+  pairing took first (a hot-water run; add-on 0.49.0), and leave alone the appliances seen on
+  their own: a signature you named or validated, or seen three times away from its blocks;
 - **rename** it (its menu → *Reconfigure* → *Rename*): the device, its entities and its energy
   statistic take the new name; entity ids and statistic ids do not change;
 - **change its link**: to another switch (and on-states), or to a **power sensor** that
@@ -955,7 +957,7 @@ quatrième rafale régulière.
   entre ses chauffes ; deux cycles à la suite), qui comptent alors comme des cycles de ce
   programme, et un appareil qui ne chauffe jamais qu'au milieu du cycle d'un autre n'est plus
   proposé comme un cycle à part entière.
-  Depuis l'add-on 0.49.0, une chauffe isolée suivie des lumières et de la télévision de la
+  Depuis l'add-on 0.50.0, une chauffe isolée suivie des lumières et de la télévision de la
   soirée n'est plus un cycle candidat, un chauffe-eau non déclaré n'est plus proposé comme un
   cycle, et deux cycles lancés à la suite servent tous les deux à l'apprentissage.
   Une chauffe
@@ -1309,7 +1311,10 @@ pour les **appareils pilotés** (dès que leur puissance a été apprise) et, de
   pendant une marche sont les siennes, jamais d'autres appareils à examiner (un appareil
   utilisé pendant une de ses marches est compté dedans). Sans une telle entité, avec l'option
   *blocs de puissance variable*, nommez sa signature `var-…` dans la revue : ses blocs
-  reprennent alors les usages courts nés de sa modulation ;
+  reprennent alors les usages nés de sa modulation, y compris ceux d'une marche que
+  l'appariement avait prise d'abord (une production d'eau chaude ; add-on 0.49.0), et laissent
+  tranquilles les appareils vus seuls : une signature que vous avez nommée ou validée, ou vue
+  trois fois en dehors de ses blocs ;
 - le **renommer** (son menu → *Reconfigurer* → *Renommer*) : l'appareil, ses entités et sa
   statistique d'énergie prennent le nouveau nom ; les identifiants d'entités et de
   statistique ne changent pas ;

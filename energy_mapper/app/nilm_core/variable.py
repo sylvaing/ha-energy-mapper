@@ -35,12 +35,13 @@ from __future__ import annotations
 
 import math
 import statistics
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 
 from .activations import Activation
 from .cold import Track
 from .known import PROFILED, KnownLoad
+from .signatures import duration_band
 
 KIND = "variable"
 GROUP = (KIND, KIND)  # (kind, band) of the signatures
@@ -74,6 +75,15 @@ class VariableConfig:
     # (this margin on each side) not above this share of its highest power
     absorb_margin_s: float = 300.0
     absorb_share: float = 1.25
+    # ... but not the uses of an appliance of its own (#133): a signature the
+    # registry saw this many times not inside one of its blocks
+    # (``variable_others``), matched as the registry does (kind, duration
+    # band, power within ``own_tol``)
+    own_uses: int = 3
+    own_tol: float = 0.12
+    # a named appliance claims first (#133): its blocks are looked for
+    # before the uses its runs were paired into are taken out
+    claim_first: bool = True
     # the high level of a block (its ``power_w``): this quantile of its profile
     high_quantile: float = 0.9
     # the registry clusters the blocks on their high level within this
@@ -242,17 +252,133 @@ def of_model(block: Activation, models: Sequence[dict], config: VariableConfig |
     return min(near, key=lambda x: x[0])[1] if near else None
 
 
+def of_other(a: Activation, others: Sequence[dict], config: VariableConfig | None = None) -> dict | None:
+    """The appliance of its own (``variable_others``, #133) a use is of: a
+    signature of its kind and duration band whose power is within
+    ``own_tol``, the registry's rule."""
+    if not others:
+        return None
+    tol = (config or VARIABLE).own_tol
+    kind, band = ("cycling", "session") if a.cycling else ("steady", duration_band(a.end - a.start))
+    for o in others:
+        p = float(o.get("power_w") or 0)
+        same = o.get("kind") == kind and (kind == "cycling" or o.get("band") == band)
+        if same and abs(a.power_w - p) <= tol * p:
+            return o
+    return None
+
+
+def absorbable(
+    activations: Sequence[Activation], others: Sequence[dict] = (), config: VariableConfig | None = None
+) -> list[Activation]:
+    """The uses a named variable appliance may take back: simple and cycling
+    ones (not recognised cycles, small uses nor blocks) that are not those
+    of an appliance of its own (:func:`of_other`)."""
+    cfg = config or VARIABLE
+    return [
+        a
+        for a in activations
+        if not any(getattr(a, k, False) for k in ("multiphase", "small", "variable"))
+        and of_other(a, others, cfg) is None
+    ]
+
+
+def _within(a: Activation, b: Activation, margin: float) -> bool:
+    return b.start - margin <= a.start and a.end <= b.end + margin
+
+
+def claim(
+    find: Callable[[list[Activation], list[Activation]], list[Activation]],
+    blocks: Sequence[Activation],
+    uses: Sequence[Activation],
+    later: Sequence[Activation],
+    models: Sequence[dict],
+    config: VariableConfig | None = None,
+    others: Sequence[dict] = (),
+) -> set[int]:
+    """The ``id`` of the uses a named variable appliance claims before the
+    pairing (#133): a run the pairing took first (a hot-water run on top of
+    the heating, paired into dozens of uses of every size) leaves no block,
+    or pieces of one, and a block only absorbs what lies inside it.
+
+    ``find(uses, later)``: the blocks once these uses of the day and of the
+    hours after it are taken out; ``blocks``: those found with all of them
+    out (``find(uses, later)``). The **runs** are the blocks found with the
+    uses the appliance may take back (:func:`absorbable`) left in the curve.
+    A run is the appliance's when one of its blocks lies in it, and a use in
+    it (``absorb_margin_s``, not above ``absorb_share`` x the highest of the
+    named power and of the run's high level) is claimed when
+
+    * the run is there around it **without it** (the others left in): a use
+      that makes the run, or carries it on, is another appliance's (a water
+      heater switched on ten minutes before the heat pump starts) or the
+      whole of a run, which only its power would tell from a heater;
+    * the block found once the claimed uses are back in it does not go
+      **beyond** what they and the blocks it replaces covered: a pair that
+      ended a block at an evening's rise would, taken back, let the block
+      run on through the evening on nothing.
+    """
+    cfg = config or VARIABLE
+    margin = cfg.absorb_margin_s
+    own = [(b, m) for b in blocks if (m := of_model(b, models, cfg)) is not None]
+    if not own:
+        return set()
+    mine = absorbable([*uses, *later], others, cfg)
+    ids = {id(a) for a in mine}
+    if not ids:
+        return set()
+    rest = [a for a in uses if id(a) not in ids], [a for a in later if id(a) not in ids]
+    today = {id(a) for a in uses}
+
+    def held(runs: Sequence[Activation], a: Activation) -> bool:
+        for r in runs:
+            inside = [float(m["power_w"]) for b, m in own if r.start <= b.start and b.end <= r.end]
+            if inside and _within(a, r, margin) and a.power_w <= cfg.absorb_share * max(*inside, r.power_w):
+                return True
+        return False
+
+    runs = find(*rest)
+    claimed: set[int] = set()
+    for a in mine:
+        if not held(runs, a):
+            continue
+        alone = find([*rest[0], a], rest[1]) if id(a) in today else find(rest[0], [*rest[1], a])
+        if held(alone, a):
+            claimed.add(id(a))
+    while claimed:
+        found = find([a for a in uses if id(a) not in claimed], [a for a in later if id(a) not in claimed])
+        back: set[int] = set()
+        for a in mine:
+            if id(a) not in claimed:
+                continue
+            block = next((b for b in found if _within(a, b, margin)), None)
+            if block is None:
+                back.add(id(a))
+                continue
+            spans = [(b.start, b.end) for b, _ in own if b.start < block.end and block.start < b.end]
+            spans += [(x.start, x.end) for x in mine if id(x) in claimed and _within(x, block, margin)]
+            first, last = min(s for s, _ in spans), max(e for _, e in spans)
+            if block.start < first - margin or block.end > last + margin:
+                back.add(id(a))
+        if not back:
+            break
+        claimed -= back
+    return claimed
+
+
 def absorb(
     blocks: Sequence[Activation],
     activations: Sequence[Activation],
     models: Sequence[dict],
     config: VariableConfig | None = None,
+    others: Sequence[dict] = (),
 ) -> set[int]:
     """The ``id`` of the activations a named variable appliance's blocks
     absorb (#16): simple and cycling uses (not recognised cycles, small uses
     nor blocks) lying within one of its blocks (``absorb_margin_s`` on each
     side) and not above ``absorb_share`` x the highest of its power and of
-    the block's highest minute: the steps of its modulation, paired."""
+    the block's highest minute: the steps of its modulation, paired. Not
+    those of an appliance of its own (``others``, #133)."""
     cfg = config or VARIABLE
     out: set[int] = set()
     for b in blocks:
@@ -260,9 +386,7 @@ def absorb(
         if model is None:
             continue
         top = cfg.absorb_share * max(float(model["power_w"]), getattr(b, "max_w", b.power_w))
-        for a in activations:
-            if getattr(a, "multiphase", False) or getattr(a, "small", False) or getattr(a, "variable", False):
-                continue
+        for a in absorbable(activations, others, cfg):
             if (
                 b.start - cfg.absorb_margin_s <= a.start
                 and a.end <= b.end + cfg.absorb_margin_s

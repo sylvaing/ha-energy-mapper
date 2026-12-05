@@ -1106,7 +1106,7 @@ light version (standard library, deterministic, a few ms per day) groups them:
    least 1 kW, 5 min to 2 h, not a kettle) are chained (add-on 0.27.0+): one joins a chain
    when its power is within `bridge_tol` (15 %) of the chain's last heating, it starts at
    most `bridge_s` (2 h 30) after its end (a chain that spans more than `max_cycle_s` is
-   cut, add-on 0.47.0+, point 10, and 0.49.0+, point 11), **whatever runs between them**: a dishwasher's pump
+   cut, add-on 0.47.0+, point 10, and 0.50.0+, point 11), **whatever runs between them**: a dishwasher's pump
    of a few tens of watts is often under the noise of the curve or mixed with the evening's
    loads, and its two heatings would otherwise be two candidates, or none. The chains are made
    by power and may interleave (add-on 0.37.0+, point 9; before, a heating was only compared
@@ -1123,7 +1123,7 @@ light version (standard library, deterministic, a few ms per day) groups them:
    its first and last minute from `low_w`. It is kept when it lasts 30 min to 4 h and has
    either at least 10 min of activity outside its heating phases or two heatings apart (the
    activity between them may be under the noise), and at least one heating phase. Since
-   add-on 0.49.0 (point 11) that activity is counted under the heating power, a candidate of
+   add-on 0.50.0 (point 11) that activity is counted under the heating power, a candidate of
    one heating whose low activity goes on after it and outweighs the heating is dropped, and
    so is one with a heating phase longer than `long_s`. A heating
    that ends seconds before another element starts is a use since add-on 0.34.0 (the
@@ -1460,7 +1460,7 @@ light version (standard library, deterministic, a few ms per day) groups them:
    programme is validated, as before). Both are the subject of point 11. A third heating that DTW already tolerates (a short
    one) stays in its candidate, which is in the programme's cluster with it.
 
-11. **What is no candidate, and where a chain is cut** (#177, add-on 0.49.0+). Three cases
+11. **What is no candidate, and where a chain is cut** (#177, add-on 0.50.0+). Three cases
    left by point 10, all on the reference installation.
    - **One heating and the house's loads after it.** 2084 W for 9 minutes at 20:39 (a
      kettle or an oven), then 300 W of television and lights: a candidate from 20:26 to
@@ -2953,9 +2953,52 @@ stays a kettle): the steps its modulation paired. They leave the activations and
 signatures (so the review stops asking about them), and the blocks are found again without
 them, so the block's energy is the appliance's whole (a block is kept where a named one was,
 although its high level moved with what it took back). Limits: an appliance of the block's
-power that runs during it (an oven during a heat pump's block) is absorbed too; the
-modulation of a named appliance outside any block of its power (a block under 15 minutes)
-stays paired.
+power that runs during it (an oven during a heat pump's block) is absorbed too, until the
+registry knows it as an appliance of its own (below); the modulation of a named appliance
+outside any block of its power (a block under 15 minutes) stays paired.
+
+**The appliances of their own** (#133, add-on 0.49.0+). What a block absorbed was everything
+of its size inside it: on the installation of #133 (below), most of the uses lying in the
+heat pump's blocks over six days are no step of the heat pump on its sub-meter (a 2.2 kW load
+of a few minutes 19 times, a 500 W one 82 times). The steps of a modulation are paired into uses of whatever size
+the modulation had, which only exist inside the appliance's blocks; a signature that comes
+back **away from them** is another appliance. `registry.variable_others` gives the analysis
+(`AnalysisConfig.variable_others`, `{id, kind, band, power_w}`) the signatures of simple and
+cycling uses that an appliance names, that the review validated, or of which `own_uses` (3)
+occurrences of the window (60 days) are not inside a block of a named variable signature (the
+occurrences of both, with the margin of the absorption; a use that starts before a block or
+ends after it is not inside). A use of one of them (`of_other`: same kind and duration band,
+power within `own_tol`, 12 %, the registry's rule) is never taken back, by a block nor by a
+claim. Nothing is listed while no variable signature is named. The uses absorbed are no
+occurrences, so a signature does not become "its own" by what was already taken from it; one
+that the registry had seen before the appliance was named is counted from those days.
+
+**A named appliance claims first** (#133, add-on 0.49.0+; `variable.claim`,
+`VariableConfig.claim_first`). The pairing runs before the blocks, so a run it could pair is
+gone when the blocks look: a hot-water run on top of the heating (2 to 4 kW with the backup
+heater, modulating by steps) is dozens of pairs of every size, some of them an hour long, and
+what is left is a piece of block here and there; a block absorbs only what lies inside it, so
+the pairs that outlast the pieces stayed. Looking for the blocks before any pairing would hand
+the appliance every use near it. So:
+
+1. the **runs** are the blocks found with the uses the appliance may take back left in the
+   curve (simple and cycling ones, not those of an appliance of its own);
+2. a run is the appliance's when one of its **blocks** (found after the pairing, of a named
+   power) lies in it: its own power does not tell, a hot-water run is two or three times the
+   heating's;
+3. a use within it (the margin and the power rule of the absorption, on the run's high level)
+   is claimed when the run is there around it **without it** (that use taken out, the others
+   left in). A use that makes the run or carries it on is left: a water heater switched on
+   ten minutes before the heat pump starts, the two of them one run; and the whole of a run
+   paired as one use, which nothing but its power tells from a heater's;
+4. and when the block found once the claimed uses are back does not go **beyond** what they
+   and the blocks it replaces covered (5 minutes on each side). A pair that happened to end a
+   block where the evening's own load rises would, taken back, let the block run on through
+   the evening on nothing: the claims of such a block are dropped, and it is looked for again.
+
+The claimed uses leave the activations and the daily signatures as the absorbed ones do, and
+the blocks are found without them (kept where a named block or a claimed use was). The cost is
+one search of the blocks for each use inside a run of the appliance (about 10 ms each).
 
 **Measured.** Synthetic days (`tests/test_variable.py`): blocks with ramps of 60 s, 2 min
 and 4 min (the step engine finds nothing of them) are one use each, within 2 minutes of
@@ -3049,6 +3092,38 @@ change gives 27 blocks before and after, 13.9 kWh in them instead of 11.9 (cooki
 that a pause of three or four minutes cut in two), and the scores of the hidden devices
 through the registry are equal (benchmark with `--variable`, and with `--variable --pulses`).
 
+**The hot-water run and the appliances of their own** (#133, add-on 0.49.0). Same replay
+(add-on 0.48.0 → 0.49.0), the `var-` signatures named after each day, the registry carried.
+Nothing moves while none is named (the two unnamed configurations are identical):
+
+| named | Runs found | … by one block | Blocks | Confirmed / blocks' energy | Paired uses left |
+|---|---|---|---|---|---|
+| before | 38 / 41 | 33 | 44 | 46.0 / 59.9 kWh | 14.4 kWh |
+| after | 38 / 41 | 33 | 45 | 48.1 / 61.8 kWh | 12.4 kWh |
+| with `pulse_trains`, before | 37 / 41 | 35 | 42 | 46.3 / 56.1 kWh | 16.3 kWh |
+| with `pulse_trains`, after | 38 / 41 | 34 | 43 | 48.4 / 58.3 kWh | 14.3 kWh |
+
+The gain is the hot-water run of 29/11 (20:16 → 23:28, 5.60 kWh with the backup heater): two
+blocks of 1.9 kWh before, one of 5.9 kWh (20:51 → 23:31) after (1.3 → 4.9 kWh with
+`pulse_trains`, which makes a use of the backup heater's pulses). The energy in blocks that
+the sub-meter does not confirm is the same (13.8 → 13.7 kWh; 9.8 → 9.9 kWh): what the claim
+adds is the heat pump's, and the appliances of their own give back what they had lost (the
+other days lose 0.1 to 0.2 kWh of confirmed energy each, uses of the heat pump's size that
+come back away from its blocks). The parts measured apart: the appliances of their own alone,
+45.0 / 56.0 kWh (3.9 kWh leave the blocks, 1.1 of them the heat pump's); the claim without
+the two conditions, 51.2 / 67.4 kWh (3.1 kWh more of heat pump for 5.6 kWh more of blocks:
+loads that start a run, whole runs of something else, evenings). With `own_uses` from 3 to 8
+the confirmed energy is 48.1 to 48.3 kWh; at 2 it is 46.3 kWh (uses of the heat pump's own
+seen twice away from a block are left out of it). Limit of the measure: these six days hold
+one hot-water run with the backup heater.
+
+On the reference installation (15 days, no heat pump) nothing is named and the benchmark is
+identical (`--variable`, `--variable --pulses`, both configurations). Named all the same (every
+`var-` signature after each day, which no user of that house would do: they are cooking
+sessions), the blocks do not grow: 17.6 → 17.3 kWh (16.6 → 16.0 with `pulse_trains`, 14.6 →
+14.4 with the adaptive threshold), and 25 to 63 more uses stay themselves. Without the fourth
+condition one evening was a block of 4 h 30 (two blocks of 0.6 kWh became one of 1.6 kWh).
+
 **What was tried and left out** (same data), so that it is not tried again blind:
 
 - **The low stage.** This heat pump idles at about 280 W, under the step threshold. Seen
@@ -3067,11 +3142,15 @@ through the registry are equal (benchmark with `--variable`, and with `--variabl
   § 4.3) or its low level learned from clean nights.
 - **A lower mean** to keep a block (¾ of the threshold): one more run found of 41, three
   more blocks on the reference installation.
-- **A named appliance claiming before the pairing**: the pairs take a hot-water run first
-  (5.6 kWh, 0.8 in blocks), and a named appliance only absorbs them inside a block that
-  exists. Not done here: what a named block absorbs already counts the appliances that run
-  with it (59.9 kWh of blocks for 57.4 measured, 46 of them confirmed), and claiming first
-  would add to it. It needs a way to leave the other appliances' pairs alone first.
+- **A named appliance claiming before the pairing**: left out in add-on 0.38.0 (what a named
+  block absorbs already counts the appliances that run with it, and claiming first would add
+  to it), done in add-on 0.49.0 with a way to leave the other appliances' pairs alone (above).
+  Still out: the **whole of a run paired as one use** (a night's run steady enough for the
+  pairing: 30/11 01:09 → 02:35, 600 W, and two more, 4.3 kWh in all). Taking them back takes
+  as well every long use of the named power that touches a block (a 700 W load of two hours
+  that outlasts the low stage, 1.5 kWh on 27/11; a 1.5 kW load of 21 minutes at 22:17 each
+  day, just before the night's run). Their signatures (`long-600w`…) can be named for the
+  appliance by hand.
 
 ### 4.18 Pulse trains (`pulses.py`, #134)
 

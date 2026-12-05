@@ -49,6 +49,7 @@ from nilm_core.registry import (
     peak_reference,
     small_models,
     variable_models,
+    variable_others,
 )
 from nilm_core.registry import update as update_registry
 from nilm_core.report import split_histories
@@ -597,6 +598,7 @@ class Analyzer:
         cfg.small_models = small_models(registry) if cfg.adaptive_threshold else []
         # the variable appliances the user named (#16): their blocks absorb their modulation
         cfg.variable_models = variable_models(registry)
+        cfg.variable_others = variable_others(registry, cfg.variable)
         # what the appliances followed by an operation state are known to
         # draw (#130): the uses found during their runs that are their own
         self._set_envelopes(cfg, registry)

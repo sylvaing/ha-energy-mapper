@@ -69,7 +69,7 @@ from .steps import (
 from .submeters import SubmeterEchoes
 from .taught import TAUGHT, TaughtConfig, Template, observe, release, templates_of
 from .taught import find as find_taught
-from .variable import VARIABLE, VariableConfig, absorb, find_blocks, of_model
+from .variable import VARIABLE, VariableConfig, absorb, claim, find_blocks, of_model
 
 REPORT_VERSION = 1
 
@@ -189,6 +189,10 @@ class AnalysisConfig:
     # looked for even without ``variable_blocks``, and absorb the uses their
     # modulation made inside them
     variable_models: list[dict] = field(default_factory=list)
+    # the appliances of their own (#133): the signatures of uses the registry
+    # saw away from those blocks (:func:`~.registry.variable_others`,
+    # ``{id, kind, band, power_w}``); a named appliance leaves their uses alone
+    variable_others: list[dict] = field(default_factory=list)
     # pulse trains (#134, off by default): the irregular pulses of a heating
     # element (an oven holding its temperature), read on the readings
     # themselves, are one cycling use of the pulse's power (:mod:`.pulses`);
@@ -917,13 +921,17 @@ def analyze(
         # blocks of variable power (#109): from what is left, last
         vcfg = config.variable
 
-        def blocks_of(uses: list[Activation], named: list[Activation]) -> list[Activation]:
+        def found_blocks(uses: list[Activation], after: list[Activation] | None = None) -> list[Activation]:
             # with the hours after the day, a block running at midnight is
-            # found whole (#163)
-            found = find_blocks(
+            # found whole (#163); ``after``: the uses of those hours
+            more = beyond if after is None or not beyond else (beyond[0], after, beyond[2])
+            return find_blocks(
                 points, config.step_threshold_w, explained=[*uses, *known_small, *tracks], known=known,
-                start=start, end=end, config=vcfg, base_w=base_est, ahead=beyond,
+                start=start, end=end, config=vcfg, base_w=base_est, ahead=more,
             )  # fmt: skip
+
+        def blocks_of(uses: list[Activation], named: list[Activation]) -> list[Activation]:
+            found = found_blocks(uses)
             if config.variable_blocks:
                 return found
             # only the named ones (measured again, a block is where a named one was)
@@ -934,18 +942,35 @@ def analyze(
                 or any(b.start < n.end and n.start < b.end for n in named)
             ]
 
+        models, others = config.variable_models, config.variable_others
+        later = beyond[1] if beyond else []
         blocks = blocks_of(every, [])
+        named: list[Activation] = []
+        if models and vcfg.claim_first:
+            # a named appliance claims first (#133): the uses the pairing
+            # made of its runs, where the blocks found after it are pieces
+            claimed = claim(found_blocks, blocks, every, later, models, vcfg, others)
+            if claimed:
+                # a block is kept where a named one or a claimed use was
+                named = [*blocks, *(a for a in [*every, *later] if id(a) in claimed)]
+                every = [a for a in every if id(a) not in claimed]
+                later = [a for a in later if id(a) not in claimed]
+                if beyond:
+                    beyond = (beyond[0], later, beyond[2])
+                blocks = blocks_of(every, named)
+                acts = [a for a in acts if id(a) not in claimed]
         # a named variable appliance (#16): the uses its modulation made
         # inside its blocks are its own; measured again without them
-        later = beyond[1] if beyond else []
-        absorbed = absorb(blocks, [*every, *later], config.variable_models, vcfg)
+        absorbed = absorb(blocks, [*every, *later], models, vcfg, others)
         if absorbed:
             every = [a for a in every if id(a) not in absorbed]
             if beyond:  # and those it made after midnight
                 beyond = (beyond[0], [a for a in later if id(a) not in absorbed], beyond[2])
-            named = [b for b in blocks if of_model(b, config.variable_models, vcfg)]
+            named = [*named, *(b for b in blocks if of_model(b, models, vcfg))]
             blocks = blocks_of(every, named)
-            stepped = [a for a in acts if id(a) not in absorbed and a not in known_small]
+            acts = [a for a in acts if id(a) not in absorbed]
+        if named:  # some uses left: the daily signatures without them
+            stepped = [a for a in acts if a not in known_small]
             signatures = cluster(stepped, local_hour=local_hour)
             acts = [*stepped, *known_small]
         signatures += cluster(blocks, local_hour=local_hour, variable_tol=vcfg.power_tol)
