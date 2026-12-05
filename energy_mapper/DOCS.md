@@ -715,6 +715,11 @@ lights and television), and one whose "low activity" is at the heating
 power or whose heating phase lasts more than 2 h 30 (an undeclared water
 heater the steps did not pair whole). In the registry the programmes that
 already recur take their cycles inside the other candidates first.
+Since add-on 0.51.0 a use that is not on the curve all along (in a whole
+minute of its span the load holds less than half its power: the steps
+paired its switch-on with a switch-off that was not its own) claims, while
+a heating of a candidate runs, at most what the load holds besides that
+heating; it was taken out of the heating whole, which then read too low.
 
 The registry also remembers the **switched loads** (power and polarity
 learned on the days with transitions, with the same decay; a day without
