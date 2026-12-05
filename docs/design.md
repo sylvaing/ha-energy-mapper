@@ -3359,6 +3359,9 @@ condition one evening was a block of 4 h 30 (two blocks of 0.6 kWh became one of
     rule of a variable load).
 
   The low stage is not followed on the curve alone.
+  (These figures are those of add-on 0.52.0. With the pairs no longer made across a minute
+  where the load is off, #184, add-on 0.53.0, the same replay gives 45.4 / 55.3 kWh not named
+  and 50.7 / 64.3 kWh named, 39 runs found of 41; the low stage was not measured again on it.)
 - **A lower mean** to keep a block (¾ of the threshold): one more run found of 41, three
   more blocks on the reference installation.
 - **A named appliance claiming before the pairing**: left out in add-on 0.38.0 (what a named
