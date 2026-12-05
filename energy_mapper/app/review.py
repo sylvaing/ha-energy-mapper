@@ -28,6 +28,13 @@ A signature of the registry is in one of these review states:
   ordinary rules, ``measured_by`` telling the panel since when;
 - ``immature``: not seen enough yet.
 
+A ``var-`` signature to review (proposed or waiting) whose power range
+touches that of a variable appliance the user already named (a heat pump
+named at 0.8 kW, a new signature at 1.4 kW) is offered to that appliance
+(#181, :func:`offer_parts`): ``part_of``, ``{"key", "name", "via":
+"variable", "range_w": [low, high]}``. The panel then proposes to merge it
+into the appliance instead of naming a new one; the user still decides.
+
 The decision is stored in the registry signature as ``review``:
 ``{"state": "waiting", "at", "count", "until_count", "until"}``,
 ``{"state": "ignored", "at"}``, ``{"state": "validated", "at",
@@ -42,6 +49,8 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+
+from nilm_core.registry import variable_offer, variable_ranges
 
 DAY_S = 86400.0
 ACTIONS = ("validate", "wait", "ignore", "restore", "reopen")
@@ -145,3 +154,32 @@ def listing(registry: Mapping | None, now: float, criteria: Criteria, appliances
         name: sum(1 for s in sigs if s["review_state"] == name) for name in (*LISTED, "validated", "measured")
     }
     return {"criteria": criteria.as_dict(), "now": now, "counts": counts, "signatures": listed}
+
+
+# the review states in which a signature is offered to a named appliance
+OFFERED = ("proposed", "waiting")
+
+
+def offer_parts(listing: dict, registry: Mapping | None, appliances: Iterable[Mapping]) -> dict:
+    """``part_of`` on the listed ``var-`` signatures that are probably
+    another power level of a variable appliance already named (#181,
+    ``registry.variable_offer``): ``{"key", "name", "via": "variable",
+    "range_w"}``, the appliance (one of the declared ``appliances``:
+    ``{"key", "name"}``) and the range its named signatures cover. Modifies
+    and returns ``listing``."""
+    names = {a["key"]: a["name"] for a in appliances or ()}
+    ranges = variable_ranges(registry)
+    if not ranges or not names:
+        return listing
+    for sig in listing.get("signatures") or []:
+        if sig.get("review_state") not in OFFERED:
+            continue
+        offer = variable_offer(registry, sig, ranges)
+        if offer and offer["appliance"] in names:
+            sig["part_of"] = {
+                "key": offer["appliance"],
+                "name": names[offer["appliance"]],
+                "via": "variable",
+                "range_w": offer["range_w"],
+            }
+    return listing

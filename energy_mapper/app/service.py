@@ -54,7 +54,7 @@ from nilm_core.registry import (
 from nilm_core.registry import update as update_registry
 from nilm_core.report import split_histories
 from nilm_core.steps import night_threshold
-from review import Criteria
+from review import Criteria, offer_parts
 from review import annotated as annotated_review
 from review import decide as decide_review
 from review import listing as review_listing
@@ -367,9 +367,11 @@ class Analyzer:
 
     def review(self) -> dict:
         """The signatures to review (review.py), with their entity
-        suggestions (suggest.py)."""
+        suggestions (suggest.py) and the named variable appliance a ``var-``
+        signature is probably another level of (#181)."""
         registry = self.store.load_registry() or empty_registry(self.registry_config)
         listing = review_listing(registry, self.clock(), self.review_criteria, self._appliance_keys())
+        offer_parts(listing, registry, self.appliances)
         return annotate_listing(listing, self.store.load_suggestions(), self.appliances)
 
     @property

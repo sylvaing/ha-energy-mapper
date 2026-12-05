@@ -2998,7 +2998,8 @@ threshold, the cold appliances and the small uses:
    heat pump's blocks modulate, and at 12 % each night would make several signatures. It was
    30 % until add-on 0.38.0 (#133): the high level follows the weather and the hot water
    (0.45 to 2.1 kW over nine days on the installation of the issue), and one heat pump made
-   five signatures in the registry, two at 50 %. The clusters are still centred (the nearest
+   five signatures in the registry, two at 50 %. Once named, the signatures of one appliance
+   are one range (#181, below). The clusters are still centred (the nearest
    centre within the tolerance), so a range wider than 1 to 2 makes two signatures. The
    registry, the review and the appliances treat them like any other group (an appliance can
    name one, `SOURCE_GROUPS`); the panel calls one "up to 1.3 kW, varying, ~1 h 30, at night".
@@ -3068,6 +3069,75 @@ the appliance every use near it. So:
 The claimed uses leave the activations and the daily signatures as the absorbed ones do, and
 the blocks are found without them (kept where a named block or a claimed use was). The cost is
 one search of the blocks for each use inside a run of the appliance (about 10 ms each).
+
+**One appliance, one range** (#181, add-on 0.52.0+; `registry.VariableRanges`). The clusters
+of point 6 are centred, and made again from scratch each night. For an appliance whose high
+level goes from 0.4 to 3 kW that gave, once its signatures were named (the named replay of
+#133 below ended with 4 to 5 for one heat pump): a second cluster within the tolerance of a
+named signature, which takes only one cluster, became a new signature to review; a named
+signature is never dropped, so one whose centre had moved to its neighbour's stayed behind
+with its old uses and no new one; and a block between two named centres, in the tolerance of
+neither, was a signature of its own. A variable appliance has no power, it has a range:
+
+1. **The range.** The named `variable` signatures (those of `variable_models`) are grouped by
+   appliance (`_variable_owner`: the `appliance` key, or the one the review validated it for,
+   else the `label`). An appliance's range goes from the lowest of its signatures less the
+   tolerance to the highest plus the tolerance (the hull: no hole between two of them), widened
+   to `seen_w`, the lowest and highest high level of each signature's uses **since it is
+   named**. A centre is a median and goes to the more frequent of two levels; without `seen_w`
+   the range would follow it and leave out the other level, which would come back as a new
+   signature (tested).
+2. **In `registry.update`**, the blocks of the `variable` group that fall in a range are taken
+   out before the clustering and given to the nearest signature of that appliance, without
+   tolerance (`VariableRanges.of`); where two appliances' ranges overlap, to the nearest
+   signature of either. The named signatures are made from those blocks (`_stats`, `seen_w`
+   widened) or carried when they have none; the other blocks are clustered and matched to the
+   signatures that are not named, as before. A signature that is not named, has no cluster any
+   more and whose power lies in a range is merged into the named signature its power maps to
+   (its occurrences follow), instead of fading for 200 days in the review. A signature the user
+   **ignored** keeps the blocks within its own tolerance that are nearer to it than to the
+   appliance's signatures: both are the user's decisions.
+3. **`Matcher.match`** follows the same rule, so the `registry_id` of a block in a report is
+   the signature `update` counts it for.
+4. **The daily analysis**: `variable_models` gives each model the range of its appliance
+   (`range_w`), and `variable.of_model` takes the nearest model among those whose range holds
+   the block's high level (a model without `range_w` keeps the tolerance around its power).
+   So "a block of a named power" (the absorption, the claim) is a block in the appliance's
+   range.
+5. **A new signature next to the range is offered to the appliance** (`variable_offer`,
+   `review.offer_parts`). A `variable` signature that is not named and whose own range (its
+   power and the tolerance) touches or overlaps an appliance's is probably another level of it:
+   `GET /api/review` adds `part_of: {key, name, via: "variable", range_w}` to it when it is
+   `proposed` or `waiting` and the appliance is a declared one (the nearest range when several
+   touch). With a tolerance of 50 % that is a power between a third of the lowest named
+   signature and three times the highest; an EV charge at 7 kW next to a heat pump named up to
+   2 kW is not offered. The panel (§ 8.3) opens the card on the merge; nothing moves before the
+   user validates, and once merged (`merge_signature`, § 8.4) the signature is named for the
+   appliance and widens its range.
+
+Nothing changes while no variable signature is named (`VariableRanges` is empty: the registry
+and the reports are identical, tested). Limits: the range only widens while the signatures are
+named (`seen_w` is not forgotten; un-naming them drops it); two variable appliances whose
+ranges overlap share the blocks by the nearest centre, which nothing else tells apart; the
+signatures of one appliance stay several records in the registry (one per level the user
+accepted), they are not merged into one.
+
+Measured on the installation of #133 (same replay, add-on 0.51.0 → 0.52.0; the blocks, their
+energy and the energy the sub-meter confirms are the same in every configuration):
+
+| `var-` signatures in the registry after nine days | before | after |
+|---|---|---|
+| not named, with and without `pulse_trains` | 2 | 2 (identical registry) |
+| every one named as soon as it appears | 5, two of them without a use since | 3 |
+| the same with `pulse_trains` | 4, ids whose power moved to a neighbour's | 4, each with its own uses |
+| named when the review proposes it (5 uses on 3 days) | 3 (2 named, 1 immature) | 3 (2 named, 1 immature) |
+| the same with `pulse_trains` | 4 (3 named, 1 immature) | 3 (2 named, 1 immature) |
+
+"Named as soon as it appears" accepts every new signature at once, so each one widens the
+range: 0.8 and 1.2 kW the first day, 2.9 kW the next (1.9 and 3.1 kW with `pulse_trains`),
+nothing after. The signature left immature in the last two rows is the hot-water run with the
+backup heater (2.2 to 3.1 kW, two or three uses); it will be offered to the heat pump when it
+is mature.
 
 **Measured.** Synthetic days (`tests/test_variable.py`): blocks with ramps of 60 s, 2 min
 and 4 min (the step engine finds nothing of them) are one use each, within 2 minutes of
@@ -3509,7 +3579,7 @@ JSON in and out; request bodies are limited to 64 KB (413 above).
 | `PUT /api/settings` | Replaces the settings: `200 {"settings": <as stored>}`; `400 {"error": "invalid_settings" \| "invalid_json", "message"}` |
 | `GET /api/appliances` | `200 {"appliances": [...], "estimate_marks": [...]}`: the user's appliances (§ 8.2) and estimate marks (§ 8.5, #175) |
 | `PUT /api/appliances` | Replaces them: `{"appliances", "estimate_marks"?}` (absent: none) → `200 {"appliances": <as stored>, "estimate_marks": [...]}`; `400 {"error": "invalid_appliances" \| "invalid_json", "message"}` |
-| `GET /api/review` | `200 {"criteria": {min_uses, min_days, wait_days, wait_factor}, "now", "counts": {proposed, waiting, ignored, validated, measured (0.40.0+, § 8.12)}, "signatures": [...], "suggest": {computed_at, days, candidates, attribute_candidates, min_score, unrecorded_domains, unrecorded_entities}}`: the registry signatures `proposed` (most weighted energy first), `waiting` and `ignored`, each with its `review_state` (§ 8.3) and, when some entity matches, its `suggestions` (§ 8.4) |
+| `GET /api/review` | `200 {"criteria": {min_uses, min_days, wait_days, wait_factor}, "now", "counts": {proposed, waiting, ignored, validated, measured (0.40.0+, § 8.12)}, "signatures": [...], "suggest": {computed_at, days, candidates, attribute_candidates, min_score, unrecorded_domains, unrecorded_entities}}`: the registry signatures `proposed` (most weighted energy first), `waiting` and `ignored`, each with its `review_state` (§ 8.3), when some entity matches, its `suggestions` (§ 8.4), and for a `var-` signature that is probably another level of a variable appliance already named (0.52.0+, § 4.17) `part_of: {key, name, via: "variable", range_w}` |
 | `POST /api/review` | `{"id", "action": "validate" \| "wait" \| "ignore" \| "restore" \| "reopen" (0.29.0+, back to review, § 8.3), "appliance"?}`: `200 {"signature"}` with its `review_state`; `404 not_found`; `400 invalid_review` (`validate` needs `appliance`) |
 | `POST /api/signatures` | `{"kind", "band", "power_w", "label"}`: the signature of an appliance not seen yet: `200 {"signature", "created"}` (an existing unnamed signature at that power is returned, `created: false`); `409 {"error": "conflict", "message", "id"}` when that signature belongs to another appliance; `400 invalid_signature` |
 | `GET /api/teaching` | `200 {"teachers": [...]}`: per appliance with a teacher, `{key, name, entity_id, since, days, first_day, last_day, uses, energy_kwh, learned, signature: {id, kind, band, power_w, label, in_registry, linked}, conflict: {id, appliance} \| null, evaluation, per_day}` (§ 8.6) A small appliance (add-on 0.22.0+, § 8.6) adds `small`: `{state: learning / ready / unreliable / unseen, template, observed, seen, evaluated_days, evaluation, bar: {min_uses, recall, precision}}`, and its `evaluation` (also `covered`, `inside_kwh`, `outside_kwh`, `inside_ratio`, `outside_ratio`) is that of the rehearsals. |
@@ -4143,6 +4213,19 @@ blocking anything. The integration relays the listing, and adds `appliances`.
 | Containment match, or an attribute | *Curve only*, named after the entity | A hint for the name only (below) |
 
 The form starts blank; the other suggested entities are chips in it, and another entity or mode can still be chosen.
+
+**A `var-` signature offered to a variable appliance** (#181, integration 0.38.0+, add-on
+0.52.0+; `partOf`, `openingForm` in `review.ts`). A signature the add-on marked `part_of`
+(§ 4.17: its range touches that of a variable appliance already named) is the one case where
+the form does **not** start blank: it opens on *Merge into an appliance* with that appliance
+selected, so *Validate and next* (or `V`) sends `energy_mapper/merge_signature`. Above the
+form, a box in the style of the entity suggestion says why: "Probably another power level of
+Heat pump. Heat pump varies from 400 W to 2 kW so far; this one runs at about 2.9 kW.
+Validating adds it to Heat pump. Choose another way to track it below if it is a different
+appliance"; after another choice in the form the box offers *Merge* to come back to it. The
+queue row says "known appliance?". The offer is dropped when the listing's `appliances` no
+longer hold the key, and for an ignored signature. The integration relays `part_of` as it is
+(no Python change).
 `energy_mapper/validate` accepts `on_states`, sent when the entity is one of the edge state
 suggestions and its on states are not just `on`. Any linked entity becomes a **switched load**
 (§ 4.3): the engine handles any state values once the on states are known (and still tries the

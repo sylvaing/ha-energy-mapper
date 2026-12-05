@@ -18,7 +18,9 @@ POST /api/signatures          {"kind", "band", "power_w", "label"}: the signatur
                               appliance expected before it is seen: {"signature", "created"}
 GET  /api/review              {"criteria", "now", "counts", "signatures", "suggest"}: the
                               signatures to review, waiting and ignored (review.py), with
-                              their entity "suggestions" (suggest.py)
+                              their entity "suggestions" (suggest.py) and, on a var- signature
+                              that is probably another level of a named variable appliance
+                              (#181), "part_of": {"key", "name", "via", "range_w"}
 POST /api/review              {"id", "action": validate|wait|ignore|restore|reopen, "appliance"?}:
                               {"signature": <with its review_state>}
 GET  /api/teaching            {"teachers": [...]}: the learning status of each appliance
