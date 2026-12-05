@@ -11,6 +11,8 @@ import {
   formForMerge,
   formForUse,
   nextAfter,
+  openingForm,
+  partOf,
   reviewProgress,
   reviewQueue,
   shortcutFor,
@@ -434,6 +436,40 @@ test("Use and Merge on a suggestion (#51)", () => {
   assert.deepEqual(formForMerge("a", contained), { id: "a", mode: "merge", name: "", entity: "", appliance: "load:switch.radiator" });
   assert.equal(formForMerge("a", edge), null);
   assert.deepEqual(blankForm("a"), { id: "a", mode: "new", name: "", entity: "", appliance: "" });
+});
+
+test("a var- signature offered to the variable appliance already named (#181)", () => {
+  const part = { key: "signature:var-800w", name: "Heat pump", via: "variable" as const, range_w: [400, 2000] as [number, number] };
+  const offered: ReviewSignature = { ...sig("var-2900w", "proposed"), kind: "variable", band: "variable", part_of: part };
+  const appliances = [{ key: "signature:var-800w", name: "Heat pump" }];
+  assert.equal(partOf(offered, appliances), part);
+  assert.equal(partOf(offered), part);
+  // the form opens on the merge: validating adds it to the appliance
+  assert.deepEqual(openingForm(offered, appliances), {
+    id: "var-2900w",
+    mode: "merge",
+    name: "",
+    entity: "",
+    appliance: "signature:var-800w",
+  });
+  const built = validateMessage(offered, "merge", "", "", undefined, openingForm(offered, appliances).appliance);
+  assert.deepEqual(built, {
+    msg: { type: "energy_mapper/merge_signature", signature_id: "var-2900w", appliance: "signature:var-800w" },
+  });
+  // the appliance is gone from the listing, an ignored signature, no offer: a blank form
+  assert.equal(partOf(offered, []), undefined);
+  assert.deepEqual(openingForm(offered, []), blankForm("var-2900w"));
+  assert.equal(partOf({ ...offered, review_state: "ignored" }, appliances), undefined);
+  assert.equal(partOf({ ...offered, review_state: "waiting" }, appliances), part);
+  assert.deepEqual(openingForm(sig("a", "proposed"), appliances), blankForm("a"));
+  // both languages say it
+  for (const lang of ["en", "fr"]) {
+    const t = translator(lang);
+    assert.ok(t("review_part_of", { name: "Heat pump" }).includes("Heat pump"));
+    assert.ok(t("review_part_of_range", { name: "Heat pump", low: "400 W", high: "2 kW", power: "2.9 kW" }).includes("2.9 kW"));
+    assert.ok(t("review_part_of_hint", { name: "Heat pump" }).includes("Heat pump"));
+    assert.ok(t("review_part_of_other", { name: "Heat pump" }).includes("Heat pump"));
+  }
 });
 
 test("an example drawn on the house curve", () => {

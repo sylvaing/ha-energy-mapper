@@ -115,7 +115,8 @@ import { type StringKey, type Translate, translator } from "./i18n.ts";
 import { distinctNames, phasesSummary, provisionalName } from "./names.ts";
 import {
   bestSuggestion,
-  blankForm,
+  openingForm,
+  partOf,
   currentOf,
   drivesLoad,
   entityChoices,
@@ -2906,9 +2907,10 @@ export class EnergyMapperPanel extends LitElement {
     return this.queue.find((s) => s.id === id);
   }
 
-  /** The validation form of a signature (a blank one until it is edited). */
-  private formOf(s: Pick<ReviewSignature, "id">): ReviewForm {
-    return this._reviewForm?.id === s.id ? this._reviewForm : blankForm(s.id);
+  /** The validation form of a signature: until it is edited, a blank one,
+   * or a merge into the variable appliance it is offered to (#181). */
+  private formOf(s: Pick<ReviewSignature, "id" | "part_of" | "review_state">): ReviewForm {
+    return this._reviewForm?.id === s.id ? this._reviewForm : openingForm(s, this._review?.appliances);
   }
 
   private selectSignature(id: string | null): void {
@@ -3058,7 +3060,8 @@ export class EnergyMapperPanel extends LitElement {
     const parts: string[] = [];
     if (s.per_week != null) parts.push(t("rq_per_week", { count: formatNumber(s.per_week, this.info, s.per_week < 10 ? 1 : 0) }));
     const best = bestSuggestion(s);
-    if (best) parts.push(best.appliance ? t("rq_known") : t("rq_suggestion"));
+    if (partOf(s, this._review?.appliances)) parts.push(t("rq_known"));
+    else if (best) parts.push(best.appliance ? t("rq_known") : t("rq_suggestion"));
     if (s.review_state === "waiting") {
       const back = this.waitText(s, t);
       if (back) parts.push(back);
@@ -3164,7 +3167,7 @@ export class EnergyMapperPanel extends LitElement {
         </span>
       </div>
       ${this.renderFacts(s, t)} ${s.occurrences ? this.renderRaster(s, t) : this.renderHistogram(s, t)}
-      ${this.renderExamples(s, t)} ${this.renderSuggestion(s, t)}
+      ${this.renderExamples(s, t)} ${this.renderPartOf(s, t)} ${this.renderSuggestion(s, t)}
       ${this.renderValidateForm(s, t)}`;
   }
 
@@ -3348,6 +3351,38 @@ export class EnergyMapperPanel extends LitElement {
     </div>`;
   }
 
+  /** A ``var-`` signature offered to the variable appliance already named
+   * (#181): why, and "Merge" (the form opens on it; the button brings it
+   * back after another choice). */
+  private renderPartOf(s: ReviewSignature, t: Translate): TemplateResult | typeof nothing {
+    const part = partOf(s, this._review?.appliances);
+    if (!part) return nothing;
+    const info = this.info;
+    const busy = this._reviewBusy !== null;
+    const form = this.formOf(s);
+    const merging = form.mode === "merge" && form.appliance === part.key;
+    const range = part.range_w
+      ? t("review_part_of_range", {
+          name: part.name,
+          low: formatPower(part.range_w[0], info),
+          high: formatPower(part.range_w[1], info),
+          power: formatPower(s.power_w, info),
+        })
+      : "";
+    return html`<div class="rq-suggestion">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d=${mdiLightbulbOutline}></path></svg>
+      <div class="rq-suggestion-text">
+        <strong>${t("review_part_of", { name: part.name })}</strong>
+        <span class="secondary">${range} ${t(merging ? "review_part_of_hint" : "review_part_of_other", { name: part.name })}</span>
+      </div>
+      <span class="rq-suggestion-actions">
+        ${merging
+          ? nothing
+          : this.textButton(t("rq_merge"), () => (this._reviewForm = openingForm(s, this._review?.appliances)), busy, "plain", t("rq_merge_hint", { name: part.name }))}
+      </span>
+    </div>`;
+  }
+
   /** The best entity suggested (#41, #43), with "Use" and, when it belongs
    * to an appliance, "Merge". */
   private renderSuggestion(s: ReviewSignature, t: Translate): TemplateResult | typeof nothing {
@@ -3442,11 +3477,11 @@ export class EnergyMapperPanel extends LitElement {
     </div>`;
   }
 
-  private setForm(s: Pick<ReviewSignature, "id">, patch: Partial<ReviewForm>): void {
+  private setForm(s: Pick<ReviewSignature, "id" | "part_of" | "review_state">, patch: Partial<ReviewForm>): void {
     this._reviewForm = { ...this.formOf(s), ...patch, missing: undefined };
   }
 
-  private pickEntity(s: Pick<ReviewSignature, "id">, entity: string): void {
+  private pickEntity(s: Pick<ReviewSignature, "id" | "part_of" | "review_state">, entity: string): void {
     const form = this.formOf(s);
     const name = this.friendlyName(entity);
     // the name follows the entity until the user types one

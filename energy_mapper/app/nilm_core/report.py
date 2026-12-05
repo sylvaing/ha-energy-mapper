@@ -185,7 +185,7 @@ class AnalysisConfig:
     variable: VariableConfig = VARIABLE
     # the variable appliances the user named (#16): the ``variable``
     # signatures of the registry an appliance names or the review validated
-    # (:func:`~.registry.variable_models`, ``{id, power_w}``). Their blocks are
+    # (:func:`~.registry.variable_models`, ``{id, power_w, range_w}``). Their blocks are
     # looked for even without ``variable_blocks``, and absorb the uses their
     # modulation made inside them
     variable_models: list[dict] = field(default_factory=list)

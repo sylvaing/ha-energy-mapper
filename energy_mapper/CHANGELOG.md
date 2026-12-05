@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.51.0
+
+- A named variable appliance is one **range** of power, not several centres
+  (#181). A heat pump's high level follows the weather and the hot water, so
+  one appliance ended with several `var-…` signatures: each night's blocks
+  were clustered again around their centres, a second cluster next to a
+  named signature became a new signature to review, and a named signature
+  whose centre had moved stayed behind without a use.
+  - **In the registry**, the `var-…` signatures named for one appliance
+    cover one range, from the lowest of them less the tolerance (50 %) to
+    the highest plus the tolerance, and what their uses covered since they
+    are named (`seen_w`). A block anywhere in that range is a use of the
+    appliance, of the nearest of its signatures, and makes no new signature;
+    a signature that was not named and lies in the range joins it. A
+    signature you ignored keeps the blocks nearer to it. The daily analysis
+    follows the same range for what a named block takes back (`range_w` of
+    the models).
+  - **In the review**, a new `var-…` signature whose range touches the
+    appliance's (a hot-water run at 2.9 kW for a heat pump named up to
+    2 kW) is offered to that appliance: `GET /api/review` gives it
+    `part_of` (`{key, name, via: "variable", range_w}`), and with
+    integration 0.38.0 its card says "Probably another power level of Heat
+    pump" and opens on *Merge into an appliance* with the appliance chosen;
+    you can still name a new appliance instead. One far from the range (an
+    EV charge at 7 kW) is proposed as before.
+  On a contributor's six days (heat pump with its own sub-meter, 57.4 kWh),
+  every `var-…` signature named as soon as it appears: 5 signatures, two of
+  them left without a use, become 3 that share all the blocks (4 → 4 with
+  `pulse_trains`, none left behind); named when the review proposes them,
+  3 → 3 (4 → 3 with `pulse_trains`). The blocks and their energy are the
+  same (48.1 kWh confirmed of 61.8; 48.4 of 58.3 with `pulse_trains`).
+- Nothing changes while no variable signature is named: the reports and the
+  reference benchmark are identical with `variable_blocks`, with and without
+  `pulse_trains`.
+
 ## 0.50.0
 
 - Multi-phase cycles: fewer false candidate cycles, and two runs back to

@@ -287,8 +287,18 @@ export interface ApplianceRef {
   name: string;
 }
 
+/** The variable appliance, already named, a ``var-`` signature to review is
+ * probably another power level of (#181, add-on 0.51.0+). */
+export interface PartOf extends ApplianceRef {
+  via: "variable";
+  /** the range the appliance's named signatures cover (W) */
+  range_w?: [number, number];
+}
+
 export interface ReviewSignature extends RegistrySignature {
   review_state: ReviewState;
+  /** offered to this appliance instead of as a new one (#181) */
+  part_of?: PartOf;
   /** the best entities first (add-on 0.7.0+) */
   suggestions?: EntitySuggestion[];
   /** the decision recorded by the add-on */

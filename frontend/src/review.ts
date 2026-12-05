@@ -1,7 +1,9 @@
 // The "To review" section of the panel (#10): pure helpers, unit tested.
 
 import type {
+  ApplianceRef,
   EntitySuggestion,
+  PartOf,
   ReviewListing,
   ReviewSignature,
   SignatureExample,
@@ -224,6 +226,30 @@ export function entityChoices(
  * suggestion fills it). */
 export function blankForm(id: string): ReviewForm {
   return { id, mode: "new", name: "", entity: "", appliance: "" };
+}
+
+/** The named variable appliance a ``var-`` signature is offered to (#181):
+ * the add-on's ``part_of``, when the review still lists that appliance
+ * (``appliances``: the listing's; not given: not checked) and the signature
+ * waits for a decision. */
+export function partOf(
+  sig: Pick<ReviewSignature, "part_of"> & Partial<Pick<ReviewSignature, "review_state">>,
+  appliances?: readonly ApplianceRef[] | null,
+): PartOf | undefined {
+  const p = sig.part_of;
+  if (!p?.key || sig.review_state === "ignored") return undefined;
+  if (appliances && !appliances.some((a) => a.key === p.key)) return undefined;
+  return p;
+}
+
+/** The form a signature opens with: a merge into the appliance it is
+ * offered to (#181), else a blank one. */
+export function openingForm(
+  sig: Pick<ReviewSignature, "id" | "part_of"> & Partial<Pick<ReviewSignature, "review_state">>,
+  appliances?: readonly ApplianceRef[] | null,
+): ReviewForm {
+  const p = partOf(sig, appliances);
+  return p ? { id: sig.id, mode: "merge", name: "", entity: "", appliance: p.key } : blankForm(sig.id);
 }
 
 /** The filters of the queue: the proposals with the most energy first (the

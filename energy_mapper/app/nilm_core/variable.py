@@ -242,13 +242,20 @@ def left_over(
 
 def of_model(block: Activation, models: Sequence[dict], config: VariableConfig | None = None) -> dict | None:
     """The named variable appliance (#16) a block is a use of: the model
-    whose power is the nearest within the tolerance of the signatures."""
+    whose power is the nearest, among those whose range holds the block's
+    high level. The range is the appliance's (``range_w``, #181: from the
+    lowest of its named signatures to the highest, with the tolerance), or,
+    for a model without one, the tolerance of the signatures around its
+    power."""
     tol = (config or VARIABLE).power_tol
-    near = [
-        (abs(block.power_w - p), m)
-        for m in models
-        if (p := float(m.get("power_w") or 0)) > 0 and abs(block.power_w - p) <= tol * p
-    ]
+    near = []
+    for m in models:
+        p = float(m.get("power_w") or 0)
+        if p <= 0:
+            continue
+        lo, hi = m.get("range_w") or (p * (1 - tol), p * (1 + tol))
+        if lo <= block.power_w <= hi:
+            near.append((abs(block.power_w - p), m))
     return min(near, key=lambda x: x[0])[1] if near else None
 
 

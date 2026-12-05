@@ -415,6 +415,29 @@
           // every other one without occurrences: the histogram of an add-on before 0.9.0
           if (i % 2 === 0) addOccurrences(reg.signatures[reg.signatures.length - 1], i + 3);
         }
+        // a block of variable power next to the range of an appliance already named (#181)
+        reg.signatures.push({
+          id: "var-1900w",
+          kind: "variable",
+          band: "variable",
+          label: null,
+          power_w: 1900,
+          duration_s: 5400,
+          on_s: null,
+          period_s: null,
+          duty: 0.7,
+          weight: 5.4,
+          count: 6,
+          days_seen: 4,
+          per_week: 6,
+          first_seen: days[1],
+          last_seen: "2027-03-09",
+          hours: Array.from({ length: 24 }, (_, h) => (h >= 19 && h <= 21 ? 2 : 0)),
+          energy_kwh: 11.97,
+          weighted_energy_kwh: 10.8,
+          examples: [6, 4, 2].map((d) => ({ day: days[d], start: day0 + d * 86400 + 19.5 * 3600, end: day0 + d * 86400 + 21 * 3600, power_w: 1900 })),
+          appliance: null,
+        });
         // a multi-phase cycle (#26): a dishwasher-like template
         const phases = [
           { kind: "motor", offset_s: 0, duration_s: 480, power_w: 92 },
@@ -511,6 +534,12 @@
           .filter((s) => s.review_state === "proposed")
           .slice(0, SUGGESTIONS.length)
           .forEach((s, i) => (s.suggestions = SUGGESTIONS[i]));
+        // a var- signature offered to the variable appliance already named (#181): synthetic
+        for (const s of sigs) {
+          if (s.kind === "variable" && s.review_state !== "ignored") {
+            s.part_of = { ...APPLIANCES[1], via: "variable", range_w: [650, 1800] };
+          }
+        }
         return {
           criteria: { min_uses: 5, min_days: 3, wait_days: 14, wait_factor: 2 },
           now: NOW,

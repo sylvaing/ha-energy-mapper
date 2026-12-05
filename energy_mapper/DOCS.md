@@ -383,6 +383,27 @@ moves. Since add-on 0.49.0:
   validate what is not the heat pump, and it stays out of it from the next
   analysis.
 
+**One appliance, one range of power** (add-on 0.51.0+). A heat pump's high
+level follows the weather and the hot water (0.4 to 3 kW on one
+installation), so its blocks make several `var-…` signatures. Once they are
+named for one appliance:
+
+- they cover **one range**, from the lowest of them less the tolerance
+  (50 %) to the highest plus the tolerance, and what their uses covered
+  since they are named (`seen_w` in the registry). A block anywhere in that
+  range is a use of the appliance, of the nearest of its signatures, and
+  makes no new signature to review; a signature that was not named and lies
+  in the range joins it. A signature you **ignored** keeps the blocks that
+  are nearer to it;
+- a new `var-…` signature **next to that range** (its own range touches it:
+  a hot-water run at 2.9 kW for a heat pump named up to 2 kW) is offered to
+  the appliance in the review: `GET /api/review` gives it `"part_of":
+  {"key", "name", "via": "variable", "range_w": [low, high]}`, and the
+  panel (integration 0.38.0+) opens its card on *Merge into an appliance*
+  with that appliance chosen. Merged, it widens the range; you can also
+  name it as another appliance, wait or ignore it. One far from the range
+  (an EV charge at 7 kW) is proposed as any other.
+
 **Declared with an entity** (add-on 0.26.0+): a switched load can carry
 `variable: true` (in `switched_loads`, or *Power varies while it runs* on an
 appliance driven by a switch): an EV charger, a heat pump whose entity (a
@@ -765,7 +786,7 @@ announces itself to Home Assistant through Supervisor discovery.
 | `PUT /api/settings` | Replaces the settings (JSON object, below): `{"settings": {...}}` as stored, or 400 `invalid_settings` |
 | `GET /api/appliances` | The user's appliances: `{"appliances": [...], "estimate_marks": [...]}` (below) |
 | `PUT /api/appliances` | Replaces them: `{"appliances": [...], "estimate_marks"?: [...]}` as stored, or 400 `invalid_appliances` |
-| `GET /api/review` | The signatures to review, waiting and ignored, with their entity suggestions (below) |
+| `GET /api/review` | The signatures to review, waiting and ignored, with their entity suggestions (below) and, for a `var-…` signature that is probably another power level of a variable appliance already named (0.51.0+), `part_of` |
 | `POST /api/review` | `{"id", "action": "validate", "wait", "ignore", "restore" or "reopen" (0.29.0+), "appliance"?}`: records a decision: `{"signature": {...}}` with its `review_state`; 404 `not_found`, 400 `invalid_review` |
 | `POST /api/signatures` | `{"kind": "steady" or "cycling", "band": "short", "medium" or "long", "power_w", "label"}`: the signature of an appliance not seen yet: `{"signature": {...}, "created": true}`; an existing unnamed signature at that power is returned as is (`created: false`); 409 `conflict` when it already belongs to another appliance |
 | `GET /api/teaching` | The learning status of the appliances taught by a sensor (see [Learning from a measured device](#learning-from-a-measured-device)) |

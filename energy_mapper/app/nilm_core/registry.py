@@ -430,12 +430,45 @@ def update(
     previous_groups = {_group_of(s["kind"], s["band"]) for s in prev_sigs.values()}
     for g in sorted((set(groups) | previous_groups) - {MULTIPHASE, COLD}):
         tol = config.tol_of(g)
-        clusters = _cluster_group(groups.get(g, []), tol, config.max_iterations)
+        acts = groups.get(g, [])
+        # a named variable appliance takes the blocks of the range its
+        # signatures cover (#181), each to the nearest of them; the others
+        # are clustered as before
+        ranges = VariableRanges(prev_sigs.values(), tol) if g == VARIABLE else None
+        ranged: dict[str, list[_Act]] = {}
+        if ranges:
+            rest = []
+            for a in acts:
+                sid = ranges.of(a.power)
+                if sid is None:
+                    rest.append(a)
+                else:
+                    ranged.setdefault(sid, []).append(a)
+            acts = rest
+        clusters = _cluster_group(acts, tol, config.max_iterations)
         if g == SMALL:  # one power, two reactive powers: two appliances (#112)
             clusters = [part for m in clusters for part in _by_reactive(m, config.reactive)]
         clusters.sort(key=lambda m: -sum(a.weight for a in m))
         centers = [weighted_median((a.power, a.weight) for a in m) for m in clusters]
         olds = [s for s in prev_sigs.values() if _group_of(s["kind"], s["band"]) == g and not is_taught(s)]
+        named: dict[str, dict] = {}
+        if ranges:
+            for s in olds:
+                if s["id"] not in ranges.ids:
+                    continue
+                if ranged.get(s["id"]):
+                    sig = _stats(s["id"], g, ranged[s["id"]], s, now, days_w, config, local_hour)
+                    sig["occurrences"] = occ.of(ranged[s["id"]], s)
+                    # what its uses covered since it is named: the range keeps it
+                    powers = [a.power for a in ranged[s["id"]]]
+                    lo, hi = _seen_w(s) or (math.inf, -math.inf)
+                    sig["seen_w"] = [math.floor(min(lo, *powers)), math.ceil(max(hi, *powers))]
+                else:  # named: kept, without a use of late
+                    sig = _carried(s, carry, days_w)
+                    sig["occurrences"] = occ.window(s)
+                named[s["id"]] = sig
+                out.append(sig)
+            olds = [s for s in olds if s["id"] not in named]
         vars_ = [_reactive_of(m) if g == SMALL else None for m in clusters]
 
         def fits(i: int, s: Mapping, centers=centers, vars_=vars_, tol=tol) -> bool:
@@ -487,6 +520,10 @@ def update(
                 # days no longer stored follow
                 target = made[min(near)[1]]
                 target["occurrences"] = occ.union(target["occurrences"], occ.old(s))
+            elif ranges and not is_ignored(s) and (rid := ranges.of(float(s["power_w"]))) is not None:
+                # its blocks are now the named appliance's, whose range holds it (#181)
+                absorbed = True
+                named[rid]["occurrences"] = occ.union(named[rid]["occurrences"], occ.old(s))
             sig = _carried(s, carry, days_w)
             sig["occurrences"] = occ.window(s)
             if sig.get("label") or (
@@ -1030,21 +1067,173 @@ def cold_models(registry: Mapping | None) -> list[dict]:
     return out
 
 
+def _variable_owner(sig: Mapping) -> str | None:
+    """Whose a variable signature is, once named (#16): the key of the
+    appliance that names it (``appliance``) or that the review validated it
+    for, else its name (``label``). None: not named, ignored, or no
+    variable signature."""
+    if (
+        _group_of(sig.get("kind"), sig.get("band")) != VARIABLE
+        or is_ignored(sig)
+        or not (sig.get("power_w") or 0) > 0
+    ):
+        return None
+    review = sig.get("review") or {}
+    validated = review.get("state") == "validated"
+    key = sig.get("appliance") or (review.get("appliance") if validated else None)
+    if key:
+        return f"key:{key}"
+    if sig.get("label"):
+        return f"label:{sig['label']}"
+    return "validated:" if validated else None
+
+
+def _seen_w(sig: Mapping) -> tuple[float, float] | None:
+    """``seen_w`` of a named variable signature: the lowest and the highest
+    high level of its uses since it is named (#181)."""
+    try:
+        lo, hi = (float(v) for v in sig.get("seen_w") or ())
+    except (TypeError, ValueError):
+        return None
+    return (lo, hi) if 0 < lo <= hi else None
+
+
+class VariableRanges:
+    """The power ranges of the named variable appliances (#181).
+
+    A heat pump's high level follows the weather and the hot water, so one
+    appliance ends with several ``var-`` signatures, each a centre with the
+    tolerance of the group around it. Once they are named for one appliance
+    they are **one range**, from the lowest of them less the tolerance to
+    the highest plus the tolerance: a block anywhere in it is a use of that
+    appliance, of the nearest of its signatures (no tolerance between them),
+    and makes no new signature. Nothing here without a named signature.
+
+    A centre is the median of its uses and moves with them (to the lower of
+    two levels as soon as it is the more frequent one), so each named
+    signature also keeps what its uses covered since it is named
+    (``seen_w``, written by :func:`update`): the range never leaves out a
+    level the appliance was seen at.
+
+    A signature the user **ignored** keeps the blocks that are within its own
+    tolerance and nearer to it than to the appliance's signatures: both are
+    the user's decisions."""
+
+    def __init__(self, signatures: Iterable[Mapping], tol: float):
+        self.tol = tol
+        self.owners: dict[str, list[tuple[float, str]]] = {}
+        self.ignored: list[float] = []
+        self.ranges: dict[str, tuple[float, float]] = {}
+        for s in signatures:
+            owner = _variable_owner(s)
+            if owner is not None:
+                p = float(s["power_w"])
+                self.owners.setdefault(owner, []).append((p, s["id"]))
+                lo, hi = _seen_w(s) or (p, p)
+                a, b = self.ranges.get(owner, (math.inf, -math.inf))
+                self.ranges[owner] = (min(a, lo, p * (1 - tol)), max(b, hi, p * (1 + tol)))
+            elif (
+                _group_of(s.get("kind"), s.get("band")) == VARIABLE
+                and is_ignored(s)
+                and (s.get("power_w") or 0) > 0
+            ):
+                self.ignored.append(float(s["power_w"]))
+        self.ids = {sid: owner for owner, c in self.owners.items() for _, sid in c}
+
+    def __bool__(self) -> bool:
+        return bool(self.owners)
+
+    def _nearest(self, power: float) -> tuple[float, str] | None:
+        """(distance, id) of the nearest signature of an appliance whose
+        range holds ``power``."""
+        best = None
+        for owner, (lo, hi) in self.ranges.items():
+            if lo <= power <= hi:
+                d, sid = min((abs(power - p), sid) for p, sid in self.owners[owner])
+                if best is None or (d, sid) < best:
+                    best = (d, sid)
+        return best
+
+    def of(self, power: float) -> str | None:
+        """The id of the named signature a block of this high level is a use
+        of, or None (out of every range, or an ignored signature's)."""
+        best = self._nearest(power)
+        if best is None:
+            return None
+        if any(abs(power - p) <= self.tol * p and abs(power - p) < best[0] for p in self.ignored):
+            return None
+        return best[1]
+
+    def range_of(self, sid: str) -> tuple[float, float] | None:
+        """The range of the appliance a named signature is of."""
+        return self.ranges.get(self.ids.get(sid))
+
+    def touching(self, power: float) -> str | None:
+        """The owner (:func:`_variable_owner`) a signature of this power
+        would extend: the range of a signature (its power and the tolerance
+        around it) touches or overlaps the appliance's. The nearest range
+        when several do; None when none does."""
+        lo, hi = power * (1 - self.tol), power * (1 + self.tol)
+        near = [
+            (max(a - power, power - b, 0.0), owner)
+            for owner, (a, b) in self.ranges.items()
+            if lo <= b and a <= hi
+        ]
+        return min(near)[1] if near else None
+
+
+def _variable_tol(registry: Mapping | None) -> float:
+    return float((registry or {}).get("variable_tol") or RegistryConfig.variable_tol)
+
+
+def variable_ranges(registry: Mapping | None) -> VariableRanges:
+    """The :class:`VariableRanges` of a registry."""
+    return VariableRanges((registry or {}).get("signatures") or [], _variable_tol(registry))
+
+
+def variable_offer(
+    registry: Mapping | None, sig: Mapping, ranges: VariableRanges | None = None
+) -> dict | None:
+    """The named variable appliance a ``var-`` signature that is not named
+    is probably another level of (#181), for the review: ``{"appliance":
+    key or None, "label": name or None, "range_w": [low, high]}``. Its own
+    range (power and tolerance) touches the appliance's; None otherwise, or
+    when it is no variable signature, or is named already."""
+    if _group_of(sig.get("kind"), sig.get("band")) != VARIABLE or not (sig.get("power_w") or 0) > 0:
+        return None
+    if _variable_owner(sig) is not None:
+        return None
+    ranges = ranges or variable_ranges(registry)
+    owner = ranges.touching(float(sig["power_w"]))
+    if owner is None:
+        return None
+    kind, _, value = owner.partition(":")
+    ids = {sid for sid, o in ranges.ids.items() if o == owner}
+    label = next(
+        (s["label"] for s in (registry or {}).get("signatures") or [] if s["id"] in ids and s.get("label")),
+        None,
+    )
+    lo, hi = ranges.ranges[owner]
+    return {
+        "appliance": value if kind == "key" else None,
+        "label": label,
+        "range_w": [round(lo), round(hi)],
+    }
+
+
 def variable_models(registry: Mapping | None) -> list[dict]:
-    """``[{id, power_w}]`` of the variable appliances the user named (#16):
-    the signatures of kind ``variable`` an appliance names (``label``) or the
-    review validated, not ignored. Their blocks absorb the uses their
-    modulation made (``AnalysisConfig.variable_models``)."""
+    """``[{id, power_w, range_w}]`` of the variable appliances the user named
+    (#16): the signatures of kind ``variable`` an appliance names (``label``)
+    or the review validated, not ignored. Their blocks absorb the uses their
+    modulation made (``AnalysisConfig.variable_models``). ``range_w`` is the
+    range of the appliance's signatures together (#181,
+    :class:`VariableRanges`): a block anywhere in it is the appliance's."""
+    ranges = variable_ranges(registry)
     out = []
     for s in (registry or {}).get("signatures") or []:
-        if (
-            _group_of(s.get("kind"), s.get("band")) != VARIABLE
-            or is_ignored(s)
-            or not (s.get("power_w") or 0) > 0
-        ):
-            continue
-        if s.get("label") or (s.get("review") or {}).get("state") == "validated":
-            out.append({"id": s["id"], "power_w": float(s["power_w"])})
+        if s.get("id") in ranges.ids:
+            lo, hi = ranges.range_of(s["id"])
+            out.append({"id": s["id"], "power_w": float(s["power_w"]), "range_w": [lo, hi]})
     return out
 
 
@@ -1264,6 +1453,8 @@ class Matcher:
         # the taught small appliances (#80) are matched by their uses' own mark only
         self.taught = {s["id"] for s in registry.get("signatures") or [] if is_taught(s)}
         self.smalls = [m for m in small_models(registry) if m["id"] not in self.taught]
+        # the named variable appliances take the blocks of their range (#181)
+        self.ranges = VariableRanges(registry.get("signatures") or [], self.variable_tol)
         for s in registry.get("signatures") or []:
             if s["id"] in self.taught:
                 continue
@@ -1289,6 +1480,8 @@ class Matcher:
             cfg = sm.SmallConfig(model_tol=self.tol)
             model = sm.model_of(power, self.smalls, cfg, activation.get("reactive_var"))
             return model["id"] if model else None
+        if group == VARIABLE and (sid := self.ranges.of(power)) is not None:
+            return sid
         return _nearest(self.centers.get(group, []), power, self.tol_of(group))
 
     def tol_of(self, group: tuple[str, str]) -> float:

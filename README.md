@@ -442,7 +442,13 @@ you validate**. From the integration page you can:
   such an entity, with the *blocks of variable power* option, name its `var-…` signature in
   the review: its blocks then take back the uses its modulation made, also those of a run the
   pairing took first (a hot-water run; add-on 0.49.0), and leave alone the appliances seen on
-  their own: a signature you named or validated, or seen three times away from its blocks;
+  their own: a signature you named or validated, or seen three times away from its blocks.
+  Its power follows the weather and the hot water, so it can have several `var-…` signatures:
+  since add-on 0.51.0 those you named for it cover one range of power, every block in that
+  range is its own without a new signature to review, and a new `var-…` signature next to
+  that range is offered to it in the review ("Probably another power level of Heat pump",
+  integration 0.38.0): *Validate* merges it into the appliance, or choose another way to
+  track it if it is something else;
 - **rename** it (its menu → *Reconfigure* → *Rename*): the device, its entities and its energy
   statistic take the new name; entity ids and statistic ids do not change;
 - **change its link**: to another switch (and on-states), or to a **power sensor** that
@@ -1314,7 +1320,13 @@ pour les **appareils pilotés** (dès que leur puissance a été apprise) et, de
   reprennent alors les usages nés de sa modulation, y compris ceux d'une marche que
   l'appariement avait prise d'abord (une production d'eau chaude ; add-on 0.49.0), et laissent
   tranquilles les appareils vus seuls : une signature que vous avez nommée ou validée, ou vue
-  trois fois en dehors de ses blocs ;
+  trois fois en dehors de ses blocs. Sa puissance suit la météo et l'eau chaude, elle peut donc
+  avoir plusieurs signatures `var-…` : depuis l'add-on 0.51.0, celles que vous avez nommées
+  pour elle couvrent une seule plage de puissance, tout bloc dans cette plage est le sien sans
+  nouvelle signature à examiner, et une nouvelle signature `var-…` voisine de cette plage lui
+  est proposée dans la revue (« Probablement un autre niveau de puissance de Pompe à
+  chaleur », intégration 0.38.0) : *Valider* la fusionne dans l'appareil, ou choisissez un
+  autre suivi s'il s'agit d'autre chose ;
 - le **renommer** (son menu → *Reconfigurer* → *Renommer*) : l'appareil, ses entités et sa
   statistique d'énergie prennent le nouveau nom ; les identifiants d'entités et de
   statistique ne changent pas ;
