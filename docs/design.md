@@ -1104,8 +1104,9 @@ light version (standard library, deterministic, a few ms per day) groups them:
    `low_w` (50 W): a local threshold far below the step threshold. Active minutes with pauses
    shorter than `max_gap_s` (10 min) form segments. The heating-like activations (steady, at
    least 1 kW, 5 min to 2 h, not a kettle) are chained (add-on 0.27.0+): one joins a chain
-   when its power is within `bridge_tol` (15 %) of the chain's last heating and it starts at
-   most `bridge_s` (2 h 30) after its end, **whatever runs between them**: a dishwasher's pump
+   when its power is within `bridge_tol` (15 %) of the chain's last heating, it starts at
+   most `bridge_s` (2 h 30) after its end and the chain still spans at most `max_cycle_s`
+   with it (add-on 0.47.0+, point 10), **whatever runs between them**: a dishwasher's pump
    of a few tens of watts is often under the noise of the curve or mixed with the evening's
    loads, and its two heatings would otherwise be two candidates, or none. The chains are made
    by power and may interleave (add-on 0.37.0+, point 9; before, a heating was only compared
@@ -1151,7 +1152,8 @@ light version (standard library, deterministic, a few ms per day) groups them:
    two of its cycles was 0.55 to 1.3, the skeleton distance is 0.08 to 0.35.
 4. **Templates** (registry, § 4.8). Deterministic leader clustering with medoids (in start
    order, a candidate joins the nearest medoid within the distance or starts a cluster; medoids
-   recomputed, three passes). The template is the medoid's phases, each one's power, duration
+   recomputed, three passes); then the programmes seen whole twice are looked for inside the
+   candidates that recur nowhere (add-on 0.47.0+, point 10). The template is the medoid's phases, each one's power, duration
    and offset replaced by the weighted medians over the members' phases aligned to it; the
    offsets are counted from the first heating (add-on 0.27.0+: a candidate may start at its
    first heating, its first low phase under the noise, or minutes before it, and the median of
@@ -1301,7 +1303,7 @@ light version (standard library, deterministic, a few ms per day) groups them:
    looks among all the activations and was not concerned).
    - **Chained by power** (`_chains`). A heating joins the chain whose last heating is of
      its power (`bridge_tol`) and ended at most `bridge_s` before it starts (the latest such
-     chain), or starts one. A heating of another power in between is a chain of its own.
+     chain; the closest in power since add-on 0.47.0, point 10), or starts one. A heating of another power in between is a chain of its own.
    - **Windows.** A chain bounds another only when they follow each other: a window starts
      after the last heating of the chains that **ended before its first heating**, and ends
      before the window of the chains that **start after its last heating** (20 minutes
@@ -1326,7 +1328,8 @@ light version (standard library, deterministic, a few ms per day) groups them:
      day's curve tells it from a third heating; the delay that recurs on the other days
      would, which is the registry's knowledge (trying the candidate's sub-skeletons against
      the clusters), not the day's. Once the programme is validated it is found from its two
-     heatings alone, as before. And chaining by power lets an unrelated heating of the same
+     heatings alone, as before (and since add-on 0.47.0 the registry looks for the
+     programme inside such a candidate, point 10). And chaining by power lets an unrelated heating of the same
      power join a chain **across** another appliance's heating, which used to stop it (it
      already joined when nothing heated in between).
 
@@ -1355,6 +1358,104 @@ light version (standard library, deterministic, a few ms per day) groups them:
    without them the steps give a false 2.1 kW use of 106 minutes (it runs from the start of
    a short burst to the end of the top-up heating), now chained with an earlier heating of
    that power. Nothing to chain there until the steps are right.
+
+10. **Candidates that hold more than a cycle** (#161, add-on 0.47.0+). Three cases were left
+   by point 9, and a fourth came from the reference installation the day this was written.
+   None can be settled by the day's curve alone: what tells a programme's heatings from the
+   others is that they come back, at the same delays, on other days. So the day keeps
+   everything as candidates, and the registry sorts them.
+   - **The closest power** (`_chains`). A heating joined the *latest* chain within
+     `bridge_tol`. On the reference installation a dishwasher heated at 2085 W, a 1735 W use
+     ran for 66 minutes (cooking), and the second heating came at 1963 W: within 15 % of both
+     (5.9 % and 11.6 %), it joined the use, which had ended last. Two candidates, one heating
+     each, at 2.27 and 1.61 from the programme's template. A heating now joins the chain
+     whose last heating is the closest in power, the latest of them when equal: one
+     candidate with the two heatings 94 minutes apart, at 0.23.
+   - **A chain never spans more than a cycle** (`_chains`). Heatings of one power less than
+     `bridge_s` apart chained without end, and a chain longer than `max_cycle_s` made a
+     candidate too long, dropped whole: two runs of a dishwasher back to back with a kettle
+     of that power before (a morning of the reference installation: six heatings in 4 h 42),
+     or a heater cycling on its thermostat for hours. A heating now joins a chain only when
+     the chain still spans at most `max_cycle_s` (less one bucket) with it; else it starts
+     the next chain, of the same power, whose window follows the first one's (point 9). No
+     cut is right for every case (that morning the cut falls inside the second run: five
+     heatings, then one), and it need not be: the pieces are candidates, as a chain of 3 h 50
+     always was, and the next rule looks inside them. And a candidate too long because of
+     the low activity **before** its first heating, when its heatings alone leave no room
+     for it, is cut to end with its last heating (point 8 cut the activity after it only).
+   - **The programmes found inside the other candidates** (`adopt`, in the registry after
+     the clustering). A candidate with one heating too many (an unrelated 2.1 kW use between
+     two 2.2 kW heatings: point 9, "not changed"), with two runs, or with a morning's
+     heatings, is like no other candidate: a cluster of its own, which no rule of the day
+     can avoid. For each candidate of a cluster smaller than `min_cycles`, and each cluster
+     of at least two candidates whose template has a skeleton (2 to 4 heatings), the
+     template's heatings are looked for among the candidate's heating phases when it has
+     more of them (`_inside`, the rule of `find_skeletons` on phases: a phase that fits the
+     first heating, then for each next one the phase that fits it nearest to where the
+     template puts it, within `skeleton_tol_s`), at a skeleton distance within
+     `cycle_distance`. Nearest first, a heating phase used once (two runs in one candidate
+     give two), the **part** of the candidate they span (`_part`: the template's span from
+     its first heating, those heatings and the low phases there, not the other heatings)
+     joins the cluster as one more cycle, and the candidate leaves its own cluster.
+     - *Seen whole twice.* A cluster of one candidate adopts nothing: no cluster is made of
+       parts, so a pattern that never appears alone is never proposed. Two whole cycles and
+       one part are the three cycles of a signature (`min_cycles`); each of the three shows
+       the same heatings at the same delays, which is what `find_skeletons` asks of a
+       recognised cycle.
+     - *The template is not learned from the parts* (`Sample.part`, `template_of`). Their
+       heatings are right, their low phases are those of a candidate where something else
+       ran. On the reference installation, with the parts in the medians, the low phase
+       between the heatings went from 79 to 55 minutes and the energy of the recognised
+       cycles from 94 % to 89 % of the run mode's: `phases` and `cycle_kwh` stay those of the
+       whole cycles. The parts count in `count`, `days_seen`, `weight`, `hours`,
+       `occurrences` and the examples.
+     - *A cluster that recurs gives nothing away*: a programme with three heatings seen
+       three times is one of its own, even when two of its heatings are those of another.
+   - **A single heating between the heatings of a programme** (`between`, in `_multiphase`).
+     Since point 9 a towel rail or an oven that heats between the heatings of a dishwasher
+     is a candidate of its own whenever the dishwasher's pump shows around it (one heating
+     and low activity is what a washing machine is). Every evening, that is a signature:
+     eight mornings of the eco programme with a 1.5 kW load for 30 minutes between its
+     heatings gave `cycle-2100w` and a false `cycle-1500w`. Dropping such a candidate in the
+     day's analysis was measured and not kept: a washing machine started during a
+     dishwasher's cycle is the same picture, and two of its cycles were lost on one seed of
+     the evaluation below (what the load draws just before the heating does not tell them
+     apart either: a machine starts with its own motor). The registry knows more: a cluster
+     is a new signature when at least `min_cycles` of its candidates are **not** a single
+     heating lying between two heatings of a candidate of another recurring cluster. The
+     rail seen only inside the dishwasher's cycles is never proposed; the washing machine
+     that also runs alone is, from those runs, and its cycles inside the dishwasher's are
+     then recognised as before (the candidates are unchanged). A signature that already
+     exists keeps its identity whatever its candidates.
+
+   Measured. The reference installation (15 days, `--cycle-truth`, the add-on's
+   configuration and the first one with its sub-meters and switches): the same runs found
+   (7 of 10, 7 detections right of 8, 3 from the heatings alone, energy 94 % and 93 % of the
+   run mode's), the same template to the watt and the minute, learned from the same 5 whole
+   cycles, and **9 cycles** counted for it instead of 5: the four others are true runs of
+   the dishwasher found inside longer candidates (the first run of the morning with six
+   heatings, a morning with a third heating, a run after a 30-minute heating of that
+   power, a run with a second short heating after the first). The rest of the benchmark is
+   byte for byte the same; the candidates differ on that one morning. The day of the 1735 W
+   use (three days replayed with the add-on's configuration): two candidates before, one
+   now, as above. With nothing declared at all (no sub-meter, no switch: the water heater
+   is in the curve), the programme is learned from 8 cycles instead of 4 and every run has a
+   candidate (10 of 10, 8 before); the false template that is the water heater (one heating
+   of 160 minutes) is there before and after. The eco programme (20 days, seeds 3 to 6):
+   recall and the programme's precision stay at 100 %; on seed 3 the second template (the
+   oven in the evening's loads, point 9) is no longer made, and the three recognitions that
+   were no programme with it (precision 85 % to 100 %). The three appliances (60 days,
+   seeds 7, 11, 13): 76, 61 and 68 cycles right (76, 58 and 68 before), precision 0.87,
+   0.84, 0.94 (0.86, 0.82, 0.94); on seed 11 a programme of the dryer seen whole twice gets
+   its third cycle from a longer candidate.
+
+   **Not covered.** A candidate that is one heating and the evening's loads (a 2 kW use of 9
+   minutes at 20:39 on the reference installation, then 300 W of television and lights for
+   an hour and a half) is still a candidate: nothing tells it from a washing machine on that
+   day, and it becomes a signature only if three of them are alike. The second of two runs
+   back to back when the chain is cut inside it (it is found from its heatings once the
+   programme is validated, as before). A third heating that DTW already tolerates (a short
+   one) stays in its candidate, which is in the programme's cluster with it.
 
 **Evaluation** on synthetic cycles (`tests/test_cycles.py`, `--eval`: a dishwasher, a washing
 machine and a tumble dryer on about half of the days each, random phase durations and powers,
@@ -1443,7 +1544,9 @@ multi-phase cycle in this sense, and its state followed in run mode (§ 4.10, #7
 to count it. Without a validated template, the 15 daily reports are those of add-on 0.22.0,
 byte for byte, except their list of candidate cycles.
 
-**Left for later**: subsequence matching (two appliances run back to back in one candidate),
+**Left for later**: subsequence matching of two *different* appliances run back to back in
+one candidate (two runs of one programme, or a programme among other heatings, are found by
+the registry since add-on 0.47.0, point 10),
 the low phases of a template learned among other loads (the energy above), a cycle that
 starts more than 3 hours before midnight and ends after it (the next day does not see it
 whole), heatings of different powers in one

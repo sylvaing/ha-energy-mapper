@@ -49,6 +49,14 @@ else their candidates overlap, a heating is a member of its own chain's
 only, and once recognised they do not count twice what the load draws
 besides their heatings (:func:`attribute`, :func:`_left`).
 
+More than a cycle in a candidate (#161). Nothing on a day's curve tells an
+unrelated heating of the cycle's own power from a heating of it, nor two
+runs back to back from one long programme: the day keeps what it finds as
+candidates (a chain of heatings is only cut at the longest cycle), and the
+registry looks for the programmes it has seen whole inside the candidates
+that are like no other (:func:`adopt`); a single heating seen only between
+the heatings of a programme's cycles is no programme (:func:`between`).
+
 A cycle and midnight (#131). A day's analysis reads the hours before it (the
 context) and, for the cycles, a few hours after it (``lookahead_s``): a
 cycle is found whole from either side of midnight. The day of its **start**
@@ -355,9 +363,12 @@ def _changeover(b: Activation, h: Activation, cfg: CycleConfig) -> bool:
 def _chains(heats: Sequence[Activation], cfg: CycleConfig) -> list[list[Activation]]:
     """The heatings (in start order) chained by power: each one joins the
     chain whose last heating is of its power (``bridge_tol``) and ended at
-    most ``bridge_s`` before its start, the latest such chain, or starts one.
-    The chains may interleave (#132): what heats at another power between two
-    heatings of an appliance, or over them, is in a chain of its own."""
+    most ``bridge_s`` before its start, the closest in power of such chains,
+    or starts one. The chains may interleave (#132): what heats at another
+    power between two heatings of an appliance, or over them, is in a chain
+    of its own. A chain never spans more than the longest cycle (#161): the
+    heating that would make it longer starts the next one (two runs back to
+    back, a heater cycling for hours), instead of a chain no cycle fits."""
     chains: list[list[Activation]] = []
     longest = cfg.max_cycle_s - cfg.resolution_s
     for a in heats:
