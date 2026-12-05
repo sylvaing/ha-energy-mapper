@@ -179,6 +179,9 @@ def derive_options(options: dict) -> dict:
     if excluded:
         out["excluded_switched_loads"] = excluded
     out = analysis_options(out, options.get("appliances") or [])
+    marks = [m for m in options.get("estimate_marks") or [] if m]
+    if marks:  # the devices marked as estimates (#175): not subtracted
+        out["estimate_marks"] = marks
     for key in ("step_threshold_w", "night_step_threshold_w", "peak_threshold_w"):
         if options.get(key):
             out[key] = float(options[key])
@@ -271,6 +274,9 @@ class Analyzer:
             _LOGGER.info("settings from the integration: %s", ", ".join(sorted(self.settings)))
         # the user's appliances, declared by the integration (appliances.py)
         self.appliances: list[dict] = store.load_appliances()
+        # the devices of the Energy dashboard the user marked as estimates
+        # (#164, pushed with the appliances, #175): never subtracted
+        self.estimate_marks: list[str] = store.load_estimate_marks()
         self.clock = clock
         self.lock = threading.Lock()
         # registry writes outside the analysis (labels): never waits for an analysis
@@ -283,8 +289,12 @@ class Analyzer:
     @property
     def options(self) -> dict:
         """The effective options: the add-on options with the settings on
-        top, and the user's appliances."""
-        return {**merge_settings(self.base_options, self.settings), "appliances": self.appliances}
+        top, the user's appliances and the estimate marks."""
+        return {
+            **merge_settings(self.base_options, self.settings),
+            "appliances": self.appliances,
+            "estimate_marks": self.estimate_marks,
+        }
 
     @options.setter
     def options(self, value: dict) -> None:
@@ -296,12 +306,15 @@ class Analyzer:
         self.settings = settings
         _LOGGER.info("settings updated: %s", ", ".join(sorted(settings)) or "none (add-on options)")
 
-    def set_appliances(self, appliances: list[dict]) -> None:
-        """Store already validated appliances and apply them to the registry
-        (labels); the next analysis uses their switched loads and sub-meters."""
+    def set_appliances(self, appliances: list[dict], estimate_marks: list[str] | tuple = ()) -> None:
+        """Store already validated appliances (and estimate marks, #175) and
+        apply them to the registry (labels); the next analysis uses their
+        switched loads and sub-meters, and leaves the marked devices in the
+        curve."""
         with self._registry_lock:
-            self.store.save_appliances(appliances)
+            self.store.save_appliances(appliances, estimate_marks)
             self.appliances = appliances
+            self.estimate_marks = list(estimate_marks)
             registry = self.store.load_registry()
             if registry is not None:
                 changed = apply_to_registry(registry, appliances, self.clock())
@@ -309,7 +322,7 @@ class Analyzer:
                 changed = forget_own(registry, appliances) or changed
                 if changed:
                     self.store.save_registry(registry)
-        _LOGGER.info("appliances updated: %d", len(appliances))
+        _LOGGER.info("appliances updated: %d, estimate marks: %d", len(appliances), len(self.estimate_marks))
 
     def expect_signature(self, kind: str, band: str, power_w: float, label: str) -> tuple[dict, bool]:
         """A signature for an appliance the user declares before it is seen

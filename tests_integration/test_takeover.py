@@ -15,7 +15,10 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
-from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant_custom_component.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
 from pytest_homeassistant_custom_component.typing import ClientSessionGenerator, WebSocketGenerator
 
 from custom_components.energy_mapper.appliances import KIND_SUBMETER, Source
@@ -776,6 +779,83 @@ async def test_mark_a_template_as_an_estimate(
     # a mark on a sensor that is no longer computed is ignored
     coordinator.estimate_marks.add(FRIDGE)
     assert (await flags())[FRIDGE] == {"estimate": False, "computed": False, "marked": True}
+
+
+def _appliance_pushes(mock: AiohttpClientMocker) -> list[dict[str, Any]]:
+    return [c[2] for c in mock.mock_calls if c[0] == "PUT" and str(c[1]).endswith("/api/appliances")]
+
+
+async def test_marks_are_pushed_to_the_addon(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    entry: MockConfigEntry,
+) -> None:
+    """The estimate marks go to the add-on with the appliances (#175), so it
+    stops subtracting a marked template as a sub-meter: only the marks of
+    computed devices of the dashboard, only to an add-on that knows them
+    (0.48.0+), never in place of the appliances."""
+    manager = await _prepare(hass, aioclient_mock, entry)
+    er.async_get(hass).async_get_or_create(
+        "sensor", "template", "dishwasher", suggested_object_id="dishwasher_template_energy"
+    )
+    hass.states.async_set(TEMPLATE, "7.0", {"friendly_name": "Dishwasher"})
+    await manager.async_update({"device_consumption": [*prefs_devices(), {"stat_consumption": TEMPLATE}]})
+    coordinator = entry.runtime_data.coordinator
+    coordinator.data = {**coordinator.data, "version": "0.48.0"}
+    client = await hass_ws_client(hass)
+    appliances = _appliance_pushes(aioclient_mock)[-1]["appliances"]
+
+    async def mark(stat: str, estimate: bool) -> None:
+        answer = await _call(
+            client, type="energy_mapper/mark_estimate", stat_consumption=stat, estimate=estimate
+        )
+        assert answer["success"], answer
+
+    await mark(TEMPLATE, True)
+    assert _appliance_pushes(aioclient_mock)[-1] == {"appliances": appliances, "estimate_marks": [TEMPLATE]}
+    count = len(_appliance_pushes(aioclient_mock))
+    await coordinator.async_push()  # unchanged: not sent again
+    assert len(_appliance_pushes(aioclient_mock)) == count
+    # unmarked: none (the key is left out)
+    await mark(TEMPLATE, False)
+    assert _appliance_pushes(aioclient_mock)[-1] == {"appliances": appliances}
+    count += 1
+    # a mark the integration does not honour (no longer computed) is not sent
+    coordinator.estimate_marks.add(FRIDGE)
+    await coordinator.async_push()
+    assert len(_appliance_pushes(aioclient_mock)) == count
+    coordinator.estimate_marks.clear()
+
+    # an older add-on: no marks (it would refuse the key)
+    coordinator.data = {**coordinator.data, "version": "0.47.0"}
+    await mark(TEMPLATE, True)
+    assert len(_appliance_pushes(aioclient_mock)) == count
+    assert coordinator.estimate_marks == {TEMPLATE}
+
+    # its version unknown, and it refuses them: the appliances all the same
+    coordinator.data = {**coordinator.data, "version": None}
+    put = next(
+        m for m in aioclient_mock._mocks if m.method == "put" and str(m._url).endswith("/api/appliances")
+    )
+
+    async def refuse_marks(method, url, data):
+        if "estimate_marks" in data:
+            return AiohttpClientMockResponse(
+                method,
+                url,
+                status=400,
+                json={"error": "invalid_appliances", "message": "expected appliances"},
+            )
+        return AiohttpClientMockResponse(method, url, json={"appliances": []})
+
+    put.side_effect = refuse_marks
+    await coordinator.async_push()
+    assert _appliance_pushes(aioclient_mock)[count:] == [
+        {"appliances": appliances, "estimate_marks": [TEMPLATE]},
+        {"appliances": appliances},
+    ]
+    assert coordinator.declared
 
 
 async def test_yaml_template_without_unique_id_is_computed(

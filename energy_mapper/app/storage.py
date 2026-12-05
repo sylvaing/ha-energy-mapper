@@ -9,6 +9,7 @@
     settings.json                 user settings pushed by the integration
     statistic_ids.json            Energy Mapper statistic id -> appliance
     appliances.json               the user's appliances, pushed by the integration
+                                  (with the estimate marks, #175)
     state.json                    small persistent state (last run...)
 
 Reports written by older versions as plain ``reports/YYYY-MM-DD.json`` are
@@ -28,6 +29,7 @@ import re
 import tempfile
 
 from appliances import AppliancesError
+from appliances import estimate_marks as validate_marks
 from appliances import validate as validate_appliances
 
 _LOGGER = logging.getLogger(__name__)
@@ -340,5 +342,18 @@ class ReportStore:
             _LOGGER.warning("invalid appliances file, ignored: %s", err)
             return []
 
-    def save_appliances(self, appliances: list[dict]) -> None:
-        _write_atomic(self.appliances_path, {"appliances": appliances})
+    def load_estimate_marks(self) -> list[str]:
+        """The stored estimate marks (#175), re-validated ([] when missing
+        or invalid)."""
+        try:
+            data = json.loads(self.appliances_path.read_text())
+            validate_appliances(data)
+            return validate_marks(data)
+        except (OSError, ValueError):  # AppliancesError included
+            return []
+
+    def save_appliances(self, appliances: list[dict], estimate_marks: list[str] | tuple = ()) -> None:
+        data: dict = {"appliances": appliances}
+        if estimate_marks:
+            data["estimate_marks"] = list(estimate_marks)
+        _write_atomic(self.appliances_path, data)
