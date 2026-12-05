@@ -144,8 +144,13 @@ known to draw (the signatures linked to it; while its state teaches, the
 heatings of its cycle or its level once two of its runs agree) is **its
 own**: it is not in `activations` nor in `signatures`, but in the report's
 `own_uses` (an activation with `load`, the entity of its appliance), and its
-energy is in the load. Before anything is known, every use inside the run is
-its own. Every other use (another power, or one that starts before the run
+energy is in the load. Before anything is known (the first runs, or an
+appliance whose runs never agree), the run itself tells (add-on 0.45.0+,
+#166): a use is its own when the uses of its power hold at least a quarter
+of what the run drew (the heatings of a dishwasher), or when it draws no
+more than the level the run holds besides the uses found in it (the steps
+of a dryer); an appliance on a plug, a kettle or a hob used meanwhile stays
+a use. Every other use (another power, or one that starts before the run
 or ends after it) is another appliance's: it stays a use, and the run is
 measured without it, its usual level around the run too. Two such appliances
 running together do not hold each other's power. Limits: a use of the power

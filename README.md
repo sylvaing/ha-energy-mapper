@@ -536,7 +536,11 @@ again as uses of its own (a dishwasher's heatings became a signature to name in 
 Now a use found inside the run that matches what the appliance is known to draw (the signatures
 linked to it, or what its state taught so far: the heatings of its cycle, its level) is its
 own and no longer listed apart; any other use is another appliance's and is taken out of the
-run. Before anything is known about the appliance, every use inside its run is its own. Two
+run. Before anything is known about the appliance (its first runs), only the uses that look
+like the run itself are its own (add-on 0.45.0,
+[#166](https://github.com/sylvaing/ha-energy-mapper/issues/166)): those of a power that makes
+up at least a quarter of what the run drew (its heatings), and those under the level it holds;
+a kettle or an appliance on a plug used meanwhile stays a use. Two
 such appliances running together no longer hold each other's power. Limit: a kettle of the
 same power as the appliance's heating, used during its run, is counted in it.
 
@@ -1386,7 +1390,12 @@ une signature à nommer dans la revue). Désormais une utilisation trouvée pend
 correspond à ce que l'on sait de l'appareil (les signatures qui lui sont liées, ou ce que son
 état a appris jusque-là : les chauffes de son cycle, son niveau) est la sienne et n'est plus
 listée à part ; toute autre utilisation est celle d'un autre appareil et est retirée du cycle.
-Tant que l'on ne sait rien de l'appareil, toute utilisation pendant son cycle est la sienne.
+Tant que l'on ne sait rien de l'appareil (ses premiers cycles), seules les utilisations qui
+ressemblent au cycle lui-même sont les siennes (add-on 0.45.0,
+[#166](https://github.com/sylvaing/ha-energy-mapper/issues/166)) : celles d'une puissance qui
+fait au moins un quart de ce que le cycle a consommé (ses chauffes), et celles qui restent sous
+le niveau qu'il tient ; une bouilloire ou un appareil sur prise utilisé pendant ce temps reste
+une utilisation à part.
 Deux appareils de ce type qui tournent ensemble ne contiennent plus la puissance l'un de
 l'autre. Limite : une bouilloire de la même puissance que la chauffe de l'appareil, utilisée
 pendant son cycle, est comptée dans celui-ci.

@@ -802,10 +802,37 @@ settled:
    draws that heating's power or more (another programme heats harder, or something started in
    the same reading); a use of the power of one of its heatings (15 %), the nearest to where the
    cycle puts them first, for at most twice the cycle's heating time (an oven of that power is
-   not a third heating). **Without an envelope every use inside is its own**: the state says the
-   appliance runs and nothing says what else does; the energy stays where it was, without the
-   duplicate. A use inside the runs of two loads goes to the one known to draw it, then to the
-   shortest run.
+   not a third heating). A use inside the runs of two loads goes to the one known to draw it
+   (the shortest run first).
+
+   **Without an envelope** (#166, add-on 0.45.0, `known.like_run`): the first runs, or an
+   appliance whose runs never agree. Until 0.41.0 every use inside the run was its own (the
+   state says the appliance runs, nothing says what else does): nothing was counted twice, but
+   an appliance on a plug used during a dishwasher's run disappeared in it. Now the run itself
+   is the reference. It is measured (`measure_run`) on the load without the uses that are surely
+   not its own (those that cross its bounds, those a known load took), and a use inside is the
+   load's own when:
+   - its power **makes up the run**: the uses inside of that power (`alike_tol`, 15 %) hold at
+     least `own_share` (a quarter) of the energy of the run (`run_shares`). The two heatings of
+     a dishwasher hold 36 to 100 % of its runs on the reference data; a use of a plug's
+     appliance or a kettle, under 10 %. The single use that is a steady appliance's whole run
+     holds all of it;
+   - or it draws no more than the **level** of the run (`level_tol`, 25 % allowed): what the run
+     holds at least half of its time **besides the uses found in it** (`_level_w`). The steps of
+     a heat-pump dryer are under its level. The uses are left out of the level because at a busy
+     hour they are most of what a short run shows (a 76-minute run at lunch time: 1260 W with
+     them, 440 W without, and a 700 W plug appliance in it).
+
+   A recognised cycle is judged on its share alone. The others stay uses and the run is measured
+   without them (step 3), as with an envelope. A use that looks like the runs of two such loads
+   goes to the one it weighs the most in. Why not the registry ("a signature seen outside the
+   runs is another appliance's"): after two weeks the reference registry has a signature every
+   100 W or so, the dishwasher's 2 kW included (kettle, oven), so it tells nothing. Why not
+   "a power seen twice in the run": a hob cycling next to the dishwasher repeats more than its
+   heatings do. Limits: a long use that weighs a quarter of the run is taken (an oven for a
+   quarter of an hour), as is a use of the power of the heatings; when the appliance is a small
+   part of what the house drew during its run, its heatings stay uses (counted once all the
+   same).
 2. *The envelope* (`teaching.envelope_of`, set by the service on each analysis). The registry
    signatures linked to the appliance (after *Finish*: their ids, the template of a multi-phase
    one, the power of the others), and, while its state teaches (#142), what `learn` made of its
@@ -4648,7 +4675,8 @@ after.
   registry signature, how many runs the curve found with it, and whether *Finish* would be
   offered). The days are analysed in order (`_in_order`), each one with the envelope the state
   taught on the days before (#130, § 4.3): the uses found during the runs that agree with it
-  are the appliance's own.
+  are the appliance's own. Without the option the appliance has no envelope, as on its first
+  runs: only the uses that look like its run are its own (#166).
 - **A multi-phase appliance's state as the truth** (`--cycle-truth ENTITY[=STATE]`, state `run`
   by default; #26, § 4.9). A connected washing machine, dryer or dishwasher whose operation
   state says when it runs is **not** declared to the analysis (it is removed from the switched
