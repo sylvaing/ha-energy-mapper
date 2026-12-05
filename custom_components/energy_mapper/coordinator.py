@@ -46,6 +46,7 @@ from .const import (
     AUTO_LEARN_MIN_ADDON,
     CONNECTED_MIN_ADDON,
     DOMAIN,
+    ESTIMATE_MARKS_MIN_ADDON,
     HOURLY_CONCURRENCY,
     ISSUE_REVIEW,
     OPT_REVIEW_REPAIR,
@@ -198,7 +199,8 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.last_seen: dict[str, float] = {}
         # the appliances were pushed to the add-on at least once (else: adopt its own)
         self.declared = False
-        self._pushed: list[dict[str, Any]] | None = None
+        # what was last pushed to the add-on: the appliances and the estimate marks (#175)
+        self._pushed: tuple[list[dict[str, Any]], list[str]] | None = None
         # None: unknown yet; False: an add-on older than 0.5.0
         self.appliances_api: bool | None = None
         # keys of renamed appliances whose statistic name must follow
@@ -1475,6 +1477,12 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else:
                 self.estimate_marks.discard(stat_consumption)
             await self._async_save()
+        # the add-on stops (or starts again) subtracting it as a sub-meter (#175);
+        # unreachable now: pushed at the next synchronisation
+        try:
+            await self._async_push(self.appliances_by_subentry().values())
+        except EnergyMapperError as err:
+            _LOGGER.warning("Cannot send the estimate marks to the Energy Mapper add-on: %s", err)
         _LOGGER.info(
             "%s %s an estimate", stat_consumption, "marked as" if estimate else "no longer marked as"
         )
@@ -1809,24 +1817,46 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             covered.add((source.type, source.id))
             _LOGGER.info("New appliance found by the add-on: %s (%s)", a.name, a.key)
 
+    async def _async_pushed_marks(self) -> list[str]:
+        """The estimate marks the add-on honours (#175): those of computed
+        devices of the Energy dashboard, as ``is_estimate`` honours them;
+        none for an add-on that does not know them."""
+        if not self.estimate_marks or not self.addon_at_least(ESTIMATE_MARKS_MIN_ADDON):
+            return []
+        try:
+            _, _, _, computed = await self._async_dashboard()
+        except Exception:  # the energy integration is optional
+            _LOGGER.debug("Energy dashboard not readable: the estimate marks are pushed as they are")
+            return sorted(self.estimate_marks)
+        return sorted(self.estimate_marks & computed)
+
     async def _async_push(self, appliances: Iterable[Appliance]) -> None:
-        """Send the appliances to the add-on when they changed."""
+        """Send the appliances, and the estimate marks (#175), to the add-on
+        when they changed."""
         if self.appliances_api is False:
             return
         declarations = sorted((a.declaration() for a in appliances), key=lambda d: d["key"])
-        if declarations == self._pushed:
+        marks = await self._async_pushed_marks()
+        if (declarations, marks) == self._pushed:
             return
         try:
-            await self.client.put_appliances(declarations)
+            try:
+                await self.client.put_appliances(declarations, marks)
+            except EnergyMapperApiError as err:
+                if not marks or err.code != "invalid_appliances":
+                    raise
+                # an add-on that does not take these marks: the appliances anyway
+                _LOGGER.warning("The Energy Mapper add-on refused the estimate marks: %s", err.message)
+                await self.client.put_appliances(declarations)
         except EnergyMapperApiError as err:
             if self._no_endpoint(err):
                 self.appliances_api = False
                 return
             _LOGGER.error("The Energy Mapper add-on refused the appliances: %s", err.message)
-            self._pushed = declarations  # retried after the next change, not every poll
+            self._pushed = (declarations, marks)  # retried after the next change, not every poll
             return
         self.appliances_api = True
-        self._pushed = declarations
+        self._pushed = (declarations, marks)
         self.declared = True
 
     async def _async_sync(self) -> None:

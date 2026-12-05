@@ -94,7 +94,7 @@ class TrackedDevice:
     energy_entity: str
     power_entity: str | None
     # submeter | switched | estimated | energy_only | unavailable | nested |
-    # energy_mapper | teacher | excluded
+    # energy_mapper | teacher | excluded | marked
     role: str
     source_entity: str | None = None
 
@@ -359,7 +359,9 @@ def derive(
     excluded_submeters: automatic sub-meters not subtracted (ignored when
     ``submeters`` gives the list); extra_submeters: (entity, name) always
     subtracted; teachers: power sensors teaching an appliance (#14), never
-    subtracted and read for the ground truth).
+    subtracted and read for the ground truth); estimate_marks: energy
+    sensors of the Energy dashboard the user marked as estimates (#164,
+    #175), never subtracted (role ``marked``).
     ``statistics`` maps Energy Mapper's own statistic ids to their appliance
     (an appliance whose estimate was replaced by its Energy Mapper statistic
     in the Energy dashboard stays measured)."""
@@ -443,6 +445,10 @@ def derive(
     excluded_meters = set(options.get("excluded_submeters") or [])
     # sensors teaching an appliance (#14): their power stays in the residual
     teachers = list(dict.fromkeys(options.get("teachers") or []))
+    # devices the user marked as estimates (#175): a template computing a
+    # fixed power, say, which only looks like a measurement; their load stays
+    # in the residual, to be found like any other
+    marked = set(options.get("estimate_marks") or [])
     devices = (prefs or {}).get("device_consumption") or []
     parents = {d.get("stat_consumption") for d in devices}
     dormant: list[SubmeterConfig] = []
@@ -480,7 +486,14 @@ def derive(
             # can use its history
             nested = parent and parent in parents
             switch = src and src.split(".")[0] in SWITCH_DOMAINS and src not in excluded
-            if power and not nested and not switch and power not in teachers and power not in excluded_meters:
+            if (
+                power
+                and not nested
+                and not switch
+                and energy not in marked
+                and power not in teachers
+                and power not in excluded_meters
+            ):
                 dormant.append(SubmeterConfig(power, name, estimated=bool(src)))
             continue
         if parent and parent in parents:
@@ -491,6 +504,10 @@ def derive(
             # estimated from a switch: the engine measures it from the switch
             switched.append(SwitchedLoadConfig(src, name))
             out.tracked.append(TrackedDevice(name, energy, power, "switched", src))
+            continue
+        if energy in marked:
+            # marked as an estimate (#175): not a measurement to subtract
+            out.tracked.append(TrackedDevice(name, energy, power, "marked", src))
             continue
         if not power:
             out.tracked.append(TrackedDevice(name, energy, None, "energy_only", src))

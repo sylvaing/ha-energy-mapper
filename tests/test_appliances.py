@@ -338,7 +338,7 @@ class ApiTests(unittest.TestCase):
         return self.store.load_registry()["signatures"][0]["id"]
 
     def test_put_and_get(self):
-        self.assertEqual(self.call("GET", "/api/appliances"), (200, {"appliances": []}))
+        self.assertEqual(self.call("GET", "/api/appliances"), (200, {"appliances": [], "estimate_marks": []}))
         sid = self.kettle_days()
         body = {
             "appliances": [
@@ -346,6 +346,7 @@ class ApiTests(unittest.TestCase):
             ]
         }
         status, answer = self.call("PUT", "/api/appliances", body)
+        body["estimate_marks"] = []  # none pushed: none (an integration before #175)
         self.assertEqual((status, answer), (200, body))
         # the label is in the registry at once, and after the next update
         self.assertEqual(by_id(self.store.load_registry(), sid)["label"], "Kettle")
@@ -366,7 +367,43 @@ class ApiTests(unittest.TestCase):
         self.assertEqual((status, answer["error"]), (400, "invalid_appliances"))
         self.assertEqual(self.call("PUT", "/api/appliances", b"{")[1]["error"], "invalid_json")
         self.assertEqual(self.call("POST", "/api/appliances")[0], 405)
-        self.assertEqual(self.call("GET", "/api/appliances")[1], {"appliances": []})
+        self.assertEqual(self.call("GET", "/api/appliances")[1], {"appliances": [], "estimate_marks": []})
+
+    def test_estimate_marks(self):
+        """The estimate marks (#175) come with the appliances: kept across
+        restarts, given to derive(), replaced by each push (absent: none)."""
+        marks = ["sensor.oven_template_energy", "sensor.dishwasher_template_energy"]
+        status, answer = self.call(
+            "PUT", "/api/appliances", {"appliances": [], "estimate_marks": [*marks, marks[0]]}
+        )
+        self.assertEqual((status, answer), (200, {"appliances": [], "estimate_marks": sorted(marks)}))
+        self.assertEqual(self.analyzer.estimate_marks, sorted(marks))
+        self.assertEqual(derive_options(self.analyzer.options)["estimate_marks"], sorted(marks))
+        restarted = StoreAnalyzer(self.store, self.today)
+        self.assertEqual(restarted.estimate_marks, sorted(marks))
+        self.assertEqual(
+            route(restarted, self.store, "GET", "/api/appliances")[1]["estimate_marks"], sorted(marks)
+        )
+        # pushed without marks (unmarked, or an older integration): none
+        self.assertEqual(self.call("PUT", "/api/appliances", {"appliances": []})[0], 200)
+        self.assertEqual(self.analyzer.estimate_marks, [])
+        self.assertNotIn("estimate_marks", derive_options(self.analyzer.options))
+        self.assertEqual(StoreAnalyzer(self.store, self.today).estimate_marks, [])
+        # refused as a whole: the appliances and marks stay as they were
+        self.call("PUT", "/api/appliances", {"appliances": [], "estimate_marks": marks})
+        for bad in (
+            {"appliances": [], "estimate_marks": "sensor.oven_template_energy"},
+            {"appliances": [], "estimate_marks": ["switch.oven"]},
+            {"appliances": [], "estimate_marks": ["energy_mapper:load_switch_oven_energy"]},
+            {"appliances": [], "estimate_marks": [1]},
+            {"appliances": [], "estimate_marks": [f"sensor.x{i}_energy" for i in range(201)]},
+            {"appliances": [], "other": []},
+            {"estimate_marks": marks},
+        ):
+            with self.subTest(bad=bad):
+                status, answer = self.call("PUT", "/api/appliances", bad)
+                self.assertEqual((status, answer["error"]), (400, "invalid_appliances"))
+        self.assertEqual(self.analyzer.estimate_marks, sorted(marks))
 
     def test_expected_signature(self):
         status, answer = self.call(

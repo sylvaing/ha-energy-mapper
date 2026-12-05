@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.48.0
+
+- A template the user marked as an estimate is no longer subtracted as a
+  sub-meter (#175). Home Assistant cannot tell a template computing a fixed
+  power while a relay is on from a sum of real meters, so the integration
+  (0.36.0+) lets the user mark it as an estimate in the panel; integration
+  0.37.0 now sends the marks with the appliances (`estimate_marks` in
+  `PUT /api/appliances`), and the add-on gives such a device the role
+  `marked`: not subtracted, its load stays in the house curve, to be found
+  as a signature or measured from its appliance's relay, as before an
+  appliance replaces it in the Energy dashboard. Unmarking makes it a
+  sub-meter again. Both apply from the next analysis.
+- Without marks (an older integration, or none) nothing changes; the
+  integration sends the key only to this add-on or a newer one.
+
 ## 0.47.0
 
 - Multi-phase cycles: a programme is learned from the days where its cycle

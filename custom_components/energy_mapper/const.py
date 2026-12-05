@@ -45,6 +45,9 @@ CONNECTED_MIN_ADDON: Final = "0.14.0"
 AUTO_LEARN_MIN_ADDON: Final = "0.39.0"
 # the guided mode's search for the stop (POST /api/live/guided, #129)
 GUIDED_MIN_ADDON: Final = "0.31.0"
+# the estimate marks pushed with the appliances (#175): an older add-on
+# refuses the key, and subtracts a marked template as a sub-meter
+ESTIMATE_MARKS_MIN_ADDON: Final = "0.48.0"
 
 # settings of the add-on (PUT /api/settings); see energy_mapper/app/settings.py
 SENSOR_KEYS: Final = ("grid_entity", "grid_export_entity", "pv_entity", "battery_entity", "house_entity")

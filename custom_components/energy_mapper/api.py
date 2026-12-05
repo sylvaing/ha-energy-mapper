@@ -112,8 +112,17 @@ class EnergyMapperClient:
         """``{"appliances": [...]}``: the appliances the add-on holds (0.5.0+)."""
         return await self._request("GET", "/api/appliances")
 
-    async def put_appliances(self, appliances: list[dict[str, Any]]) -> dict[str, Any]:
-        return await self._request("PUT", "/api/appliances", json={"appliances": appliances})
+    async def put_appliances(
+        self, appliances: list[dict[str, Any]], estimate_marks: list[str] | None = None
+    ) -> dict[str, Any]:
+        """Replace the appliances the add-on holds; with the devices of the
+        Energy dashboard the user marked as estimates (#175, add-on
+        0.48.0+), sent only when there are some (an older add-on refuses
+        the key; absent means none)."""
+        body: dict[str, Any] = {"appliances": appliances}
+        if estimate_marks:
+            body["estimate_marks"] = estimate_marks
+        return await self._request("PUT", "/api/appliances", json=body)
 
     async def expect_signature(self, kind: str, band: str, power_w: float, label: str) -> dict[str, Any]:
         """The signature of an appliance declared before it is seen:
