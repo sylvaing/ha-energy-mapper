@@ -369,7 +369,10 @@ def _chains(heats: Sequence[Activation], cfg: CycleConfig) -> list[list[Activati
             and a.end - c[0].start <= longest
         ]
         if near:
-            max(near, key=lambda c: c[-1].end).append(a)
+            # the closest in power, then the latest (#161): a heating of
+            # 1.96 kW after one of 2.09 kW and a 1.74 kW use that ended last
+            # is the former's, though within the tolerance of both
+            min(near, key=lambda c: (abs(a.power_w - c[-1].power_w), -c[-1].end)).append(a)
         else:
             chains.append([a])
     return chains

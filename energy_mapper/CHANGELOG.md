@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.46.0
+
+- Multi-phase cycles: a programme is learned from the days where its cycle
+  is not alone too (#161).
+  - **A heating joins the chain closest in power** (it joined the latest one
+    within 15 %): a 1.7 kW use of an hour between a dishwasher's heatings of
+    2.1 and 2.0 kW took the second one, and the cycle was two candidates,
+    neither of them the programme.
+  - **A chain of heatings never spans more than a cycle** (4 hours). Two
+    runs back to back, or a heater cycling all morning, were one chain too
+    long for a cycle, and nothing was kept of it: the next heating now
+    starts another chain, and each is a candidate. A candidate too long
+    because of what runs before its first heating is cut there (as it
+    already was after its last one).
+  - **The programmes that recur are looked for inside the candidates that
+    recur nowhere.** A candidate may hold more than a cycle: an unrelated
+    use of the cycle's own power between its heatings, two runs, the
+    heatings of a whole morning. When a programme seen whole at least twice
+    has its heatings among those of such a candidate (same powers and
+    lengths, same delays), that part of the candidate counts as one more
+    cycle of it: the programme is proposed sooner, and its count, days and
+    hours include those runs. Its template (phases, energy per cycle) is
+    still learned from the whole cycles only.
+  - **A single heating seen only between the heatings of a programme is no
+    signature**: a towel rail or an oven switched on during the dishwasher
+    every evening, with the dishwasher's pump around it, looked like a
+    cycle of its own and was proposed as one. It needs three cycles that
+    are not inside another programme's.
+- Nothing changes in the cycles recognised once a programme is validated,
+  nor in the rest of the analysis; `cycles` (the candidates) of a day can
+  differ.
+
 ## 0.45.0
 
 - An appliance followed by an operation state of which nothing is known yet

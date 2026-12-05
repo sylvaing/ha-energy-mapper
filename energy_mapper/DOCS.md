@@ -662,6 +662,18 @@ overlap in time, and so may two recognised cycles (`multiphase` in
 `activations`): what the load draws besides their heatings is counted once,
 in the one nearest to its template first. An unrelated heating of the
 cycle's own power between its heatings is still chained with them.
+Since add-on 0.46.0 a heating joins the chain closest in power (not the
+latest within 15 %), and a chain never spans more than the longest cycle
+(4 h): the next heating starts another chain, so two runs back to back or a
+heater cycling for hours give candidates instead of nothing. The registry
+then looks for the programmes it has seen whole at least twice inside the
+candidates that are like no other (more heatings than the programme: an
+unrelated use of its power between them, two runs in one candidate): the
+part that has the programme's heatings at its delays counts as a cycle of it
+(`count`, `days_seen`, `hours`, `occurrences`), while `phases` and
+`cycle_kwh` stay learned from the whole cycles. A candidate of a single
+heating that lies between the heatings of a recurring programme's cycle does
+not count towards a signature of its own (three cycles elsewhere do).
 
 The registry also remembers the **switched loads** (power and polarity
 learned on the days with transitions, with the same decay; a day without

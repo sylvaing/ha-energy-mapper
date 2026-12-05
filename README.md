@@ -117,7 +117,11 @@ one cycling use too, from its fourth regular burst.
   another appliance heating at another power between a cycle's heatings, or over one of
   them (a towel rail, an oven, a car charging: the usual night of a house that starts its
   loads at the same off-peak hour), no longer cuts the cycle in pieces: the programme is
-  learned on those nights too. A heating mixed with
+  learned on those nights too. Since add-on 0.46.0 a programme seen whole twice is also found
+  inside the cycles that hold more than it (an unrelated use of the same power between its
+  heatings, two runs back to back), which then count as cycles of it, and a load that only
+  ever heats in the middle of another appliance's cycle is no longer proposed as a cycle of
+  its own. A heating mixed with
   another load, and a heat-pump dryer (no heating phase: follow its state instead) are not
   recognised, and one appliance can give several such signatures (one per programme)
   ([#26](https://github.com/sylvaing/ha-energy-mapper/issues/26));
@@ -941,6 +945,11 @@ quatrième rafale régulière.
   chauffes d'un cycle, ou par-dessus l'une d'elles (un sèche-serviettes, un four, une voiture
   en charge : la nuit ordinaire d'une maison qui lance ses appareils à la même heure creuse),
   ne coupe plus le cycle en morceaux : le programme est appris ces nuits-là aussi.
+  Depuis l'add-on 0.46.0, un programme vu deux fois en entier est aussi retrouvé à l'intérieur
+  des cycles qui contiennent autre chose (une utilisation sans rapport, de la même puissance,
+  entre ses chauffes ; deux cycles à la suite), qui comptent alors comme des cycles de ce
+  programme, et un appareil qui ne chauffe jamais qu'au milieu du cycle d'un autre n'est plus
+  proposé comme un cycle à part entière.
   Une chauffe
   mêlée à une autre charge et un sèche-linge à pompe à chaleur (sans chauffe : suivez plutôt
   son état) ne sont pas reconnus, et un appareil peut donner plusieurs signatures de ce type

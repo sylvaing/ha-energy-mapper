@@ -91,6 +91,33 @@ class TestLongChains(unittest.TestCase):
         self.assertEqual((c.start, c.end), (DAY0 + 586 * MIN, DAY0 + 730 * MIN))
 
 
+class TestClosestPower(unittest.TestCase):
+    def test_a_heating_joins_the_chain_closest_in_power(self):
+        # a 1.74 kW use of an hour between a 2.09 kW heating and a 1.96 kW
+        # one: the last is within the tolerance of both, and joined the use
+        # (the latest to end); the cycle was cut in two
+        acts = [act(600, 14, 2085), act(619, 66, 1735), act(694, 12, 1963)]
+        found = find(acts, pump=(587, 730, 60.0))
+        two = [c for c in found if len([m for m in c.members if m.power_w > 1000]) == 2]
+        self.assertEqual(len(two), 1, found)
+        self.assertEqual(sorted(m.power_w for m in two[0].members if m.power_w > 1000), [1963, 2085])
+        h = heat_phases(two[0])
+        self.assertEqual(len(h), 2)
+        self.assertAlmostEqual((h[1].offset_s - h[0].offset_s) / MIN, 94, delta=1)
+
+    def test_else_the_latest(self):
+        # two chains of one power, the first one full: the next heating goes on with the second
+        acts = [
+            act(600, 13, 2000),
+            act(700, 13, 2000),
+            act(815, 13, 2000),
+            act(880, 13, 2000),
+            act(960, 13, 2000),
+        ]
+        found = find(acts, pump=(590, 1000, 60.0))
+        self.assertEqual([len(c.members) for c in found], [3, 2])
+
+
 def sample(day: int, phases, start_min: float = 600.0, weight: float = 1.0) -> Sample:
     start = DAY0 + day * 24 * HOUR + start_min * MIN
     end = start + max(p.offset_s + p.duration_s for p in phases)
