@@ -1,0 +1,152 @@
+"""The steps of a pair the curve does not support are paired again (#189),
+and the cycles read the absence of a use on the points the step detector
+read.
+
+Synthetic data only."""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "energy_mapper" / "app"))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from nilm_core.activations import Activation, LoadLevel, pair_steps, paired_uses  # noqa: E402
+from nilm_core.cycles import CycleConfig, _Load  # noqa: E402
+from nilm_core.steps import Step  # noqa: E402
+from synth import DAY0, HOUR  # noqa: E402
+
+MIN = 60.0
+T = DAY0 + 10 * HOUR
+BASE = 300.0
+
+
+def curve(*loads, start=-120, end=60):
+    """The load every 10 s from ``start`` to ``end`` (minutes around T):
+    the base and the ``(from, to, W)`` loads, in minutes."""
+
+    def at(t):
+        return BASE + sum(w for a, b, w in loads if T + a * MIN <= t < T + b * MIN)
+
+    return [(t, at(t)) for t in (T + start * MIN + i * 10.0 for i in range(int((end - start) * 6)))]
+
+
+def up(minute, w):
+    return Step(T + minute * MIN, w, BASE, BASE + w)
+
+
+def down(minute, w):
+    return Step(T + minute * MIN, -w, BASE + w, BASE)
+
+
+def spans(acts):
+    return [(round((a.start - T) / MIN, 1), round((a.end - T) / MIN, 1)) for a in acts]
+
+
+class SecondPassTests(unittest.TestCase):
+    # a load of 461 W switched on at -10 fades to 250 W from -8 (no off-step);
+    # a burst of 462 W from 0 to 1.5 ends on a step of 461 W
+    FADING = ((-10, -8, 461), (-8, 30, 250), (0, 1.5, 462))
+
+    def steps(self):
+        return [up(-10, 461), up(0, 462), down(1.5, 461)]
+
+    def test_the_off_step_of_a_dropped_pair_takes_its_own_on_step(self):
+        points = curve(*self.FADING)
+        level = LoadLevel(points, BASE)
+        # one pass: the off-step goes to the older on-step, closer in size
+        # (the curve holds more than half of it all along); the validation
+        # drops the pair, and the burst is lost
+        steps = self.steps()
+        self.assertEqual(spans(pair_steps(steps, level=level)), [(-10.0, 1.5)])
+        self.assertEqual(paired_uses(self.steps(), points, BASE, level, passes=1), [])
+        # ... paired again, it is found
+        steps = self.steps()
+        acts = paired_uses(steps, points, BASE, level)
+        self.assertEqual(spans(acts), [(0.0, 1.5)])
+        self.assertEqual([s.used for s in steps], [False, True, True])
+
+    def test_nothing_changes_when_no_pair_is_dropped(self):
+        loads = ((0, 100, 900), (10, 20, 2000), (30, 35, 880))
+        points = curve(*loads, start=-60, end=120)
+
+        def steps():
+            return [up(0, 900), up(10, 2000), down(20, 2000), up(30, 880), down(35, 880), down(100, 900)]
+
+        level = LoadLevel(points, BASE)
+        once = spans(paired_uses(steps(), points, BASE, level, passes=1))
+        self.assertEqual(spans(paired_uses(steps(), points, BASE, level)), once)
+        self.assertEqual(once, [(0.0, 100.0), (10.0, 20.0), (30.0, 35.0)])
+
+    def test_a_dropped_off_step_does_not_go_back_to_an_older_on_step(self):
+        # another load holds the curve at 600 W from -95 to -8, then 250 W:
+        # the pair from -4 is dropped (250 W is not 485 W); from -90 the low
+        # minutes are too few to be seen by the validation, which would let
+        # a use of 90 minutes through
+        points = curve((-95, -8, 600), (-8, 30, 250))
+        level = LoadLevel(points, BASE)
+        long = Activation(T - 90 * MIN, T, 464.5)
+        self.assertFalse(level.absent(long.start, long.end, long.power_w))
+
+        def steps():
+            return [up(-90, 441), up(-4, 482), down(0, 488)]
+
+        self.assertEqual(spans(pair_steps(steps(), level=level)), [(-4.0, 0.0)])
+        self.assertEqual(paired_uses(steps(), points, BASE, level), [])
+        # the rule alone: after -4, no on-step; one after it is taken
+        st = steps()
+        self.assertEqual(pair_steps(st, level=level, refused={id(st[2]): st[1].ts}), [])
+        st = [*steps()[:2], up(-1, 470), down(0, 488)]
+        again = pair_steps(st, level=level, refused={id(st[3]): st[1].ts})
+        self.assertEqual(spans(again), [(-1.0, 0.0)])
+
+    def test_the_pairs_made_first_are_validated_with_the_others(self):
+        points = curve(*self.FADING)
+        steps = self.steps()
+        first = [Activation(steps[0].ts, steps[2].ts, 461.0, steps=[steps[0], steps[2]])]
+        steps[0].used = steps[2].used = True
+        acts = paired_uses(steps, points, BASE, LoadLevel(points, BASE), first)
+        self.assertEqual(spans(acts), [(0.0, 1.5)])
+
+
+class CycleAbsenceTests(unittest.TestCase):
+    def test_the_absence_is_read_on_the_points_the_detector_read(self):
+        # the curve with a minute of solar production not yet reported (the
+        # load seems gone), and what the step detector read: without it
+        whole = curve((0, 30, 800), start=-10, end=40)
+        late = [(t, BASE if T + 10 * MIN <= t < T + 11 * MIN else v) for t, v in whole]
+        read = [p for p in late if not T + 10 * MIN <= p[0] < T + 11 * MIN]
+        use = Activation(T, T + 30 * MIN, 800.0)
+        cfg = CycleConfig()
+        self.assertTrue(_Load(late, BASE, [use], (), cfg).absent(use))
+        self.assertFalse(_Load(late, BASE, [use], (), cfg, read).absent(use))
+        # a use that is off for minutes is still told
+        gone = curve((0, 4, 800), (26, 30, 800), start=-10, end=40)
+        self.assertTrue(_Load(gone, BASE, [use], (), cfg, gone).absent(use))
+
+    def test_the_switched_loads_are_taken_out(self):
+        class Heater:
+            claims = True
+
+            def energy_ws(self, a, b):
+                return 2000.0 * max(0.0, min(b, T + 20 * MIN) - max(a, T + 5 * MIN))
+
+        # the use stops at 4; a switched load of 2 kW runs from 5 to 20
+        points = curve((0, 4, 800), (5, 20, 2000), (20, 30, 800), start=-10, end=40)
+        use = Activation(T, T + 19 * MIN, 800.0)
+        cfg = CycleConfig()
+        self.assertFalse(
+            _Load(points, BASE, [use], (), cfg, points).absent(Activation(T + 6 * MIN, T + 19 * MIN, 800.0))
+        )
+        self.assertTrue(
+            _Load(points, BASE, [use], [Heater()], cfg, points).absent(
+                Activation(T + 6 * MIN, T + 19 * MIN, 800.0)
+            )
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

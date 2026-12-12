@@ -16,6 +16,7 @@ from .activations import (
     find_cycling_sessions,
     group_bursts,
     pair_steps,
+    paired_uses,
     validate_activations,
 )
 from .changeover import split_changeovers
@@ -361,16 +362,20 @@ def same_pairs(kept: list[Activation], steps: list[Step]) -> list[Activation]:
     return out
 
 
-def _paired(steps: list[Step], kept: list[Activation] | None, points, base_w: float) -> list[Activation]:
-    """The pairs of ``steps``, none across a minute where the curve
-    (``points`` above ``base_w``) shows the load off (#184); ``kept``
-    (:func:`same_pairs`) are made first. ``points``: those the detector
-    read, a late solar reading set aside (#86): half a minute of a
-    production the solar meter had not reported yet is not a load off."""
-    level = LoadLevel(points, base_w)
-    if not kept:
-        return pair_steps(steps, level=level)
-    return sorted([*same_pairs(kept, steps), *pair_steps(steps, level=level)], key=lambda a: a.start)
+def _paired(
+    steps: list[Step], kept: list[Activation] | None, read, points, base_w: float
+) -> list[Activation]:
+    """The pairs of ``steps`` the load (``points`` above ``base_w``)
+    supports (:func:`~.activations.paired_uses`: paired, validated, and
+    the steps of a dropped pair paired again, #189), none across a minute
+    where the curve shows the load off (#184); ``kept``
+    (:func:`same_pairs`) are made first. ``read``: the points the detector
+    read, a late solar reading set aside (#86), for that test: half a
+    minute of a production the solar meter had not reported yet is not a
+    load off."""
+    return paired_uses(
+        steps, points, base_w, LoadLevel(read, base_w), same_pairs(kept, steps) if kept else ()
+    )
 
 
 def _without(samples, taken: dict[float, float]):
@@ -674,15 +679,16 @@ def _stepped(
     """The curve as the cycles read it: the residual points, the uses the
     steps of the fixed thresholds make (sessions and pairs) and the switched
     loads; the steps found with the meter's reporting interval ``interval_s``.
-    ``kept``: the pairs that stay as a first reading made them (#134)."""
+    ``kept``: the pairs that stay as a first reading made them (#134). Also
+    returns the points the detector read (a late solar reading set aside)."""
     every_step, _, _, read, _ = _detect(samples, config, interval_s=interval_s)
     steps = [s for s in every_step if not s.low]
     points = [(s.ts, s.residual) for s in samples if s.residual is not None]
     known = resolve_known(histories, config, steps, points, until)
     sessions = find_cycling_sessions(steps)
-    pairs = validate_activations(_paired(steps, kept, read, base_w), points, base_w)
+    pairs = _paired(steps, kept, read, points, base_w)
     sessions, pairs = group_bursts(sessions, pairs)
-    return points, sessions + pairs, known
+    return points, sessions + pairs, known, read
 
 
 def _ahead_view(
@@ -703,7 +709,7 @@ def _ahead_view(
     (:func:`~.cycles.own_uses`): the day's analysis is not changed by what
     follows it. The steps are found with the day's own reporting interval
     (``interval_s``), so that they are the day's up to midnight. Returns
-    ``(points, uses, switched loads)``. ``taken``, ``kept``: the pulse trains
+    ``(points, uses, switched loads, the points the detector read)``. ``taken``, ``kept``: the pulse trains
     taken off the day's curve and the pairs kept from its first reading
     (#134), so that the cycles read the curve the day's analysis read."""
     until = max((rows[-1][0] for rows in ahead.values() if rows), default=end)
@@ -713,9 +719,9 @@ def _ahead_view(
     samples = _samples(merged, plain)[0]
     if taken:
         samples = _without(samples, taken)
-    points, found, known = _stepped(samples, merged, plain, base_w, until, interval_s, kept)
+    points, found, known, read = _stepped(samples, merged, plain, base_w, until, interval_s, kept)
     own = {(a.start, a.end, a.cycling): a for a in uses}
-    return points, [own.get((a.start, a.end, a.cycling), a) for a in found], known
+    return points, [own.get((a.start, a.end, a.cycling), a) for a in found], known, read
 
 
 def _ahead_rows(points, known: list[KnownLoad], end: float, res: float) -> list[dict]:
@@ -790,26 +796,27 @@ def analyze(
         sessions = find_cycling_sessions(steps)
         in_period = [p for p in points if start <= p[0] < end]
         base_est = base_load(_minute_means(in_period))
-        pairs = _paired(steps, kept, read, base_est)
-        pairs = validate_activations(pairs, points, base_est)
+        pairs = _paired(steps, kept, read, points, base_est)
         paired = list(pairs)
         sessions, pairs = group_bursts(sessions, pairs)  # a thermostat's bursts: one cycling use (#87)
         uses = sessions + pairs
         # the cycles' view: the day's curve and uses, going on after midnight
         # when the hours after it are given (#131)
-        view, seen, switched = points, uses, known
+        view, seen, switched, level = points, uses, known, read
         if ahead and any(ahead.values()):
             interval = meter_interval([t for t, _ in read])
-            view, seen, switched = _ahead_view(
+            view, seen, switched, level = _ahead_view(
                 histories, ahead, config, base_est, uses, end, interval, taken, kept
             )
             if config.keep_ahead:
                 after[:] = _ahead_rows(view, switched, end, config.curve_resolution_s)
-        candidates = find_cycles(view, base_est, seen, switched, start, end, config.cycles, carried=True)
+        candidates = find_cycles(
+            view, base_est, seen, switched, start, end, config.cycles, carried=True, read=level
+        )
         every = attribute(candidates, seen, templates, config.cycles)
         # then the cycles whose low phases the curve does not show, from their heatings
         skeletons = find_skeletons(
-            view, base_est, every, templates, switched, start, end, config.cycles, carried=True
+            view, base_est, every, templates, switched, start, end, config.cycles, carried=True, read=level
         )
         every = absorb_cycles(skeletons, every)
         beyond = None

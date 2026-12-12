@@ -92,7 +92,7 @@ import statistics
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
-from .activations import Activation
+from .activations import Activation, LoadLevel
 
 HEAT, MOTOR, IDLE = "heat", "motor", "idle"
 _RANK = {IDLE: 0, MOTOR: 1, HEAT: 2}
@@ -301,8 +301,11 @@ class _Load:
     activations leave of it above the base (``free``), and the power
     activations claim in a bucket."""
 
-    def __init__(self, points, base_w, activations, known, cfg: CycleConfig):
+    def __init__(self, points, base_w, activations, known, cfg: CycleConfig, read=None):
         res = self.res = cfg.resolution_s
+        # the level the absence of a use is read on: the points the step
+        # detector read when they are given (a late solar reading set aside)
+        self.level = LoadLevel(read or points, base_w, res)
         self.t0 = math.floor(points[0][0] / res) * res
         self.n = int((points[-1][0] - self.t0) // res) + 1
         self.load = _bucket_means(points, self.t0, self.n, res)
@@ -340,18 +343,16 @@ class _Load:
     def absent(self, a: Activation) -> bool:
         """Whether the curve shows the use off in a whole minute of its span:
         the load above the base (switched loads out) holds less than half
-        its power there. The steps paired an up with a down that was not its
-        end. Not told of a cycling session nor of a recognised cycle, whose
-        power is not steady."""
+        its power there (:meth:`~.activations.LoadLevel.absent`, on the
+        points the step detector read, #189). The steps paired an up with a
+        down that was not its end. Not told of a cycling session nor of a
+        recognised cycle, whose power is not steady."""
         if a.cycling or getattr(a, "multiphase", False):
             return False
-        half = 0.5 * a.power_w
-        first = max(int(math.ceil((a.start - self.t0) / self.res)), 0)
-        for i in range(first, min(self.index(a.end), self.n)):
-            v = self.load[i]
-            if v is not None and v - self.base_w - self.claimed(i, ()) < half:
-                return True
-        return False
+        return self.level.absent(a.start, a.end, a.power_w, taken=self._known_w)
+
+    def _known_w(self, b0: float, b1: float) -> float:
+        return sum(k.energy_ws(b0, b1) / (b1 - b0) for k in self.known)
 
     def own_power(
         self,
@@ -545,6 +546,7 @@ def find_cycles(
     end: float | None = None,
     config: CycleConfig | None = None,
     carried: bool = False,
+    read: Sequence[tuple[float, float]] | None = None,
 ) -> list[Cycle]:
     """Candidate cycles starting in ``[start, end)`` (see the module docstring).
 
@@ -553,12 +555,15 @@ def find_cycles(
     and ``claims``). A cycle is not cut at ``end``: with ``points`` and
     ``activations`` that go on after it, one that starts before ``end`` is
     found whole (#131). With ``carried``, those that began before ``start``
-    and end after it are returned too, marked ``carried``."""
+    and end after it are returned too, marked ``carried``. ``read``: the
+    points the step detector read (a late solar reading set aside, #86),
+    for the test of a use the curve shows off (:meth:`_Load.absent`);
+    ``points`` without them."""
     cfg = config or CycleConfig()
     anchors = sorted((a for a in activations if _is_anchor(a, cfg)), key=lambda a: a.start)
     if not points or not anchors:
         return []
-    L = _Load(points, base_w, activations, known, cfg)
+    L = _Load(points, base_w, activations, known, cfg, read)
     res, t0, n = L.res, L.t0, L.n
     active = [f is not None and f >= cfg.low_w for f in L.free]
     gap = int(cfg.max_gap_s // res)
@@ -1486,6 +1491,7 @@ def find_skeletons(
     end: float | None = None,
     config: CycleConfig | None = None,
     carried: bool = False,
+    read: Sequence[tuple[float, float]] | None = None,
 ) -> list[Cycle]:
     """The cycles of the templates with a skeleton (2 to ``MAX_SKELETON``
     heatings) found from their heatings alone, among ``activations``: a
@@ -1502,7 +1508,8 @@ def find_skeletons(
     ``template`` and ``distance`` (:func:`skeleton_distance`), nearest
     first and never two on the same activation; those starting in
     ``[start, end)`` and, with ``carried``, those that began before ``start``
-    and end after it (marked ``carried``, #131)."""
+    and end after it (marked ``carried``, #131). ``read``: as
+    :func:`find_cycles`."""
     cfg = config or CycleConfig()
     skeletons = {tid: skeleton(t) for tid, t in templates.items()}
     skeletons = {tid: h for tid, h in skeletons.items() if h}
@@ -1561,7 +1568,7 @@ def find_skeletons(
                 m.end - 1.0 <= a.start and a.end <= m.end + near for m in chosen
             ):
                 members.append(a)
-        L = L or _Load(points, base_w, activations, known, cfg)
+        L = L or _Load(points, base_w, activations, known, cfg, read)
         res = L.res
         i0, i1 = L.index(c0), L.index(c1 - 1e-6) + 1
         ids = {id(a) for a in members}
