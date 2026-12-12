@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.58.0
+
+- Multi-phase cycles: a candidate is a cycle of a named programme only when
+  **the steps hold its heatings** (#204). A candidate's phases are read on
+  the curve minute by minute, where the loads of a busy hour add up: on the
+  reference installation, with the pulse trains, a Sunday lunch was counted
+  as a run of the dishwasher. Its first "heating" was twelve minutes of
+  several loads that average 2.2 kW, the programme's heating power, while
+  the uses the steps had found under it were of 1.6 kW.
+  - Under each heating phase that matches a heating of the template, the
+    uses of heating power the steps found (those of the candidate) must
+    amount to at least 77 % of the phase's power: a heating element has one
+    power, and its phase is that power and a pump (the steps of the true
+    cycles read 82 to 97 % of their phase; that lunch, 73 %).
+  - A heating the steps did not find at all is recognised from the curve as
+    before, and so is one that draws the template's heating in the minutes
+    where no such use is on (the steps paired a smaller load that ran over
+    it).
+  - On the reference installation (15 days) that false cycle goes (9 right
+    of 10 with the pulse trains, from 9 of 11); nothing else changes, in any
+    configuration.
+
 ## 0.57.0
 
 - Steps: a switch-on freed from a pair the curve does not support **no

@@ -1425,7 +1425,9 @@ light version (standard library, deterministic, a few ms per day) groups them:
    (1.5) times the template's phase there (0 outside the template; during a heating member,
    1.5 times the template's median low phase, its pump), the template's first heating aligned
    with the cycle's. The loads that run beside it are no longer counted in it. `power_w` is its
-   mean power. The curve, the peaks, the hourly statistics (`Matcher` returns the template id
+   mean power. Since add-on 0.58.0 the candidate must also hold its heatings by its steps
+   (point 13): a phase of the template's heating power made of smaller loads adding up is
+   not that heating. The curve, the peaks, the hourly statistics (`Matcher` returns the template id
    of a `multiphase` activation) and the daily signatures (kind `multiphase`) use it like any
    activation.
 6. **Recognition from the heatings** (`find_skeletons`, add-on 0.27.0+), after the
@@ -1877,6 +1879,56 @@ light version (standard library, deterministic, a few ms per day) groups them:
    **Not covered.** The use itself is still a use of the day, with its energy: the pairing
    is not repaired. A wrong pair under a low phase, or over a heating the steps measured
    with it (the heating's own step power is then wrong), is taken out as before.
+13. **A heating phase the steps do not hold** (#204, add-on 0.58.0+). On the reference
+   installation with the pulse trains (`--variable --pulses`), a Sunday lunch was read as a
+   run of the dishwasher (12:13 to 15:49, distance 0.45 from the programme's template). A
+   candidate's phases are read on the curve, minute by minute: its first "heating" was
+   twelve minutes whose means go from 0.6 to 4.6 kW (several loads of a meal being cooked,
+   not one), **2237 W** on average, where the template has a heating of 2155 W; its second one
+   was a true use of 1.8 kW an hour and a half later, where the template has its second
+   heating. The distance compares phases, and these were the template's. But the uses the
+   steps had made under the first phase were two pairs of **1586 W and 1629 W** (the chain's
+   anchors, with the 1.8 kW one: each within 15 % of the next): no element of 2.2 kW had
+   been switched on. Without the pulse trains the candidate reads differently (a first
+   heating of 3 kW over 7 minutes) and is not recognised.
+   - **What the steps measured under a heating phase** (`_measured_w`): the power of the
+     candidate's heating-like members (steady, from 800 W) while one of them is on in the
+     phase. Two that run together add up (a heating that starts in two steps), two in a row
+     average by their time in the phase (a heating paired in two pieces).
+   - **The rule** (`heatings_held`, in `attribute`): in each heating phase the distance
+     aligns with a heating of the template, that measure is at least `heating_share`
+     (**0.77**) of the phase's power. A heating element has one power, and its phase is that
+     power and a pump: on the reference days the steps of the true cycles read 0.87 or more
+     of their phase (every configuration), on the synthetic days 0.82 at the lowest (some
+     400 phases judged); the lunch's first phase reads 0.73, its second one 0.84. The measure is compared with the candidate's own phase, not
+     with the template's heating: tried first, with the tolerance of the recognition from
+     the heatings (15 %) and then 20 %. The steps of a true heating read 0.86 of the
+     template's on the reference days with nothing declared and 0.80 on a synthetic one,
+     against 0.75 for the lunch, and a cycle whose phase and steps agree was refused when
+     its phase was far from the template's, which is the distance's matter.
+   - **Not judged.** A heating phase with no such member under it (the steps missed the
+     heating: the curve is all there is, as before). And one that draws `heating_share` of
+     the template's heating in the minutes where none of them is on (at least 2 min 30 of
+     them, `topup_min_s`): the heating runs without them, so it is not theirs. The synthetic
+     days have the case: a washing machine's heating the steps did not pair, and a hob
+     switched on five minutes into it, of which they made a pair of 1.1 kW.
+   - A candidate the nearest template refuses this way may be another's (the next nearest
+     within the distance whose heatings it holds). The recognition from the heatings
+     (point 6) compares each heating's own step power with the template's and is unchanged.
+
+   **Measured** (reference installation, 15 days, against add-on 0.57.0). With the pulse
+   trains: that cycle goes, 9 detections right of **10**, from 9 of 11 (runs found 9 of 10,
+   energy 92 %: unchanged); nothing else differs in the benchmark's result. The five other
+   configurations (fixed thresholds, first configuration, nothing declared, add-on
+   configuration, with `--variable`): identical. Synthetic evaluations (eco programme,
+   seeds 3 to 6; three appliances, seeds 7, 11 and 13): unchanged to the last figure.
+
+   **Not covered.** The registry learns as before: the stored candidates have their
+   phases, not what the steps measured under them, so such a candidate may still count
+   among a programme's cycles (with the pulse trains the programme has 11 cycles and a
+   second heating of 12 minutes, against 10 and 11 minutes without them; whether that
+   candidate is the difference was not checked). One false cycle is all the reference days have of the kind: the threshold stands
+   between it and the true heatings, not on a distribution.
 
 **Evaluation** on synthetic cycles (`tests/test_cycles.py`, `--eval`: a dishwasher, a washing
 machine and a tumble dryer on about half of the days each, random phase durations and powers,
