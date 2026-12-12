@@ -1,7 +1,9 @@
 """An appliance a real measurement duplicates (#141): its signature was
 found while a plug was missing, and the plug measures it again (the add-on's
 ``measured_by``). Its card is told so, it is never offered to the Energy
-dashboard, and it is merged with the plug or deleted."""
+dashboard, and it is merged with the plug or deleted. An appliance of which
+only one signature is measured (#195) is offered to send that signature back
+to review instead, and stays offered to the Energy dashboard."""
 
 from __future__ import annotations
 
@@ -10,9 +12,10 @@ from typing import Any
 from homeassistant.components.energy.data import async_get_manager
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
-from pytest_homeassistant_custom_component.typing import WebSocketGenerator
+from pytest_homeassistant_custom_component.typing import ClientSessionGenerator, WebSocketGenerator
 
 from custom_components.energy_mapper.appliances import (
     KIND_LOAD,
@@ -52,18 +55,25 @@ RECORD = {
     "state": "measured",
     "since": "2027-03-05",
     "target": None,
+    "partial": False,
 }
+PARTIAL = RECORD | {"partial": True}
+# a second signature of the kettle that no sensor measures (#195)
+OTHER = {"id": "medium-1400w", "kind": "steady", "band": "medium", "power_w": 1400}
 
 
-def reg(measured: bool = True, named: bool = True) -> dict[str, Any]:
+def reg(measured: bool = True, named: bool = True, other: bool = False) -> dict[str, Any]:
     kettle: dict[str, Any] = {"id": "short-2000w", "kind": "steady", "band": "short", "power_w": 2000}
     kettle.update({"label": "Kettle", "appliance": KEY} if named else {"label": "Kettle"})
     if measured:
         kettle["measured_by"] = dict(BY)
+    signatures = [kettle]
+    if other:
+        signatures.append(dict(OTHER, label="Kettle", appliance=KEY))
     return {
         "version": 1,
         "updated_at": 1.0,
-        "signatures": [kettle],
+        "signatures": signatures,
         "switched_loads": [{"entity_id": "switch.water_heater", "name": "Water heater", "power_w": 1850}],
         "peak": None,
     }
@@ -127,6 +137,24 @@ def test_duplicates_from_the_registry() -> None:
     gone = reg()
     gone["signatures"][0]["measured_by"].update(state="unavailable", since="2027-03-08")
     assert duplicates([kettle], gone)[KEY] == RECORD | {"state": "unavailable", "since": "2027-03-08"}
+
+
+def test_partial_duplicates_from_the_registry() -> None:
+    """Only one of its sources measured (#195): ``partial``; every source
+    measured: a duplicate as before."""
+    measured = Source(KIND_SIGNATURE, "short-2000w")
+    other = Source(KIND_SIGNATURE, OTHER["id"])
+    two = Appliance(KEY, "Kettle", "s1", (measured, other))
+    assert duplicates([two], reg(other=True)) == {KEY: PARTIAL}
+    relay = Appliance(KEY, "Kettle", "s1", (measured, Source(KIND_LOAD, "switch.kettle")))
+    assert duplicates([relay], reg()) == {KEY: PARTIAL}
+    # the second signature measured too (by another plug): all its sources
+    both = reg(other=True)
+    both["signatures"][1]["measured_by"] = dict(BY, entity_id="sensor.other_plug_power", name="Other plug")
+    assert duplicates([two], both) == {KEY: RECORD}
+    # the other order: the first measured signature is named
+    swapped = Appliance(KEY, "Kettle", "s1", (other, measured))
+    assert duplicates([swapped], reg(other=True))[KEY]["signature_id"] == "short-2000w"
 
 
 async def test_duplicate_is_told_and_kept_out_of_the_energy_dashboard(
@@ -315,7 +343,8 @@ async def test_delete_only_detaches_the_signature_of_a_merged_appliance(
     )
     hass.config_entries.async_update_subentry(entry, subentries(entry)[KEY], data=both.subentry_data())
     await settle(hass)
-    assert coordinator.duplicates == {KEY: RECORD}
+    # the relay is not measured by the plug: only the signature is (#195)
+    assert coordinator.duplicates == {KEY: PARTIAL}
 
     client = await hass_ws_client(hass)
     answer = await _call(client, type="energy_mapper/delete_duplicate", appliance=KEY)
@@ -366,3 +395,107 @@ async def test_duplicate_issue_follows_the_name_and_the_state(
     assert await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
     assert _issues(hass) == {}
+
+
+async def _partial(hass: HomeAssistant, mock: AiohttpClientMocker, entry: MockConfigEntry) -> None:
+    """The kettle has a second signature, which no sensor measures (#195)."""
+    await start(hass, mock, entry)
+    coordinator = entry.runtime_data.coordinator
+    _, kettle = coordinator._target(KEY)
+    sources = (*kettle.sources, Source(KIND_SIGNATURE, OTHER["id"]))
+    two = Appliance(kettle.key, kettle.name, kettle.statistic_id, sources)
+    hass.config_entries.async_update_subentry(entry, subentries(entry)[KEY], data=two.subentry_data())
+    await settle(hass)
+    addon(mock, reg(other=True))
+    await refresh(hass, entry)
+
+
+async def test_one_measured_signature_is_sent_back_to_review(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_client: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    entry: MockConfigEntry,
+) -> None:
+    """Only one of the kettle's two signatures is measured by the plug
+    (#195): the appliance stays offered to the Energy dashboard, Merge is
+    refused (it would fold the kettle into the plug's appliance), and the
+    Repairs issue names the signature and sends it back to review."""
+    assert await async_setup_component(hass, "repairs", {})
+    await _partial(hass, aioclient_mock, entry)
+    coordinator = entry.runtime_data.coordinator
+    assert coordinator.duplicates == {KEY: PARTIAL}
+    client = await hass_ws_client(hass)
+    assert (await _appliances(client))[KEY]["measured_by"] == PARTIAL
+
+    # not kept out of the Energy dashboard
+    manager = await async_get_manager(hass)
+    await manager.async_update({"device_consumption": []})
+    tracked = await _tracking(client)
+    assert tracked[KEY]["blocked"] is None and tracked[KEY]["addable"] is True
+    answer = await _call(client, type="energy_mapper/merge_measured", appliance=KEY)
+    assert answer["error"]["code"] == "partly_measured"
+    assert [s["id"] for s in subentries(entry)[KEY].data["sources"]] == ["short-2000w", OTHER["id"]]
+
+    # the Repairs issue names the measured signature and offers to detach it
+    issue_id = ISSUE_DUPLICATE_PREFIX + KEY
+    issue = _issues(hass)[issue_id]
+    assert issue.translation_key == "measured_signature"
+    placeholders = {
+        "name": "Kettle",
+        "sensor": "Kettle plug",
+        "url": PANEL_APPLIANCES_PATH,
+        "signature": "short-2000w (~2000 W)",
+    }
+    assert issue.translation_placeholders == placeholders
+    assert issue.is_fixable is True
+    assert issue.data == {
+        "entry_id": entry.entry_id,
+        "key": KEY,
+        "kind": "detach",
+        "signature_id": "short-2000w",
+    }
+
+    http = await hass_client()
+    resp = await http.post("/api/repairs/issues/fix", json={"handler": DOMAIN, "issue_id": issue_id})
+    assert resp.status == 200
+    flow = await resp.json()
+    assert flow["step_id"] == "confirm"
+    assert flow["description_placeholders"] == placeholders
+    resp = await http.post(f"/api/repairs/issues/fix/{flow['flow_id']}", json={})
+    assert resp.status == 200
+    assert (await resp.json())["type"] == "create_entry"
+    await settle(hass)
+
+    # the kettle keeps its name, key and other signature; the measured one is back in review
+    assert subentries(entry)[KEY].data["sources"] == [{"type": "signature", "id": OTHER["id"]}]
+    assert subentries(entry)[KEY].title == "Kettle"
+    assert decisions(aioclient_mock) == [{"id": "short-2000w", "action": "reopen"}]
+    assert coordinator.parked["short-2000w"]["key"] == KEY
+    assert coordinator.parked["short-2000w"]["removed"] is False
+    assert coordinator.duplicates == {}
+    assert _issues(hass) == {}
+    assert (await _tracking(client))[KEY]["blocked"] is None
+
+
+async def test_detach_flow_aborts_when_the_signature_is_gone(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    entry: MockConfigEntry,
+) -> None:
+    assert await async_setup_component(hass, "repairs", {})
+    await _partial(hass, aioclient_mock, entry)
+    issue_id = ISSUE_DUPLICATE_PREFIX + KEY
+    http = await hass_client()
+    resp = await http.post("/api/repairs/issues/fix", json={"handler": DOMAIN, "issue_id": issue_id})
+    flow = await resp.json()
+    # the signature left the appliance meanwhile (from its settings)
+    coordinator = entry.runtime_data.coordinator
+    _, kettle = coordinator._target(KEY)
+    rest = Appliance(kettle.key, kettle.name, kettle.statistic_id, (Source(KIND_SIGNATURE, OTHER["id"]),))
+    hass.config_entries.async_update_subentry(entry, subentries(entry)[KEY], data=rest.subentry_data())
+    await settle(hass)
+    resp = await http.post(f"/api/repairs/issues/fix/{flow['flow_id']}", json={})
+    answer = await resp.json()
+    assert answer["type"] == "abort" and answer["reason"] == "nothing_to_detach"

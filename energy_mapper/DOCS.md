@@ -1401,7 +1401,11 @@ What it changes: the signature is not proposed in the review while the
 sub-meter measures (`review_state` `measured`), and is proposed again, with
 `measured_by`, when the sub-meter is unavailable; the integration (0.32.0+)
 shows it on the appliance's card with *Merge* and *Delete* and keeps the
-appliance out of the Energy dashboard. The analysis itself does not read it.
+appliance out of the Energy dashboard. When the appliance has other sources
+that are not measured (integration 0.40.0+, #195), only that signature is a
+duplicate (merged into the appliance by mistake): the card and the Repairs
+notice offer to send it back to review instead, and the appliance stays in
+the Energy dashboard. The analysis itself does not read it.
 
 Limits: an appliance that shares its power with another one still in the
 curve (two kettles, one on a plug) keeps being "found" on the measured days

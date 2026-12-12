@@ -186,6 +186,13 @@ const en = {
   measured_now_plain: "Now measured by {sensor}: nothing left to estimate",
   measured_unavailable: "Measured by {sensor}, which has not reported since {day}: recognised in the curve meanwhile",
   measured_unavailable_plain: "Measured by {sensor}, which no longer reports: recognised in the curve meanwhile",
+  measured_partial:
+    "Its signature {signature} is measured by {sensor} (since {day}): it is mostly the appliance of {sensor}, merged into this one by mistake",
+  measured_partial_plain:
+    "Its signature {signature} is measured by {sensor}: it is mostly the appliance of {sensor}, merged into this one by mistake",
+  measured_detach: "Send {signature} back to review",
+  help_detach_measured:
+    "{sensor} measures the signature {signature}, not this appliance: it goes back to To review (where you can ignore it). This appliance keeps its name, its other sources and its energy history, and stays in the Energy dashboard.",
   measured_merge: "Merge with {sensor}",
   measured_delete: "Delete this duplicate",
   measured_merge_attach:
@@ -902,6 +909,13 @@ const fr: Table = {
   measured_now_plain: "Désormais mesuré par {sensor} : plus rien à estimer",
   measured_unavailable: "Mesuré par {sensor}, qui ne répond plus depuis le {day} : reconnu dans la courbe en attendant",
   measured_unavailable_plain: "Mesuré par {sensor}, qui ne répond plus : reconnu dans la courbe en attendant",
+  measured_partial:
+    "Sa signature {signature} est mesurée par {sensor} (depuis le {day}) : c'est surtout l'appareil de {sensor}, fusionné par erreur dans celui-ci",
+  measured_partial_plain:
+    "Sa signature {signature} est mesurée par {sensor} : c'est surtout l'appareil de {sensor}, fusionné par erreur dans celui-ci",
+  measured_detach: "Remettre {signature} en examen",
+  help_detach_measured:
+    "{sensor} mesure la signature {signature}, pas cet appareil : elle revient dans À examiner (où vous pourrez l'ignorer). Cet appareil garde son nom, ses autres sources et son historique d'énergie, et reste dans le tableau de bord Énergie.",
   measured_merge: "Fusionner avec {sensor}",
   measured_delete: "Supprimer ce doublon",
   measured_merge_attach:

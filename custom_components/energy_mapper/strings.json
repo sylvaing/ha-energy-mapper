@@ -326,6 +326,21 @@
       "title": "Energy Mapper: {name} is measured by {sensor}",
       "description": "The appliance {name} was found in the house curve while {sensor} was not measuring. Now that {sensor} measures it, the two count the same appliance: {name} is kept out of the Energy dashboard so that it is not counted twice. Open the [Appliances tab]({url}) of the Energy Mapper panel to merge {name} with {sensor} (one appliance, its history kept) or to delete it. This notice goes away once it is done."
     },
+    "measured_signature": {
+      "title": "Energy Mapper: the signature {signature} of {name} is measured by {sensor}",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Send the signature {signature} of {name} back to review",
+            "description": "The appliance {name} has several sources. One of them, the signature {signature}, was found in the house curve while {sensor} was not measuring, and {sensor} measures it now: it is mostly the appliance of {sensor}, merged into {name} by mistake. {name} itself is not measured: it stays in the Energy dashboard. Submit to send {signature} back to review: {name} keeps its name, its other sources and its energy history (its stored days are counted again without that signature), and you can then ignore the signature in To review. The same is offered on the card of {name} in the [Appliances tab]({url}) of the Energy Mapper panel. This notice goes away once it is done."
+          }
+        },
+        "abort": {
+          "not_loaded": "Energy Mapper is not set up.",
+          "nothing_to_detach": "This signature is no longer a source of the appliance."
+        }
+      }
+    },
     "takeover_removed": {
       "title": "Energy Mapper: restore {device} in the Energy dashboard?",
       "fix_flow": {

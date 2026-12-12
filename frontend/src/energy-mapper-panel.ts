@@ -43,7 +43,14 @@ import {
   type TrackingListing,
 } from "./takeover.ts";
 import { backEffect, type BackResult, backSignatures, undoMessage } from "./back-to-review.ts";
-import { deleteEffect, type DeleteDuplicateResult, measuredText, mergeEffect, type MergeMeasuredResult } from "./measured.ts";
+import {
+  deleteEffect,
+  type DeleteDuplicateResult,
+  isPartial,
+  measuredText,
+  mergeEffect,
+  type MergeMeasuredResult,
+} from "./measured.ts";
 import { exampleLines } from "./examples.ts";
 import { sensorChoices, teachingLines, teachState, type TeachingListing } from "./teaching.ts";
 import {
@@ -1490,7 +1497,16 @@ export class EnergyMapperPanel extends LitElement {
   /** The actions this card offers (#140), for its help. */
   private cardActionsOf(c: ApplianceCard): CardAction[] {
     const appliance = this._appliances?.appliances.find((a) => a.key === c.key);
-    return cardActions(appliance, energyState(this._tracking, c.key), teachState(this._teaching, appliance));
+    return cardActions(appliance, energyState(this._tracking, c.key), teachState(this._teaching, appliance), (id) =>
+      this.signatureLabel(id),
+    );
+  }
+
+  /** The name of a signature of the registry, as To review shows it; its id
+   * when the registry is not loaded. */
+  private signatureLabel(id: string): string {
+    const sig = this._registry?.signatures?.find((r) => r.id === id);
+    return sig ? this.namer(sig) : id;
   }
 
   /** The help icon of a card's actions: one line each, what it does and
@@ -1656,6 +1672,27 @@ export class EnergyMapperPanel extends LitElement {
     const appliance = appliances.find((a) => a.key === c.key);
     const by = appliance?.measured_by;
     if (!appliance || !by) return nothing;
+    if (isPartial(by)) {
+      // only one of its signatures is measured (#195): send that one back
+      // to review (the confirmation of Back to review, that signature picked)
+      const signature = this.signatureLabel(by.signature_id);
+      const detach = { id: "detach_measured", sensor: by.name, signature } as const;
+      const opened = this._back?.key === c.key;
+      return html`<div class="appliance-takeover appliance-measured">
+        <div class="takeover-line">
+          <span>${measuredText(by, t, (d) => formatDay(d, info, "short"), signature)}</span>
+          ${this.isAdmin && !opened
+            ? this.textButton(
+                actionLabel(detach, t),
+                () => (this._back = { key: c.key, sid: by.signature_id, busy: false, error: null }),
+                false,
+                "accent",
+                actionHelp(detach, t),
+              )
+            : nothing}
+        </div>
+      </div>`;
+    }
     const form = this._measured?.key === c.key ? this._measured : null;
     const open = (mode: "merge" | "delete") => (this._measured = { key: c.key, mode, busy: false, error: null });
     const params = { name: c.name, sensor: by.name };
@@ -1717,11 +1754,7 @@ export class EnergyMapperPanel extends LitElement {
     const ids = backSignatures(appliance);
     if (!ids.length) return nothing;
     const effect = form.sid ? backEffect(appliance, form.sid) : null;
-    const namer = this.namer;
-    const label = (id: string) => {
-      const sig = this._registry?.signatures?.find((r) => r.id === id);
-      return sig ? namer(sig) : id;
-    };
+    const label = (id: string) => this.signatureLabel(id);
     const selectId = `back-${c.key}`;
     return html`<div class="appliance-takeover">
       <div class="takeover-confirm" role="group" aria-label=${t("back_action")}>

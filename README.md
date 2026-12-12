@@ -678,6 +678,16 @@ you merged or deleted it, or when the add-on no longer sees the plug as measurin
 plug's power while it runs is kept in the day summaries (add-on 0.44.0+), so the detection
 also works on days whose full report is no longer kept.
 
+When the appliance has **other sources** and only one of its signatures is measured
+(integration 0.40.0+, [#195](https://github.com/sylvaing/ha-energy-mapper/issues/195)),
+that signature was merged into it by mistake: say a 1.3 kW signature of the microwave that
+was mostly the induction hob, found before the hob had its clamp. Merging the microwave with
+the clamp or deleting it would be wrong, so the card says *Its signature … is measured by Hob
+clamp* and offers **Send … back to review** instead: the microwave keeps its name, its other
+signature and its history, and stays in the Energy dashboard; you can then ignore the
+signature in *To review*. The Repairs notice names that signature and does the same when
+you submit it.
+
 Such a signature is not proposed in *To review* either while the plug measures; if the plug
 stops reporting it is proposed again, with a note saying since when.
 
@@ -1590,6 +1600,16 @@ lien vers l'onglet *Appareils* (intégration 0.35.0+,
 l'appareil fusionné ou supprimé, ou quand l'add-on ne voit plus la prise le mesurer. La
 puissance de la prise en marche est gardée dans les résumés des jours (add-on 0.44.0+) : la
 détection marche aussi sur les jours dont le rapport complet n'est plus conservé.
+
+Quand l'appareil a **d'autres sources** et qu'une seule de ses signatures est mesurée
+(intégration 0.40.0+, [#195](https://github.com/sylvaing/ha-energy-mapper/issues/195)),
+cette signature lui a été fusionnée par erreur : par exemple une signature de 1,3 kW du
+micro-ondes qui était surtout la plaque à induction, trouvée avant que la plaque ait sa
+pince. Fusionner le micro-ondes avec la pince ou le supprimer serait faux : la carte dit *Sa
+signature … est mesurée par Pince plaque* et propose **Remettre … en examen** à la place ;
+le micro-ondes garde son nom, son autre signature et son historique, et reste dans le
+tableau de bord Énergie ; vous pouvez ensuite ignorer la signature dans *À examiner*. L'avis
+de Réparations nomme cette signature et fait de même quand vous le validez.
 
 Une telle signature n'est pas non plus proposée dans *À examiner* tant que la prise mesure ;
 si la prise ne répond plus, elle est proposée à nouveau, avec une note qui dit depuis quand.
