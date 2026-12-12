@@ -20,7 +20,7 @@ from __future__ import annotations
 import bisect
 import math
 import statistics
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
 
@@ -448,15 +448,33 @@ class LoadLevel:
                 last = total / count - base_w
             self.above.append(last)
 
-    def absent(self, start: float, end: float, power_w: float, share: float = ABSENT_SHARE) -> bool:
+    def absent(
+        self,
+        start: float,
+        end: float,
+        power_w: float,
+        share: float = ABSENT_SHARE,
+        taken: Callable[[float, float], float] | None = None,
+    ) -> bool:
         """Whether a load of ``power_w`` said to run from ``start`` to
         ``end`` is off in a whole bucket in between: the load above the base
         holds less than ``share`` of its power there. Whatever else runs at
-        that time only adds to the load: the test can miss, never accuse."""
+        that time only adds to the load: the test can miss, never accuse.
+        ``taken(bucket start, bucket end)``: the watts of the loads known
+        to run in a bucket (switched loads), taken out of it."""
         low = share * power_w
         first = max(int(math.ceil((start - self.t0) / self.res)), 0)
         last = min(int((end - self.t0) // self.res), len(self.above))
-        return any(v is not None and v < low for v in self.above[first:last])
+        for i in range(first, last):
+            v = self.above[i]
+            if v is None:
+                continue
+            if taken is not None and v >= low:
+                b0 = self.t0 + i * self.res
+                v -= taken(b0, b0 + self.res)
+            if v < low:
+                return True
+        return False
 
 
 def pair_steps(
@@ -466,6 +484,7 @@ def pair_steps(
     max_on_s: float = 6 * 3600.0,
     same: Callable[[Step, Step], bool] | None = None,
     level: LoadLevel | None = None,
+    refused: Mapping[int, float] | None = None,
 ) -> list[Activation]:
     """Pair each off-step with the open on-step closest in size.
 
@@ -482,6 +501,13 @@ def pair_steps(
     are two loads': the off-step takes the next closest on-step the curve
     allows, or none (the on-step is left unpaired, as any step without its
     match).
+
+    ``refused`` (#189): for an off-step (its ``id``), the time of the
+    on-step of a pair a first pass made with it and the curve did not
+    support (:func:`validate_activations`). That off-step only takes an
+    on-step after it: the load was not there from that on-step to the
+    off-step, so it was not from an earlier one either, whatever a longer
+    span lets through.
     """
     open_: list[Step] = []
     out: list[Activation] = []
@@ -494,10 +520,13 @@ def pair_steps(
             continue
         size = -s.delta
         best, best_err = None, None
+        since = refused.get(id(s)) if refused else None
         for o in open_:
             tol = max(tol_w, tol_frac * o.delta)
             err = abs(o.delta - size)
             if err > tol or (same is not None and not same(o, s)):
+                continue
+            if since is not None and o.ts <= since:
                 continue
             if level is not None and level.absent(o.ts, s.ts, (o.delta + size) / 2):
                 continue
@@ -604,3 +633,54 @@ def validate_activations(
             drop(a)
     kept_ids = {id(a) for a in kept}
     return [a for a in acts if id(a) in kept_ids]
+
+
+# the pairing passes of :func:`paired_uses`: the first, and those on the
+# steps the validation freed
+PAIR_PASSES = 4
+
+
+def paired_uses(
+    steps: list[Step],
+    points: list[tuple[float, float]],
+    base_w: float,
+    level: LoadLevel | None = None,
+    first: Sequence[Activation] = (),
+    passes: int = PAIR_PASSES,
+) -> list[Activation]:
+    """The pairs of ``steps`` the load supports: :func:`pair_steps`, then
+    :func:`validate_activations`, then again on the steps of the pairs the
+    validation dropped (#189). A dropped pair held two steps that were not
+    one load's, and each may still have its own match among the steps
+    left: an off-step closer in size to an older on-step, whose load was
+    gone, than to its own a minute before.
+
+    In the later passes an off-step of a dropped pair only takes an on-step
+    more recent than the one it was dropped with (``refused`` of
+    :func:`pair_steps`); the others pair as in the first. All the pairs,
+    those kept before and the new ones, are then validated together, on
+    the same footing: where two of the same power cannot both be, the one
+    the load supports best stays, whichever pass made it, and the steps of
+    the other are free for the next pass. It goes on until a pass makes
+    nothing new, at most ``passes`` times.
+
+    ``first``: pairs made before (:func:`~.report.same_pairs`), validated
+    with the others; ``points`` and ``base_w`` as :func:`validate_activations`.
+    """
+    refused: dict[int, float] = {}
+    pairs = sorted([*first, *pair_steps(steps, level=level)], key=lambda a: a.start)
+    kept = validate_activations(pairs, points, base_w)
+    for _ in range(passes - 1):
+        ids = {id(a) for a in kept}
+        dropped = [a for a in pairs if id(a) not in ids and len(a.steps) == 2]
+        if not dropped:
+            break
+        for a in dropped:
+            on, off = a.steps
+            refused[id(off)] = max(on.ts, refused.get(id(off), on.ts))
+        more = pair_steps(steps, level=level, refused=refused)
+        if not more:
+            break
+        pairs = sorted([*kept, *more], key=lambda a: a.start)
+        kept = validate_activations(pairs, points, base_w)
+    return kept

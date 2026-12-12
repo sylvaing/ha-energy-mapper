@@ -83,6 +83,18 @@ def _r(value: float | None) -> int | None:
     return None if value is None else round(value)
 
 
+def last_base_w(store) -> float | None:
+    """The base load of the last analysed day (W), for the pairing of the
+    feed (#189: no pair across a minute where the load is off); None when
+    no day was analysed yet."""
+    days = store.summary_days()
+    summary = store.load_summary(days[-1]) if days else None
+    value = ((summary or {}).get("energy_kwh") or {}).get("base_w")
+    if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
+        return None
+    return float(value)
+
+
 class _Restart(Exception):
     """The configuration changed: start a new session."""
 
@@ -510,6 +522,7 @@ class _Session:
             svc.store.load_registry(),
             local_hour=lambda ts: dt.datetime.fromtimestamp(ts, tz).hour,
             first_event_id=svc._next_event_id,
+            base_w=last_base_w(svc.store),
         )
         self.det = det
         self.appliance_of = {

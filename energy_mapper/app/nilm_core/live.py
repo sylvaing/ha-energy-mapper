@@ -35,7 +35,7 @@ from collections import deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
-from .activations import BURSTS, BurstConfig, burst_series
+from .activations import ABSENT_RES_S, BURSTS, BurstConfig, LoadLevel, burst_series
 from .guided import SAID_OFF, WATCH, Drop, baseline_before, find_stop
 from .registry import GROUPS, MULTIPHASE, Matcher, is_ignored
 from .signal import Sample, SampleBuilder
@@ -199,7 +199,11 @@ class LivePairer:
       cancelled, the event is cancelled;
     * a confirmed off-step closes the running event closest in size within
       ``max(tol_w, tol_frac x size)`` (ties: the most recent), the rule of
-      :func:`pair_steps`; none: an event of its own (negative ``delta_w``);
+      :func:`pair_steps`; none: an event of its own (negative ``delta_w``).
+      With ``absent`` (#189), an event the curve shows off in a whole
+      minute before the off-step is not a candidate, as in the night
+      (#184): ``absent(switch-on, off-step, power)``, given by the
+      detector, which knows the curve;
     * a switch-on of at least ``session_min_w`` within ``session_gap_s`` of
       the off-step of an event whose steps are all that close and of the
       same size (``session_tol`` of their median) continues that event as a
@@ -218,10 +222,11 @@ class LivePairer:
     then open no line of their own.
 
     Simplifications: the night splits a step that combines a cycle and
-    another appliance, and validates its pairs against the load; live does
-    neither. Once in a series, the bursts of a fast train count one by one
-    where the night counts their session once (only the median power of the
-    series can differ).
+    another appliance, and validates its pairs against the load (pairing
+    again the steps of those it drops); live does neither. Once in a
+    series, the bursts of a fast train count one by one where the night
+    counts their session once (only the median power of the series can
+    differ).
     """
 
     def __init__(
@@ -240,6 +245,9 @@ class LivePairer:
         self.session_min_w, self.session_gap_s = session_min_w, session_gap_s
         self.session_tol, self.session_min_steps = session_tol, session_min_steps
         self.bursts = bursts
+        # whether the curve shows a load off between two times (set by the
+        # detector when it knows the base load); None: no such test
+        self.absent: Callable[[float, float, float], bool] | None = None
         # the bursts of a series are looked for this far back: enough for
         # the blocks a series needs at the longest period
         self.series_memory_s = (bursts.min_blocks + 1) * bursts.max_period_s
@@ -368,6 +376,12 @@ class LivePairer:
             tol = max(self.tol_w, self.tol_frac * ref)
             err = abs(ref - size)
             if err > tol:
+                continue
+            if (
+                self.absent is not None
+                and not o.is_session
+                and self.absent(o.last_on, step.ts, (ref + size) / 2)
+            ):
                 continue
             rel = err / tol
             if (
@@ -712,6 +726,14 @@ class LiveDetector:
     updates (``LiveStep.low``) and go no further: no event, no candidate.
     The feed is what it is with the option off.
 
+    With ``base_w``, the base load of the last analysed day (#189), an
+    off-step does not close an event the curve shows off in between: the
+    night's test (:meth:`~.activations.LoadLevel.absent`, #184) on the
+    minutes of the points the detector read, kept for as long as an event
+    may run. The base is that of the night or the lowest whole minute seen
+    since, whichever is lower: a base too low only lets a pair through.
+    Without it (no day analysed yet), the feed pairs as before.
+
     The guided mode (#129) follows one event (:meth:`guide`): its stop is
     also looked for in the readings (:func:`~.guided.find_stop`: the level
     back to what it was before the switch-on), with wider rules once the
@@ -734,6 +756,7 @@ class LiveDetector:
         interval_s: float | None = None,
         pv_moved_w: float | None = None,
         first_event_id: int = 1,
+        base_w: float | None = None,
     ):
         self.config = config
         self.local_hour = local_hour
@@ -755,6 +778,11 @@ class LiveDetector:
             else None
         )
         self.pairer = LivePairer(first_id=first_event_id)
+        self.base_w = base_w
+        # the minutes of the points the detector read: [minute, sum, count]
+        self._minutes: deque[list[float]] = deque()
+        if base_w is not None:
+            self.pairer.absent = self._absent
         self.ranker = CandidateRanker(registry, local_hour)
         self.pv_moved_w = pv_moved_w if pv_moved_w is not None else 0.5 * config.step_threshold_w
         self.switched = {s.entity_id: s for s in config.switched_loads}
@@ -1060,8 +1088,28 @@ class LiveDetector:
             self._points.append((ts, value))
         while self._points[0][0] < ts - self.POINTS_KEEP_S:
             self._points.popleft()
+        if self.base_w is not None:
+            minute = ts // ABSENT_RES_S
+            if self._minutes and self._minutes[-1][0] == minute:
+                self._minutes[-1][1] += value
+                self._minutes[-1][2] += 1
+            elif not self._minutes or minute > self._minutes[-1][0]:
+                self._minutes.append([minute, value, 1])
+            oldest = (ts - self.pairer.max_on_s) // ABSENT_RES_S - 1
+            while self._minutes[0][0] < oldest:
+                self._minutes.popleft()
         for st in self.stream.push(ts, value):
             self._handle(st, now, update, changed)
+
+    def _absent(self, start: float, end: float, power_w: float) -> bool:
+        """Whether the curve shows a load of ``power_w`` off in a whole
+        minute between ``start`` and ``end`` (the pairer's test)."""
+        means = [(m * ABSENT_RES_S, total / count) for m, total, count in self._minutes]
+        if len(means) < 2:
+            return False
+        # the minute being filled is not whole: neither a base nor a proof
+        base = min(self.base_w, min(v for _, v in means[:-1]))
+        return LoadLevel(means, base).absent(start, end, power_w)
 
     def _handle(self, st: LiveStep, now: float, update: LiveUpdate, changed: dict) -> None:
         if st.low:
@@ -1172,17 +1220,19 @@ def replay(
     local_hour: Callable[[float], int] | None = None,
     end: float | None = None,
     interval_s: float | None | str = "night",
+    base_w: float | None = None,
 ) -> ReplayResult:
     """Stream a stored day (the raw histories of :func:`report.analyze`)
     through the live pipeline, reading by reading in time order.
 
     ``interval_s``: ``"night"`` (default) sizes the windows as the night does
     on the same history, so that the confirmed steps are exactly those of
-    the night; None estimates it on the fly, as live does.
+    the night; None estimates it on the fly, as live does. ``base_w``: the
+    base load the detector is given (that of the day before, in the add-on).
     """
     if interval_s == "night":
         interval_s = night_interval(histories, config)
-    det = LiveDetector(config, registry, local_hour, interval_s=interval_s)
+    det = LiveDetector(config, registry, local_hour, interval_s=interval_s, base_w=base_w)
     updates: list[LiveStep] = []
     samples = 0
 
