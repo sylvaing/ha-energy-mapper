@@ -1268,6 +1268,9 @@ the stored day summaries.
   carried forward with its weight decayed when nothing is left near its power (a rare
   appliance whose days were pruned), dropped when a neighbouring cluster took its activations,
   and dropped when its weight falls below 1 %, unless it has a user label (v1).
+  A **held** expected signature (the one a learning created, #210, add-on 0.60.0, § 8.6 *A
+  held expected signature*) is matched to a cluster only when the cluster's uses are shown
+  to be its appliance's; otherwise the cluster keeps or gets an id of its own.
 - **Per signature**: weighted and raw counts, days seen, uses per week, first and last seen,
   weighted hours histogram, weighted-median power and duration (and on-time, period and duty
   for sessions), raw and weighted energy, the three most recent examples, and the
@@ -3987,7 +3990,7 @@ powers that do not compress, is 37 KB a day (3.3 MB over 90 days). A summary kee
 | `curve_step_s` | Width of a bucket of the curve, s (add-on 0.28.0+; 60) |
 | `submeters` | The measured and estimated devices one by one (add-on 0.28.0+, § 4.7): `[{entity_id, name, estimated, energy_kwh, power: [[bucket, W]], running_w, on_s}]`, in the order of the configuration, without those that drew nothing; `power` are the changes of the per-minute power, the bucket counted from `start` in `curve_step_s`; a summary has no `power` but keeps `running_w` (power while it runs, null when it drew nothing) and `on_s` (time above standby), the compact profile of add-on 0.44.0+ (§ 4.7, #162). `energy_kwh.submetered` and `.estimated` stay their sums |
 | `peaks` | `{start, end, max_ts, house_w, grid_w, pv_w, parts: [{kind: submetered\|estimated\|known\|signature, name, power_w, scaled_from_w?, since?, registry_id?, devices?}], unexplained_w, notable}`; a `submetered` or `estimated` part has `devices` (add-on 0.28.0+): `[{entity_id, name, power_w}]`, its devices drawing 5 % of it or more, the 5 largest; the parts are capped like the curve (#107: sub-meters as measured, then known loads, then signatures, scaled to what is left; `scaled_from_w` the power before; a part with nothing left is not listed), so `unexplained_w` ≥ 0 |
-| `known_loads` | Switched loads: `{name, entity_id, power_w, transitions, matched, on_states, inverted, on_s}`; an operation-state load (add-on 0.14.0+) adds `mode: "run"` and `runs`, a variable load (add-on 0.26.0+, § 4.3) `mode: "variable"` and `runs` |
+| `known_loads` | Switched loads: `{name, entity_id, power_w, transitions, matched, on_states, inverted, on_s}`; an operation-state load (add-on 0.14.0+) adds `mode: "run"` and `runs`, a variable load (add-on 0.26.0+, § 4.3) `mode: "variable"` and `runs`; both add `intervals` (add-on 0.60.0+, #210: `[[start, end]]` of the runs, what tells later whether a signature of its power is its own) |
 | `activations` | `{start, end, power_w, cycling, duty, on_s, period_s, signature, registry_id}`; a burst series (add-on 0.16.0+, § 4.5) is `cycling` and adds `blocks` (`[[start, end]]`: when it was on, bursts less than 2 minutes apart as one); a recognised multi-phase cycle (add-on 0.10.0+) adds `multiphase: true` and `phases`, its `power_w` is its mean power and its `signature` the registry id of its template; a block of variable power (add-on 0.25.0+, § 4.17) adds `variable: true`, `level_w` and `max_w`, its `power_w` is its high level and `duty` its mean over it, and (add-on 0.46.0+) `carried: true` when it began the day before, which reports it: here it is the energy of its hours after midnight, not a use; a long small use of a known signature (add-on 0.19.0+, § 4.14) adds `small: true`, `how`, `on`, `off` A long small use found by the template of a taught appliance (add-on 0.22.0+, § 4.16) also has `taught`, the registry id of that signature. |
 | `small_uses` | Only with the noise-adaptive threshold (add-on 0.17.0+, § 4.2): the uses under the fixed thresholds, `{start, end, power_w, on_w, off_w}` (`on_w` / `off_w`: the size of its two steps). Kept apart: never in `activations`, `signatures`, the curve's breakdown nor the registry. A long one (add-on 0.19.0+, § 4.14) adds `long: true`, `how: detected\|completed`, `on` and `off` (`detected\|level`); the registry reads those, and once they are a signature of kind `small` its uses are activations instead |
 | `cold` | Only with the cold appliances (add-on 0.18.0+, § 4.13): per appliance `{id, on_w, off_w, power_w, on_s, on_modes_s, run_s, pause_s, period_s, duty, learned_cycles, cycles: [{start, end, how: detected\|completed\|placed\|filled}], counts, estimated: [{start, end, power_w}], energy_kwh, estimated_kwh, model?, registry_id}`; `estimated_kwh` is the part of `energy_kwh` estimated from the duty where the appliance was not followed |
@@ -4924,15 +4927,81 @@ learning*), which measures it exactly; a connected appliance stays measured by i
 The panel (`teachState`: blockers `shared` and `unproven`, after `conflict`) disables
 *Finish* and says so under the figures (`teach_shared`, `teach_shared_state`,
 `teach_unproven`). No Repairs issue and no review state change: nothing was decided for the
-user. Limits: with no registry signature near its power the appliance still gets an expected
-signature, which the first cluster of that power takes, whoever makes it; and between one
-and two foreign uses, or as many foreign uses as its own, the signature is linked.
+user. Limits: between one and two foreign uses, or as many foreign uses as its own, the
+signature is linked.
+
+**A held expected signature** (#210, add-on 0.60.0). With no registry signature near its
+power, *Finish* creates an expected signature (below). An expected signature was taken by
+the first cluster of its group within 12 % of its power (labelled signatures first, § 4.8),
+whoever made it: the theft #207 stopped, deferred to the first night a cluster of that power
+formed. That case is the common one of this path: the registry had no signature of that
+power because the curve showed none of the appliance's uses on the learning days, so the
+cluster that comes later is more likely the neighbours'. The signature `apply` creates is
+now **held** (`held: {since}`, next to `expected`; not a multi-phase one, recognised by its
+template, nor with `force`):
+
+- **no use is matched to it** (`registry.Matcher` leaves the held signatures out,
+  `registry.is_held`): the day reports, the live candidates and the appliance's energy do
+  not get the uses of that power through it. The learning status and the self-test evaluate
+  an expected signature in a copy of the registry, which is not held: their figures are
+  unchanged;
+- **a cluster takes its id only on proof** (`registry.update`, `_Hold`): the uses of the
+  cluster are evaluated against the runs of the appliance the stored days know
+  (`registry.known_runs`), inside the periods in which they are known, with the rule of the
+  learning (`groundtruth.evaluate`, then `groundtruth.own_verdict`, the test of
+  `teaching.judge`): `unproven` when none of the appliance's runs is found among them,
+  `shared` when at least two are outside its runs and they outnumber those inside. A proven
+  cluster takes the id, the name and the appliance as before (the signature is then an
+  ordinary one: no `expected`, no `held`). Otherwise the cluster gets an id of its own
+  (`short-700w-2`), **unnamed, in the review**, where the user can still give it to an
+  appliance; the expected signature stays expected (kept while an appliance declares it,
+  count 0) and says what was looked at: `held.candidate: {id, reason, uses, correct, false,
+  found}` (the nearest cluster of its power; absent when there is none). The next nights the
+  cluster keeps its own id, and the test is made again: a cluster shown later to be the
+  appliance's takes the expected id, and the unnamed signature is merged into it.
+
+**What is known of its runs, and for how long** (`known_runs(summaries, appliance,
+entity_id)`). Nothing new is stored for a plug: the `ground_truth` of the learning days is in
+the day summaries, under the appliance's key, and stays there after the teacher is removed,
+as long as the summaries are kept (the registry clusters the uses of those same days, so a
+use that can be in a cluster is on a day whose truth is still there). For an appliance
+followed by its **operation state**, the runs go on being known after *Finish* (the state
+stays a source of the appliance): each day's report now keeps them
+(`known_loads[].intervals`, *Report fields*), and they count over the whole day, on the days the state
+did not teach. `taught.entity_id` of the signature is the entity looked for. The cases:
+
+- *plug, then removed*: only the learning days can show anything. A cluster of that power
+  that forms afterwards has no use at a time the plug reported: `unproven`, for good. The
+  appliance is then not tracked by that signature: the user names the cluster in the review
+  if it is the appliance's, or keeps the plug as a sub-meter. A cluster that holds the
+  learning days (Finish before the nightly update, days analysed late) is judged on them;
+- *plug kept as a sub-meter*: the appliance is subtracted, whatever is left at that power is
+  other appliances': `unproven`, never linked;
+- *operation state*: its uses inside its runs are its own already (`own_uses`, #130), not
+  activations, so a cluster of that power is made of uses outside its runs: `shared` from
+  the second one.
+
+An expected signature that is not marked `held` but belongs to an appliance whose runs the
+stored days know (declared by hand before the appliance learned; recreated from the
+appliance's sources in a registry rebuilt from scratch, `appliances.apply_to_registry`) is
+treated the same way and marked on the first update. One declared by hand for an appliance
+that never learned is still taken by the first cluster of its power: nothing is known of
+when the appliance runs, and the user asked for it.
+
+Limits: once bound, the signature is an ordinary one, and the uses of that power that come
+later are its own (#205: the curve does not tell two appliances of one power apart); a
+cluster with one use of the appliance and one foreign use, or as many of each, is bound
+(the bars of #207); days stored before 0.60.0 have no `known_loads[].intervals` (an
+operation state says nothing on them); once the learning days have left the summaries a held
+signature can only be bound through an operation state; the panel does not show yet that an
+unnamed signature is the candidate of a held one (`held.candidate` is in `GET
+/api/registry`).
 
 **Finishing** (`POST /api/teaching`, `teaching.apply`; `energy_mapper/stop_teaching` with
 `use`). The add-on returns the registry signature, or creates an **expected signature** from
 the learned one (§ 8.2): labelled with the appliance and its key, the learned duration, on-time,
 period and duty, and for a multi-phase one the learned template and cycle energy, plus
-`taught: {entity_id, at}`. A multi-phase one is then in `cycle_templates` at once (labelled),
+`taught: {entity_id, at}` and, for a steady or cycling one, `held` (above). A multi-phase one is then in `cycle_templates` at once (labelled),
 so the next analyses recognise its cycles without waiting for three candidates; the nightly
 update replaces the template by the cluster's when one forms. Refused when nothing was learned
 (`not_learned`), below the step threshold (`not_recognisable`) or owned by another appliance

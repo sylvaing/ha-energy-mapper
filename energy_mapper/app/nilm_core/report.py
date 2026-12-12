@@ -1040,7 +1040,17 @@ def analyze(
                 "on_states": list(k.on_states),
                 "inverted": k.inverted,
                 "on_s": round(sum(max(0, min(b, end) - max(a, start)) for a, b in k.intervals)),
-                **({"mode": k.mode, "runs": len(k.intervals)} if k.mode in PROFILED else {}),
+                **(
+                    {
+                        "mode": k.mode,
+                        "runs": len(k.intervals),
+                        # when it ran: what tells whether a signature of its
+                        # power is its own (#210, ``registry.known_runs``)
+                        "intervals": [[round(a), round(b)] for a, b in k.intervals],
+                    }
+                    if k.mode in PROFILED
+                    else {}
+                ),
             }
             for k in known
         ],

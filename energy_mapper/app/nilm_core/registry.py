@@ -88,6 +88,20 @@ are its own, whatever their power: they are not clustered with the other
 long small uses, and those are never given to it. A blind signature of the
 same power lives next to it, with the uses the template did not take.
 
+Held signatures (#210): the expected signature of an appliance that
+learned from a plug or from its operation state (``held``, set when the
+learning is finished) is not taken by the first cluster of its power. A
+cluster takes its id only when its uses are shown to be the appliance's,
+against the runs of the appliance the stored days know (:func:`known_runs`:
+the plug's or the state's runs of the learning days, ``ground_truth``, and
+afterwards the runs of its operation state, ``known_loads[].intervals``),
+with the test of the learning (:func:`.groundtruth.own_verdict`): one of the
+appliance's runs is found among them, and those outside its runs do not
+outnumber those inside. Otherwise the cluster is a signature of its own,
+unnamed, for the review, and the expected one stays expected (``held`` says
+which cluster was looked at and why not). Until then no use is matched to it
+either (:class:`Matcher`).
+
 Everything here is pure (no I/O, no clock): the caller passes the day
 summaries, the previous registry and ``now``.
 """
@@ -107,6 +121,7 @@ from . import cycles as mp
 from . import reactive as rx
 from . import small as sm
 from . import variable as vb
+from .groundtruth import Interval, evaluate, own_verdict
 from .signatures import duration_band, signature_id
 
 REGISTRY_VERSION = 1
@@ -451,6 +466,9 @@ def update(
         clusters.sort(key=lambda m: -sum(a.weight for a in m))
         centers = [weighted_median((a.power, a.weight) for a in m) for m in clusters]
         olds = [s for s in prev_sigs.values() if _group_of(s["kind"], s["band"]) == g and not is_taught(s)]
+        # the expected signatures of taught appliances (#210): a cluster
+        # takes one only when its uses are shown to be the appliance's
+        holds = {s["id"]: _Hold(s, summaries) for s in olds if _holds(s, summaries)}
         named: dict[str, dict] = {}
         if ranges:
             for s in olds:
@@ -490,7 +508,7 @@ def update(
             )
             for i, c in enumerate(centers)
             for s in olds
-            if fits(i, s)
+            if fits(i, s) and (s["id"] not in holds or holds[s["id"]].proven(i, clusters[i]))
         )
         ids: dict[int, str] = {}
         for *_, i, sid in pairs:
@@ -526,6 +544,9 @@ def update(
                 named[rid]["occurrences"] = occ.union(named[rid]["occurrences"], occ.old(s))
             sig = _carried(s, carry, days_w)
             sig["occurrences"] = occ.window(s)
+            if s["id"] in holds:
+                # still expected: the cluster of its power is not shown to be its own
+                sig["held"] = holds[s["id"]].state(min(near)[1] if near else None, made, now)
             if sig.get("label") or (
                 not absorbed and (sig["weight"] >= config.forget_weight or is_ignored(sig))
             ):
@@ -570,6 +591,101 @@ def update(
         "days": sum(1 for d in maxima if _in_window(d, today, config.peak_window_days)),
     }
     return registry
+
+
+def is_held(sig: Mapping) -> bool:
+    """The expected signature of a taught appliance no cluster was shown to
+    be yet (#210): no use is matched to it, and a cluster takes its id only
+    on proof (:func:`update`)."""
+    return bool(sig.get("expected")) and isinstance(sig.get("held"), Mapping)
+
+
+def known_runs(
+    summaries: Mapping[str, Mapping], appliance: str | None, entity_id: str | None = None
+) -> tuple[list[Interval], list[tuple[float, float]]]:
+    """What the stored days know of the uses of an appliance (#210): ``(its
+    runs, the periods in which they are known)``.
+
+    - a day it learned (``ground_truth`` of the appliance ``appliance``): the
+      runs its plug or its operation state gave, over the periods the
+      teacher reported;
+    - any other day, when ``entity_id`` is an operation state still followed
+      (a ``known_loads`` entry with its ``intervals``): its runs, over the
+      whole day."""
+    runs: dict[tuple[float, float], Interval] = {}
+    covered: list[tuple[float, float]] = []
+    for day in sorted(summaries):
+        summary = summaries[day]
+        truths = [
+            gt
+            for gt in summary.get("ground_truth") or []
+            if appliance and gt.get("key") == appliance and gt.get("covered_s")
+        ]
+        try:
+            for gt in truths:
+                for r in gt.get("runs") or []:
+                    a, b = float(r["start"]), float(r["end"])
+                    runs[(a, b)] = Interval(a, b, float(r.get("energy_kwh") or 0.0))
+                covered += [(float(a), float(b)) for a, b in gt.get("covered") or []]
+            if truths or not entity_id:
+                continue
+            for k in summary.get("known_loads") or []:
+                if k.get("entity_id") == entity_id and isinstance(k.get("intervals"), list):
+                    for a, b in k["intervals"]:
+                        runs[(float(a), float(b))] = Interval(float(a), float(b))
+                    covered.append((float(summary["start"]), float(summary["end"])))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return sorted(runs.values(), key=lambda r: r.start), covered
+
+
+def _holds(sig: Mapping, summaries: Mapping[str, Mapping]) -> bool:
+    """A cluster must be shown to be this previous signature's appliance
+    before it takes its id (#210): it is held, or it is the expected
+    signature of an appliance whose runs the stored days know (one declared
+    before the appliance learned, or recreated from the appliance's sources
+    in a registry rebuilt from scratch)."""
+    if not sig.get("expected") or _group_of(sig["kind"], sig["band"]) in (MULTIPHASE, COLD):
+        return False
+    return is_held(sig) or bool(sig.get("appliance") and known_runs(summaries, sig["appliance"])[1])
+
+
+class _Hold:
+    """The judgement of the clusters that could take the id of a held
+    signature (#210), against the known runs of its appliance."""
+
+    def __init__(self, sig: Mapping, summaries: Mapping[str, Mapping]):
+        taught = sig.get("taught") if isinstance(sig.get("taught"), Mapping) else {}
+        self.sig = sig
+        self.runs, self.covered = known_runs(summaries, sig.get("appliance"), taught.get("entity_id"))
+        self.verdicts: dict[int, dict] = {}
+
+    def judge(self, i: int, members: Iterable[_Act]) -> dict:
+        """The uses of cluster ``i`` inside the periods the appliance's runs
+        are known in, against those runs: the evaluation and its verdict
+        (``reason``: None when they are the appliance's)."""
+        if i not in self.verdicts:
+            ev = evaluate(self.runs, [Interval(a.start, a.end) for a in members], self.covered)
+            self.verdicts[i] = {
+                "reason": own_verdict(ev),
+                "uses": ev["detections"],
+                "correct": ev["correct"],
+                "false": ev["false"],
+                "found": ev["found"],
+            }
+        return self.verdicts[i]
+
+    def proven(self, i: int, members: Iterable[_Act]) -> bool:
+        return self.judge(i, members)["reason"] is None
+
+    def state(self, i: int | None, made: Mapping[int, Mapping], now: float) -> dict:
+        """``held`` of the signature that stays expected: since when, and
+        the cluster of its power that was not shown to be its own."""
+        old = self.sig.get("held") if isinstance(self.sig.get("held"), Mapping) else {}
+        out: dict = {"since": old.get("since") or now}
+        if i is not None and i in self.verdicts:
+            out["candidate"] = {"id": made[i]["id"], **self.verdicts[i]}
+        return out
 
 
 def is_taught(sig: Mapping) -> bool:
@@ -1437,7 +1553,8 @@ def peak_reference(maxima: Mapping[str, float], day: str, window_days: int = 30)
 # ---------------------------------------------------------------------------
 class Matcher:
     """Registry id of an activation: the nearest signature of the same kind
-    and duration band within the power tolerance (the clustering's rule)."""
+    and duration band within the power tolerance (the clustering's rule).
+    The held signatures (#210, :func:`is_held`) are left out."""
 
     def __init__(self, registry: Mapping | None):
         registry = registry or {}
@@ -1456,7 +1573,8 @@ class Matcher:
         # the named variable appliances take the blocks of their range (#181)
         self.ranges = VariableRanges(registry.get("signatures") or [], self.variable_tol)
         for s in registry.get("signatures") or []:
-            if s["id"] in self.taught:
+            if s["id"] in self.taught or is_held(s):
+                # a held one (#210): no use is its own until a cluster is shown to be
                 continue
             self.centers.setdefault(_group_of(s["kind"], s["band"]), []).append(
                 (float(s["power_w"]), s["id"])

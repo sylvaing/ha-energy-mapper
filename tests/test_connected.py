@@ -136,6 +136,13 @@ class RunModeTests(unittest.TestCase):
         (k,) = report["known_loads"]
         self.assertEqual((k["mode"], k["runs"], k["matched"]), (RUN, 1, 2))
         self.assertAlmostEqual(k["power_w"], 330, delta=40)
+        # when it ran is kept: what tells later whether a signature is its own (#210)
+        ((a, b),) = k["intervals"]
+        self.assertAlmostEqual(a, self.dryer.start, delta=120)
+        self.assertAlmostEqual(b, self.dryer.end, delta=120)
+        self.assertNotIn(
+            "intervals", analyze(self.hist, self.config(mode=STEP), self.start, self.end)["known_loads"][0]
+        )
         got = report["energy_kwh"]["known"]["Dryer"]
         self.assertAlmostEqual(got, truth, delta=0.1 * truth)
         self.assertAlmostEqual(k["on_s"], 100 * MIN, delta=1)

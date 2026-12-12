@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.60.0
+
+- The expected signature of a taught appliance is **no longer taken by the
+  first cluster of its power** (#210). With no registry signature near its
+  power, *Finish* creates an expected signature; the first cluster that
+  formed at that power later took its id, its name and its appliance,
+  whoever made it: the theft #207 stopped for existing signatures, one
+  night later.
+  - That signature is now **held** (`held` in the registry, next to
+    `expected`; not a multi-phase one, recognised by its template). No use
+    is matched to it, and a cluster takes its id only when its uses are
+    shown to be the appliance's, with the test of the learning (#207): one
+    of the appliance's runs is found among them, and those outside its runs
+    do not outnumber those inside (from two of them).
+  - The runs are those the stored days know: the plug's or the state's runs
+    of the learning days (`ground_truth` of the day summaries, kept after
+    the plug is gone), and for an appliance followed by its operation
+    state the runs of every day since, which the day reports now keep
+    (`known_loads[].intervals`).
+  - Otherwise the cluster is a signature of its own, unnamed, in the
+    review, and the expected one stays expected: `held.candidate` (`GET
+    /api/registry`) gives the cluster looked at and why (`unproven`,
+    `shared`). After the plug is removed nothing can show that a new
+    cluster is the appliance's: name it in the review, or keep the plug as
+    a sub-meter.
+  - An expected signature of an appliance whose learning days are still
+    stored is held too, even without the mark (declared before the
+    appliance learned, or recreated in a rebuilt registry). One declared by
+    hand for an appliance that never learned is unchanged.
+  - Reference benchmark: identical on the six flag sets (no *Finish*
+    without a signature in them; the self-test and the learning status
+    evaluate an expected signature in a copy of the registry, not held).
+
 ## 0.59.0
 
 - A measured device is **no longer given a signature other appliances
