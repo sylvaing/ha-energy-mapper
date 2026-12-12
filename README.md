@@ -128,7 +128,9 @@ one cycling use too, from its fourth regular burst.
   longer taken out of that heating, and since add-on 0.53.0 the steps no longer make such a
   pair: a switch-on is not given a switch-off across a whole minute where the house draws
   less than half the pair's power (the live view's feed follows the same rule since add-on
-  0.55.0, which also pairs again the two steps of a pair the curve does not support). A
+  0.55.0, which also pairs again the two steps of a pair the curve does not support; since
+  add-on 0.56.0 a pair whose two steps are far apart in size must also show once the surer
+  uses running with it are taken out of the curve). A
   heating mixed with
   another load, and a heat-pump dryer (no heating phase: follow its state instead) are not
   recognised, and one appliance can give several such signatures (one per programme)
@@ -993,7 +995,9 @@ quatrième rafale régulière.
   allumage ne reçoit pas une extinction par-dessus une minute entière où la maison tire moins
   de la moitié de la puissance de la paire (le fil de la vue en direct suit la même règle
   depuis l'add-on 0.55.0, qui apparie aussi de nouveau les deux marches d'une paire que la
-  courbe ne confirme pas).
+  courbe ne confirme pas ; depuis l'add-on 0.56.0, une paire dont les deux marches sont de
+  tailles éloignées doit aussi se voir une fois retranchées de la courbe les utilisations
+  plus sûres qui tournent en même temps).
   Une chauffe
   mêlée à une autre charge et un sèche-linge à pompe à chaleur (sans chauffe : suivez plutôt
   son état) ne sont pas reconnus, et un appareil peut donner plusieurs signatures de ce type

@@ -756,6 +756,11 @@ use of an hour, closed by another appliance's switch-off). The switch-off
 takes the next closest switch-on the curve allows, or stays alone. Other
 appliances running at that time hold the curve up: the test can miss such a
 pair, it does not refuse a use that is there.
+Since add-on 0.56.0 a pair whose switch-on and switch-off are far apart in
+size (three quarters of what the pairing tolerates, or more) must also show
+once the uses whose steps agree are taken out of the curve while they run
+(40 % of its power): another appliance running no longer makes one use of
+two appliances' steps.
 Since add-on 0.55.0 the two steps of a pair the curve does not support are
 paired again instead of being left alone (a switch-off only with a
 switch-on more recent than the one it was dropped with): short uses whose
