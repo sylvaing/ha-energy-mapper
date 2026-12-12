@@ -284,3 +284,31 @@ test("a connected appliance learns by itself: Finish once the curve found enough
   assert.match(fr("teach_state_unfound", { needed: "2" }), /reste mesuré par son état/);
   assert.match(fr("teach_state_not_recorded", { sensor: "État" }), /enregistreur/);
 });
+
+test("a signature that is other appliances' is not offered (#207)", () => {
+  const shared = status({
+    blocked: { reason: "shared", id: "short-700w" },
+    learned: { ...status().learned!, band: "short", power_w: 676 },
+    evaluation: { uses: 5, found: 4, detections: 23, correct: 4, precision: 0.174, recall: 0.8, f1: 0.29, energy_ratio: 4.2 },
+  });
+  const state = teachState(listing([shared]), OVEN) as Extract<ReturnType<typeof teachState>, { kind: "learning" }>;
+  assert.equal(state.blocker, "shared");
+  const lines = teachingLines(state, t, info, (k) => k);
+  assert.equal(lines.at(-1), t("teach_shared", { power: "680 W" }));
+  assert.ok(lines.at(-1)!.includes("Keep the plug as a sub-meter"));
+  // the figures stay: they say why
+  assert.ok(lines.some((l) => l.includes("4 of 5 uses")));
+  const byState = teachingLines(teachState(listing([{ ...shared, mode: "state", min_found: 2 }]), OVEN) as never, t, info, (k) => k);
+  assert.equal(byState.at(-1), t("teach_shared_state", { power: "680 W" }));
+  const unproven = status({ blocked: { reason: "unproven", id: "medium-2400w" }, evaluation: { ...status().evaluation!, found: 0, correct: 0 } });
+  const waiting = teachState(listing([unproven]), OVEN) as Extract<ReturnType<typeof teachState>, { kind: "learning" }>;
+  assert.equal(waiting.blocker, "unproven");
+  assert.equal(teachingLines(waiting, t, info, (k) => k).at(-1), t("teach_unproven", { power: "2.4 kW" }));
+  // a conflict is said first; an older add-on has no such field
+  const owned = status({ conflict: { id: "x", appliance: HEATER.key }, blocked: { reason: "shared", id: "x" } });
+  assert.equal((teachState(listing([owned]), OVEN) as { blocker: string }).blocker, "conflict");
+  assert.equal((teachState(listing([status({ blocked: null })]), OVEN) as { blocker: string | null }).blocker, null);
+  const fr = translator("fr");
+  assert.ok(fr("teach_shared", { power: "680 W" }).includes("sous-compteur"));
+  assert.ok(fr("teach_unproven", { power: "680 W" }).includes("Terminer"));
+});

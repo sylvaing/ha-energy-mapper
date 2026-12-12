@@ -294,6 +294,12 @@ const en = {
     "Stop learning from {sensor} without using what was learned? Nothing else changes. Learning does not start again by itself: you can start it again from this card.",
   teach_state_unfound:
     "Finish is offered once the whole-house curve finds at least {needed} of its uses with what was learned. Until then, and if it never does, the appliance stays measured by its state.",
+  teach_shared:
+    "Other appliances draw about {power} too, and most of the uses of that signature are theirs: the whole-house curve does not tell them apart. Keep the plug as a sub-meter of this appliance: stop learning.",
+  teach_shared_state:
+    "Other appliances draw about {power} too, and most of the uses of that signature are theirs: the whole-house curve does not tell them apart. The appliance stays measured by its state.",
+  teach_unproven:
+    "The registry has a signature of about {power}, made by other uses. Finish is offered once the whole-house curve finds one of this appliance's uses with it.",
   teach_state_not_recorded:
     "Its state {sensor} is not kept by the recorder of Home Assistant: the appliance cannot learn its signature from it. Include it in the recorder to let it learn.",
   // learning from a connected appliance (#79)
@@ -343,6 +349,8 @@ const en = {
   selftest_found_one: "{found} of {uses} uses",
   selftest_precision: "precision {value}",
   selftest_energy: "energy {value}",
+  selftest_others: "{count} other uses of the same power (other appliances)",
+  selftest_others_one: "1 other use of the same power (another appliance)",
   selftest_trend_up: "Improving",
   selftest_trend_down: "Getting worse",
   selftest_trend_stable: "Stable",
@@ -1015,6 +1023,12 @@ const fr: Table = {
     "Arrêter l'apprentissage avec {sensor} sans utiliser ce qui a été appris ? Rien d'autre ne change. L'apprentissage ne reprend pas tout seul : vous pouvez le relancer depuis cette carte.",
   teach_state_unfound:
     "« Terminer » est proposé dès que la courbe de la maison retrouve au moins {needed} de ses utilisations avec ce qui a été appris. D'ici là, et si elle n'y parvient jamais, l'appareil reste mesuré par son état.",
+  teach_shared:
+    "D'autres appareils consomment aussi environ {power}, et la plupart des utilisations de cette signature sont les leurs : la courbe de la maison ne les distingue pas. Gardez la prise comme sous-compteur de cet appareil : arrêtez l'apprentissage.",
+  teach_shared_state:
+    "D'autres appareils consomment aussi environ {power}, et la plupart des utilisations de cette signature sont les leurs : la courbe de la maison ne les distingue pas. L'appareil reste mesuré par son état.",
+  teach_unproven:
+    "Le registre a une signature d'environ {power}, faite par d'autres utilisations. « Terminer » est proposé dès que la courbe de la maison retrouve une utilisation de cet appareil avec elle.",
   teach_state_not_recorded:
     "Son état {sensor} n'est pas conservé par l'enregistreur de Home Assistant : l'appareil ne peut pas en apprendre sa signature. Incluez-le dans l'enregistreur pour qu'il apprenne.",
   connected_action: "Apprendre d'un appareil connecté",
@@ -1063,6 +1077,8 @@ const fr: Table = {
   selftest_found_one: "{found} utilisation sur {uses}",
   selftest_precision: "précision {value}",
   selftest_energy: "énergie {value}",
+  selftest_others: "{count} autres utilisations de même puissance (d'autres appareils)",
+  selftest_others_one: "1 autre utilisation de même puissance (un autre appareil)",
   selftest_trend_up: "En progrès",
   selftest_trend_down: "En baisse",
   selftest_trend_stable: "Stable",

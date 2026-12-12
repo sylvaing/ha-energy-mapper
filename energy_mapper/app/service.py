@@ -675,7 +675,7 @@ class Analyzer:
             len(report["known_loads"]),
         )
         if self_test:
-            self._self_test_safely(day, ctx, histories, start, end)
+            self._self_test_safely(day, ctx, histories, start, end, report)
         return report
 
     def _set_envelopes(self, cfg, registry: Mapping | None) -> None:
@@ -872,7 +872,15 @@ class Analyzer:
         except (TypeError, ValueError):
             return selftest.DEFAULT_DEVICES
 
-    def _self_test(self, day: dt.date, ctx: Context, histories: dict, start: float, end: float) -> list[dict]:
+    def _self_test(
+        self,
+        day: dt.date,
+        ctx: Context,
+        histories: dict,
+        start: float,
+        end: float,
+        real: Mapping | None = None,
+    ) -> list[dict]:
         """Analyse the day again, in memory, with each chosen measured device
         not subtracted, and store whether its uses were found again. Uses the
         histories already read; never stores the hidden reports nor touches
@@ -924,6 +932,8 @@ class Analyzer:
                 cfg.smallest_step_w(),
                 self.registry_config,
                 visible_w=visible,
+                # the day as really analysed: what is there without the device (#207)
+                real=real,
             )
             tests.append(test)
             ev = test.get("evaluation") or {}
@@ -941,11 +951,17 @@ class Analyzer:
         return tests
 
     def _self_test_safely(
-        self, day: dt.date, ctx: Context, histories: dict, start: float, end: float
+        self,
+        day: dt.date,
+        ctx: Context,
+        histories: dict,
+        start: float,
+        end: float,
+        real: Mapping | None = None,
     ) -> None:
         """The self-test never costs the real analysis."""
         try:
-            self._self_test(day, ctx, histories, start, end)
+            self._self_test(day, ctx, histories, start, end, real)
         except Exception:
             _LOGGER.exception("self-test of %s failed", day)
 

@@ -210,6 +210,9 @@ class AnalyzerSelfTestTests(unittest.TestCase):
         self.assertEqual(t["evaluation"]["precision"], 1.0)
         self.assertAlmostEqual(t["evaluation"]["energy_ratio"], 1.0, delta=0.1)
         self.assertEqual((t["signature"]["kind"], t["signature"]["band"]), ("steady", "long"))
+        # compared with the real day: nothing else draws that power (#207)
+        self.assertEqual(t["evaluation"]["others"], 0)
+        self.assertFalse(t["signature"]["in_registry"])
         self.assertFalse(t["signature"]["in_registry"])  # a subtracted device never reaches it
         # night 3: the oven; night 4: the fridge again
         self.run_day(6)

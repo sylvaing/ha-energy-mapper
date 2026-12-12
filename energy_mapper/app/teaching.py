@@ -17,6 +17,17 @@ the true uses (:func:`nilm_core.groundtruth.evaluate`). :func:`apply` gives
 the signature to link to the appliance, created as an expected signature
 when the registry has none yet.
 
+**Its own signature** (#207). The registry signature nearest the learned
+power may have been made by other appliances of that power. It is the
+appliance's only when the learning days show it (:func:`judge`): the curve
+found a use of the appliance with it, and its uses outside the appliance's
+runs do not outnumber those inside. Otherwise the status says why
+(``blocked``) and :func:`apply` refuses (``shared``, ``not_validated``): the
+signature stays unnamed in the review, the appliance keeps its sensor. A
+device whose meter is subtracted (the self-test) never reached the
+registry: it is looked for as the signature its own runs make
+(:func:`own_signature`).
+
 A **connected appliance** (#79) teaches the same way without a power
 sensor: its teacher is its operation state (``mode: "state"``, the states in
 which it runs, and optionally its phase state, programme state and energy
@@ -104,6 +115,14 @@ STATE_MIN_FOUND = 2
 # what such an appliance learned tells which uses inside its runs are its own
 # (#130) once that many of its runs agree (one run may hold a neighbour's use)
 ENVELOPE_MIN_USES = 2
+# a registry signature near the power of a taught appliance is the
+# appliance's (#207) once the curve found one of its uses with it (the plug
+# says when it ran: a use of that signature at that time is the appliance),
+# and not when that many of its uses are outside the appliance's runs and
+# outnumber those inside (other appliances of the same power made it)
+OWN_MIN_FOUND = 1
+OWN_MIN_OTHERS = 2
+SHARED, UNPROVEN = "shared", "unproven"
 # the states of a small appliance's learning
 LEARNING, READY, UNRELIABLE, UNSEEN = "learning", "ready", "unreliable", "unseen"
 
@@ -112,8 +131,10 @@ class TeachingError(ValueError):
     """The learned signature cannot be linked. ``code``: ``not_learned`` (no
     use seen yet), ``not_recognisable`` (below the step threshold: the curve
     cannot show it), ``not_validated`` (a small appliance whose targeted
-    detection is not good enough yet, #80) or ``conflict`` (it belongs to
-    another appliance, ``signature_id``)."""
+    detection is not good enough yet, #80; a signature of the registry not
+    shown to be the appliance's yet, #207), ``shared`` (the signature of its
+    power is mostly other appliances', #207, ``signature_id``) or
+    ``conflict`` (it belongs to another appliance, ``signature_id``)."""
 
     def __init__(self, code: str, message: str, signature_id: str | None = None):
         super().__init__(message)
@@ -337,6 +358,86 @@ def new_signature(
     return sig
 
 
+def _group(kind, band) -> tuple:
+    return (kind, "session" if kind == "cycling" else band)
+
+
+def neighbours(registry: Mapping | None, learned: Learned, key: str | None = None) -> list[dict]:
+    """The registry signatures a steady or cycling learned one would be
+    merged with (same group, each within the tolerance of the learned
+    power), except those of the appliance ``key`` and the taught small
+    ones, nearest first (#207)."""
+    registry = registry or {}
+    if learned.kind == MULTIPHASE:
+        return []
+    tol = float(registry.get("power_tol") or RegistryConfig.power_tol)
+    out = []
+    for sig in registry.get("signatures") or []:
+        power = float(sig.get("power_w") or 0.0)
+        if (
+            power <= 0
+            or is_taught(sig)
+            or (key and sig.get("appliance") == key)
+            or _group(sig.get("kind"), sig.get("band")) != _group(learned.kind, learned.band)
+        ):
+            continue
+        if abs(power - learned.power_w) <= tol * min(power, learned.power_w):  # the clustering's merge
+            out.append(sig)
+    out.sort(key=lambda s: abs(float(s["power_w"]) - learned.power_w))
+    return out
+
+
+def own_signature(
+    registry: Mapping | None, learned: Learned, appliance: Mapping, entity_id: str, now: float
+) -> tuple[dict, dict, list[dict]]:
+    """The signature of a measured device **built from its own runs** (#207),
+    for a device the registry never saw (its meter is subtracted): ``(the
+    signature, the registry it is evaluated in, its neighbours)``.
+
+    The registry may hold a signature near its power, but other appliances
+    made it. The device's own is the expected signature of what was learned
+    (:func:`new_signature`), in a copy of the registry where it stands for
+    its ``neighbours`` (the signatures the clustering would merge it with,
+    :func:`neighbours`): a use of that power is matched to it, as it would
+    be in a house where the device has no meter. ``registry`` is not
+    modified."""
+    near = neighbours(registry, learned, appliance.get("key"))
+    gone = {s["id"] for s in near}
+    reg = copy.deepcopy(dict(registry or {}))
+    reg["signatures"] = [s for s in reg.get("signatures") or [] if s.get("id") not in gone]
+    sig = new_signature(reg, learned, appliance, entity_id, now)
+    reg["signatures"].append(sig)
+    return sig, reg, near
+
+
+def judge(sig: Mapping, key: str, evaluation: Mapping | None, linked: bool = False) -> str | None:
+    """Why the registry signature ``sig`` a taught appliance resolves to is
+    not (yet) its own (#207), None when it is. The registry gives the
+    signature of its group nearest its power, and other appliances of that
+    power may have made it; ``evaluation`` is what the learning days
+    measured of it against the appliance's runs.
+
+    - its own already (``appliance``, or ``linked`` by the user), or a
+      multi-phase one (a template is a shape, not a power): None;
+    - ``shared``: at least :data:`OWN_MIN_OTHERS` of its uses are outside
+      the appliance's runs and they outnumber those inside: it is mostly
+      other appliances', and the curve does not tell them apart;
+    - ``unproven``: the curve found none of the appliance's uses with it
+      (:data:`OWN_MIN_FOUND`): nothing shows yet that it is the
+      appliance's."""
+    if linked or sig.get("appliance") == key or sig.get("kind") == MULTIPHASE:
+        return None
+    if not (int(sig.get("count") or 0) or sig.get("occurrences")):
+        return None  # an expected signature nobody used yet: nothing to take from anyone
+    ev = evaluation or {}
+    correct, wrong = int(ev.get("correct") or 0), int(ev.get("false") or 0)
+    if wrong >= OWN_MIN_OTHERS and wrong > correct:
+        return SHARED
+    if int(ev.get("found") or 0) < OWN_MIN_FOUND:
+        return UNPROVEN
+    return None
+
+
 def owner_of(sig: Mapping | None, key: str) -> str | None:
     """The other appliance that owns this signature, if any."""
     if not sig:
@@ -386,6 +487,8 @@ def status(
         "conflict": None,
         "evaluation": None,
         "per_day": [],
+        # why the registry signature near its power is not its own (#207)
+        "blocked": None,
     }
     if teacher.get("mode") == STATE:
         out.update(
@@ -445,6 +548,11 @@ def status(
         "linked": sig["id"] in linked,
     }
     out["evaluation"], out["per_day"] = evaluate_days(days, summaries, reg, sig, learned, gt_config)
+    if known and not owner:
+        # a signature of the registry near its power: its own, or other appliances'? (#207)
+        why = judge(sig, key, out["evaluation"], sig["id"] in linked)
+        if why:
+            out["blocked"] = {"reason": why, "id": sig["id"]}
     return out
 
 
@@ -504,9 +612,15 @@ def evaluate_days(
     sig: Mapping,
     learned: Learned | None = None,
     gt_config: GroundTruthConfig | None = None,
+    real: Mapping[str, Mapping] | None = None,
 ) -> tuple[dict, list[dict]]:
     """Recognition of ``sig`` (a registry signature) over the days whose
-    ground truth is ``days``: the merged evaluation and one per day."""
+    ground truth is ``days``: the merged evaluation and one per day.
+
+    ``real`` (#207, the self-test): the same days analysed **with the
+    device's meter subtracted**. What they give that signature is there
+    without the device: other appliances of the same power, counted apart
+    (``others``, :func:`nilm_core.groundtruth.evaluate`)."""
     gt_config = gt_config or GroundTruthConfig()
     matcher = Matcher(registry)
     template = None
@@ -514,6 +628,7 @@ def evaluate_days(
         template = _phases(sig) or (learned.phases if learned else None)
     per_day = []
     for day, gt in days.items():
+        own = gt.get("entity_id") if gt.get("mode") == STATE else None
         found = detections(
             summaries[day],
             sig["id"],
@@ -521,16 +636,21 @@ def evaluate_days(
             template,
             gt_config.cycles.match_distance,
             # a connected appliance's uses found during its runs are its own (#130)
-            own=gt.get("entity_id") if gt.get("mode") == STATE else None,
+            own=own,
         )
         if gt.get("until") is not None:
             # the runs belong to the day they start in (#142): so do the
             # detections (a cycle through midnight is in its two days, #131)
             day_start = float(summaries[day].get("start") or -math.inf)
             found = [d for d in found if d.start >= day_start]
+        others = None
+        if real is not None and day in real:
+            others = detections(
+                real[day], sig["id"], matcher.match, template, gt_config.cycles.match_distance, own=own
+            )
         covered = [(float(a), float(b)) for a, b in gt.get("covered") or []]
         whole = [r for r in gt.get("runs") or [] if not r.get("cut")]
-        result = evaluate(truth_intervals(whole), found, covered, gt_config.min_overlap)
+        result = evaluate(truth_intervals(whole), found, covered, gt_config.min_overlap, others)
         per_day.append({"day": day, **result})
     return merge_evaluations(per_day), per_day
 
@@ -587,10 +707,43 @@ def apply(
         owner = owner_of(sig, appliance["key"])
         if owner:
             raise TeachingError("conflict", f"{sig['id']} belongs to {owner}", sig["id"])
+        if not force:
+            _refuse_others(appliance, days, summaries, registry, sig, learned)
         return sig, False, learned.to_dict()
     sig = new_signature(registry, learned, appliance, teacher["entity_id"], now)
     registry.setdefault("signatures", []).append(sig)
     return sig, True, learned.to_dict()
+
+
+def _refuse_others(
+    appliance: Mapping,
+    days: Mapping[str, Mapping],
+    summaries: Mapping[str, Mapping],
+    registry: Mapping,
+    sig: Mapping,
+    learned: Learned,
+) -> None:
+    """Raise unless the registry signature ``sig`` is the appliance's own
+    (:func:`judge`, #207): linking it would give the appliance the uses of
+    other appliances, and take their signature out of the review."""
+    linked = {s.get("id") for s in appliance.get("sources") or [] if s.get("type") == "signature"}
+    ev, _ = evaluate_days(days, summaries, registry, sig, learned)
+    why = judge(sig, appliance["key"], ev, sig["id"] in linked)
+    if why == SHARED:
+        raise TeachingError(
+            "shared",
+            f"{ev['false']} of the {ev['detections']} use(s) of {sig['id']} on the learning days are not"
+            " this appliance's: other appliances draw the same power and the curve does not tell them"
+            " apart. Keep its sensor as a sub-meter",
+            sig["id"],
+        )
+    if why == UNPROVEN:
+        raise TeachingError(
+            "not_validated",
+            f"the curve found none of the appliance's uses with {sig['id']}: nothing shows yet that"
+            " this signature, made by other uses of that power, is its own",
+            sig["id"],
+        )
 
 
 def program_signatures(

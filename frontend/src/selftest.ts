@@ -24,6 +24,9 @@ export interface SelfTestDevice {
   recall?: number | null;
   precision: number | null;
   energy_ratio: number | null;
+  /** uses of the device's power that are there with its meter subtracted: other
+   * appliances, left out of the detections and the precision (add-on 0.59.0+, #207) */
+  others?: number;
   /** the share of the true uses found again; null while there are too few */
   rate: number | null;
   trend: SelfTestTrend | null;
@@ -82,6 +85,8 @@ function detailOf(d: SelfTestDevice, t: Translate, info: LocaleInfo): string {
     if (d.precision != null) parts.push(t("selftest_precision", { value: nb(formatPercent(d.precision, info)) }));
     if (d.energy_ratio != null) parts.push(t("selftest_energy", { value: nb(formatPercent(d.energy_ratio, info)) }));
   }
+  // other appliances draw the same power: the curve does not tell them from it (#207)
+  if (d.others) parts.push(d.others === 1 ? t("selftest_others_one") : t("selftest_others", { count: formatNumber(d.others, info) }));
   return parts.join(" · ");
 }
 

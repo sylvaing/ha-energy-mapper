@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.59.0
+
+- A measured device is **no longer given a signature other appliances
+  made** (#207). The signature of a measured device was the registry
+  signature of its group within 12 % of its power, whoever made it. On the
+  reference installation two plugs of 676 W were given a cluster of short
+  uses of about 710 W that the other appliances of the house make (the
+  plugs are subtracted from the analysis): every such use counted as a
+  detection of the plug, most of them wrong.
+  - **Self-test**: a device whose meter is subtracted never reached the
+    registry, so it is looked for as the signature its own runs make,
+    standing for the registry signatures of that power in a copy of the
+    registry (only a signature of the device's own appliance, or a
+    multi-phase template, is taken from the registry). The hidden day is
+    compared with the real one: the uses the real analysis gives that
+    signature too are there without the device, so they are **other
+    appliances of the same power**. They are counted apart (`others`,
+    `others_kwh`) and no longer as wrong detections, nor in the detected
+    energy. `GET /api/self_test` gives per device `others` and `own_share`
+    (of the uses of that power on the tested nights, the share that is the
+    device's: what a signature of that power would be worth without its
+    meter), and the registry signatures of that power
+    (`signature.neighbours`). **The precision changes meaning**: it is now
+    the share of right detections among the uses that hiding the device
+    adds. Tests stored by an older version keep their figures.
+  - **Learning from a plug or from an operation state**: the registry
+    signature nearest the learned power is the appliance's only when the
+    learning days show it: the curve found a use of the appliance with it,
+    and its uses outside the appliance's runs do not outnumber those inside
+    (from two of them). Otherwise `GET /api/teaching` says why (`blocked`:
+    `shared` or `unproven`) and *Finish* is refused (`shared`, or
+    `not_validated`): the signature stays unnamed in the review, where it
+    can still be given to the appliances that make it, and the appliance
+    keeps its sensor. A signature already linked to the appliance, an
+    expected one nobody used yet and a multi-phase template are not
+    concerned.
+  - `tools/benchmark.py` passes the real day to the self-test and shows
+    `others`. On the reference installation (15 days, add-on
+    configuration): the plug with five runs has 4 right detections of 5
+    (80 %) and 18 other uses of its power (17 % by the signature before);
+    the plug with one run has no detection and 18 other uses (0 of 18
+    before, "661 %" of its energy); the pump 13 right of 13 and 1 other use
+    (13 of 14). Uses, uses found and every figure that does not go through
+    a signature are unchanged, in every configuration.
+
 ## 0.58.0
 
 - Multi-phase cycles: a candidate is a cycle of a named programme only when

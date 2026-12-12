@@ -105,3 +105,18 @@ test("hint and French", () => {
   const [one] = selfTestRows(listing([device({ state: "not_enough_data", tests: 2, uses: 2, found: 1, rate: null })]), fr, frInfo);
   assert.equal(one.detail, "2 tests · 1 utilisation sur 2");
 });
+
+test("other appliances of the same power are said, not counted as wrong detections (#207)", () => {
+  const [row] = selfTestRows(listing([device({ detections: 5, correct: 4, precision: 0.8, energy_ratio: 0.21, others: 18 })]), t, info);
+  assert.equal(plain(row.detail), "6 tests · 10 of 12 uses · precision 80 % · energy 21 % · 18 other uses of the same power (other appliances)");
+  const [one] = selfTestRows(listing([device({ others: 1 })]), t, info);
+  assert.ok(one.detail.endsWith("1 other use of the same power (another appliance)"));
+  // none, or an add-on before 0.59.0: nothing more
+  const [none] = selfTestRows(listing([device({ others: 0 })]), t, info);
+  assert.equal(plain(none.detail), "6 tests · 10 of 12 uses · precision 90 % · energy 97 %");
+  // said before there is a rate too
+  const [few] = selfTestRows(listing([device({ state: "not_enough_data", tests: 3, uses: 1, found: 0, rate: null, trend: null, others: 18 })]), t, info);
+  assert.equal(few.detail, "3 tests · 0 of 1 uses · 18 other uses of the same power (other appliances)");
+  const [fr] = selfTestRows(listing([device({ others: 18 })]), translator("fr"), localeInfo(undefined, "fr", "UTC"));
+  assert.ok(fr.detail.endsWith("18 autres utilisations de même puissance (d'autres appareils)"));
+});
