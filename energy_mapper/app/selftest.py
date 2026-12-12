@@ -13,20 +13,30 @@ curve-based recognition finds its uses again.
   whose last test is the oldest first, never tested first, ties by entity id.
 - **What is looked for** (:func:`hide_and_find`): the signature learned
   (:func:`nilm_core.groundtruth.learn`) from the device's runs of the day and
-  of its previous tests, resolved in the registry (:func:`teaching.resolve`)
-  or, when the registry has none (it never sees a subtracted device), the
-  expected signature it would be, added to a copy of the registry. The
-  hidden day is evaluated with :func:`teaching.evaluate_days` (precision,
-  recall, energy). A signature below the step threshold cannot be seen in the
-  curve: no hidden analysis is run for it, unless the device is the plug
-  that taught a small appliance (#80): the hidden day then holds the uses
-  its template found, and they are scored like the others.
+  of its previous tests. The registry never sees a subtracted device: a
+  signature it holds near that power was made by **other appliances** (#207),
+  so the device is looked for as the expected signature its own runs make
+  (:func:`teaching.own_signature`), in a copy of the registry where it
+  stands for those neighbours; only a signature of the device's own
+  appliance, or a multi-phase template, is taken from the registry
+  (:func:`teaching.resolve`). The hidden day is evaluated with
+  :func:`teaching.evaluate_days` (precision, recall, energy) against the
+  real day: the uses the real analysis gives that signature too are there
+  without the device, so they are other appliances of the same power,
+  counted apart (``others``) and not as wrong detections of the device. A
+  signature below the step threshold cannot be seen in the curve: no hidden
+  analysis is run for it, unless the device is the plug that taught a small
+  appliance (#80): the hidden day then holds the uses its template found,
+  and they are scored like the others.
 - **What is kept** (:func:`record`): one entry per test in
   ``<data>/self_test.json``, over a rolling window of ``WINDOW_DAYS``.
 - **What is shown** (:func:`summary`): per device, the merged evaluation of
   its tests, the share of the true uses found again (its recall) once it has
-  at least ``MIN_USES`` of them, and the trend (newer half of the tests
-  against the older half).
+  at least ``MIN_USES`` of them, the trend (newer half of the tests against
+  the older half), and the uses of its power that are other appliances'
+  (``others``) with the share of the uses of that power that is its own
+  (``own_share``): what a signature of that power would be worth without
+  its meter.
 
 The hidden analysis never touches the real report, the registry or the
 statistics: the caller passes a copy of the configuration and never stores
@@ -39,9 +49,9 @@ import copy
 import datetime as dt
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
-from nilm_core.groundtruth import GroundTruthConfig, Run, learn, runs_of
+from nilm_core.groundtruth import MULTIPHASE, GroundTruthConfig, Run, learn, runs_of
 from nilm_core.registry import RegistryConfig
-from teaching import evaluate_days, new_signature, resolve, taught_signature
+from teaching import evaluate_days, neighbours, own_signature, resolve, taught_signature
 
 VERSION = 1
 DEFAULT_DEVICES = 1  # devices tested per night
@@ -129,12 +139,18 @@ def hide_and_find(
     config: RegistryConfig | None = None,
     gt_config: GroundTruthConfig | None = None,
     visible_w: float | None = None,
+    real: Mapping | None = None,
 ) -> dict:
     """One test: the device's runs on the day (``points``, its readings in
     W), the signature learned from them and from ``previous`` runs, and the
     evaluation of the hidden day. ``hidden()`` analyses the day with the
     device not subtracted; it is only called when there is something the
-    curve can show. ``registry`` is not modified."""
+    curve can show. ``registry`` is not modified.
+
+    ``real`` (#207): the day's real report (the device subtracted). The
+    uses it gives the device's signature are other appliances of the same
+    power: counted apart (``others``), not as wrong detections of the
+    device."""
     gt_config = gt_config or GroundTruthConfig()
     runs, covered = runs_of(points, start, end, gt_config)
     learned = learn([*previous, *runs], step_threshold_w, gt_config, visible_w)
@@ -159,20 +175,28 @@ def hide_and_find(
     if not learned.recognisable and taught is None:
         test["status"] = NOT_RECOGNISABLE
         return test
-    sig = taught or resolve(registry, learned, config)
     reg: Mapping | None = registry
+    near: list[dict] = []
+    sig = taught or resolve(registry, learned, config)
+    if sig is not None and taught is None and learned.kind != MULTIPHASE:
+        # only a signature of the device's appliance is its own
+        mine = [s for s in neighbours(registry, learned) if appliance and s.get("appliance") == appliance]
+        sig = mine[0] if mine else None
     known = sig is not None
-    if sig is None:
-        # a subtracted device never reaches the registry: evaluated as the
-        # expected signature it would be, in a copy of the registry
-        sig = new_signature(registry, learned, {"key": appliance or entity_id, "name": name}, entity_id, now)
-        reg = copy.deepcopy(dict(registry or {}))
-        reg.setdefault("signatures", []).append(sig)
+    if not known:
+        # the registry never saw a subtracted device: a signature near its
+        # power was made by other appliances (#207). It is looked for as the
+        # signature its own runs make, standing for those neighbours
+        sig, reg, near = own_signature(
+            registry, learned, {"key": appliance or entity_id, "name": name}, entity_id, now
+        )
     truth = {
         "runs": test["runs"],
         "covered": [[round(a), round(b)] for a, b in covered],
     }
-    _, per_day = evaluate_days({day: truth}, {day: hidden()}, reg, sig, learned, gt_config)
+    _, per_day = evaluate_days(
+        {day: truth}, {day: hidden()}, reg, sig, learned, gt_config, None if real is None else {day: real}
+    )
     evaluation = dict(per_day[0])
     evaluation.pop("day", None)
     test["signature"] = {
@@ -183,6 +207,11 @@ def hide_and_find(
         "label": sig.get("label") if known else None,
         "in_registry": known,
     }
+    if near:
+        # the registry signatures of that power, made without the device
+        test["signature"]["neighbours"] = [
+            {"id": s["id"], "label": s.get("label"), "power_w": s.get("power_w")} for s in near
+        ]
     test["evaluation"] = evaluation
     test["status"] = TESTED
     return test
@@ -215,6 +244,8 @@ def _merge(tests: Sequence[Mapping]) -> dict:
     total = {k: sum(int((t.get("evaluation") or {}).get(k) or 0) for t in tests) for k in keys}
     truth = sum(float((t.get("evaluation") or {}).get("truth_kwh") or 0.0) for t in tests)
     detected = sum(float((t.get("evaluation") or {}).get("detected_kwh") or 0.0) for t in tests)
+    # the uses of the same power that are other appliances' (#207)
+    others = sum(int((t.get("evaluation") or {}).get("others") or 0) for t in tests)
     return {
         **total,
         "recall": _rate(total["found"], total["uses"]),
@@ -222,6 +253,9 @@ def _merge(tests: Sequence[Mapping]) -> dict:
         "truth_kwh": round(truth, 3),
         "detected_kwh": round(detected, 3),
         "energy_ratio": round(detected / truth, 3) if truth > 0 else None,
+        "others": others,
+        # of the uses of that power, the share that is the device's
+        "own_share": _rate(total["correct"], total["detections"] + others) if others else None,
     }
 
 

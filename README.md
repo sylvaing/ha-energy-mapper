@@ -505,7 +505,13 @@ ran. The card shows the days and uses seen, the signature learned (steady, in cy
 phases of a dishwasher-like cycle), and how well the curve finds it: the uses found (recall)
 and the share of right detections (precision). *Finish* (after a confirmation) links the
 learned signature to the appliance and removes the plug from its sources: unplug it, the
-appliance is now tracked from the curve. *Stop learning* drops what was learned. An appliance
+appliance is now tracked from the curve. When other appliances draw about the same power and
+most of the uses of that signature are theirs, *Finish* is not offered
+([#207](https://github.com/sylvaing/ha-energy-mapper/issues/207), add-on 0.59.0, integration
+0.41.0): the curve does not tell them apart, the card says to keep the plug as a sub-meter of
+the appliance (*Stop learning*), and that signature stays in the review for the appliances
+that make it. It is not offered either while the curve has found none of the appliance's uses
+with a signature that others made. *Stop learning* drops what was learned. An appliance
 below the step threshold (300 W by default) cannot be learned this way, unless the
 *threshold adapted to the noise of the curve* is on: a **small appliance** the curve can
 still show is then learned, experimentally
@@ -596,7 +602,11 @@ whether its uses were found. The devices take turns, one per night by default (t
 and the statistics never change. The *Appliances* tab shows a *Self-test* card to every user:
 for each device, "found again 83 % of the time" over the last 60 days, the number of tests,
 the uses found, the precision (share of right detections), the energy found, and the trend
-(improving, stable, getting worse). A device with fewer than 5 uses tested shows "not enough
+(improving, stable, getting worse). When other appliances of the house draw the same power,
+the line adds "18 other uses of the same power (other appliances)" (add-on 0.59.0,
+integration 0.41.0, [#207](https://github.com/sylvaing/ha-energy-mapper/issues/207)): those
+uses are there even with the device subtracted, so they are not counted as wrong detections
+of it, but without its sensor the curve could not tell them from it. A device with fewer than 5 uses tested shows "not enough
 data yet", and one below the step threshold "too low for the whole-house curve" or, when the
 measured noise of the curve lets it show, "seen on the whole-house curve, too small to be
 tracked yet".
@@ -1419,7 +1429,13 @@ jours et les utilisations vus, la signature apprise (stable, en cycles, ou les p
 cycle de lave-vaisselle) et la façon dont la courbe la retrouve : les utilisations retrouvées
 (rappel) et la part de détections justes (précision). *Terminer* (après confirmation) relie la
 signature apprise à l'appareil et retire la prise de ses sources : débranchez-la, l'appareil
-est désormais suivi dans la courbe. *Arrêter l'apprentissage* oublie ce qui a été appris. Un
+est désormais suivi dans la courbe. Quand d'autres appareils consomment à peu près la même
+puissance et que la plupart des utilisations de cette signature sont les leurs, *Terminer*
+n'est pas proposé ([#207](https://github.com/sylvaing/ha-energy-mapper/issues/207), add-on
+0.59.0, intégration 0.41.0) : la courbe ne les distingue pas, la carte conseille de garder la
+prise comme sous-compteur de l'appareil (*Arrêter l'apprentissage*), et cette signature reste
+dans la revue pour les appareils qui la produisent. Il ne l'est pas non plus tant que la
+courbe n'a retrouvé aucune utilisation de l'appareil avec une signature faite par d'autres. *Arrêter l'apprentissage* oublie ce qui a été appris. Un
 appareil sous le seuil de marche (300 W par défaut) ne peut pas être appris ainsi, sauf si le
 *seuil adapté au bruit de la courbe* est activé : un **petit appareil** que la courbe montre
 encore est alors appris, à titre expérimental
@@ -1520,7 +1536,12 @@ nuit* ; 0 le désactive) ; le vrai rapport, les signatures et les statistiques n
 jamais. L'onglet *Appareils* montre une carte *Auto-test* à tous les utilisateurs : pour chaque
 appareil, « retrouvé 83 % du temps » sur les 60 derniers jours, le nombre de tests, les
 utilisations retrouvées, la précision (part des détections justes), l'énergie retrouvée et la
-tendance (en progrès, stable, en baisse). Un appareil avec moins de 5 utilisations testées
+tendance (en progrès, stable, en baisse). Quand d'autres appareils de la maison consomment la
+même puissance, la ligne ajoute « 18 autres utilisations de même puissance (d'autres
+appareils) » (add-on 0.59.0, intégration 0.41.0,
+[#207](https://github.com/sylvaing/ha-energy-mapper/issues/207)) : ces utilisations sont là
+même quand l'appareil est soustrait, elles ne comptent donc pas comme de fausses détections,
+mais sans son capteur la courbe ne saurait pas les distinguer des siennes. Un appareil avec moins de 5 utilisations testées
 affiche « pas encore assez de données », et un appareil sous le seuil de marche « trop faible
 pour la courbe de la maison » ou, quand le bruit mesuré de la courbe le laisse voir, « visible
 sur la courbe de la maison, trop petit pour être suivi pour l'instant ».

@@ -748,15 +748,34 @@ def evaluate(
     detected: Sequence[Interval],
     covered_periods: Sequence[tuple[float, float]] | None = None,
     min_overlap: float = 0.5,
+    others: Sequence[Interval] | None = None,
 ) -> dict:
     """Detections of the curve against the true uses. Detections outside
     ``covered_periods`` (when given) are left out: nothing can tell whether
     they are right. Several detections may match one use (an appliance seen
     as two activations): they all count as correct, and the use as found
-    once."""
+    once.
+
+    ``others`` (#207): the uses the same signature has **without** the
+    appliance (the day analysed with its meter subtracted). A detection that
+    matches no true use and is one of them is another appliance of the same
+    power, not a wrong detection of this one: it is counted apart
+    (``others``, ``others_kwh``) and left out of the detections, of the
+    precision and of the detected energy."""
     dets = [d for d in detected if covered_periods is None or _inside(d, covered_periods)]
+    right = [any(_matches(t, d, min_overlap) for t in truth) for d in dets]
+    foreign: list[Interval] = []
+    if others is not None:
+        kept, flags = [], []
+        for d, ok in zip(dets, right, strict=True):
+            if not ok and any(_matches(o, d, min_overlap) for o in others):
+                foreign.append(d)
+            else:
+                kept.append(d)
+                flags.append(ok)
+        dets, right = kept, flags
     found = sum(1 for t in truth if any(_matches(t, d, min_overlap) for d in dets))
-    correct = sum(1 for d in dets if any(_matches(t, d, min_overlap) for t in truth))
+    correct = sum(right)
     precision = correct / len(dets) if dets else None
     recall = found / len(truth) if truth else None
     f1 = (
@@ -766,7 +785,7 @@ def evaluate(
     )
     truth_kwh = sum(t.energy_kwh for t in truth)
     detected_kwh = sum(d.energy_kwh for d in dets)
-    return {
+    out = {
         "uses": len(truth),
         "found": found,
         "missed": len(truth) - found,
@@ -780,10 +799,16 @@ def evaluate(
         "detected_kwh": round(detected_kwh, 3),
         "energy_ratio": round(detected_kwh / truth_kwh, 3) if truth_kwh > 0 else None,
     }
+    if others is not None:
+        out["others"] = len(foreign)
+        out["others_kwh"] = round(sum(d.energy_kwh for d in foreign), 3)
+    return out
 
 
 def merge_evaluations(parts: Iterable[Mapping]) -> dict:
-    """The evaluation of several periods (days) from their own."""
+    """The evaluation of several periods (days) from their own. ``others``
+    (#207) is there when a part has it."""
+    parts = list(parts)
     keys = ("uses", "found", "missed", "detections", "correct", "false")
     total = {k: 0 for k in keys}
     truth_kwh = detected_kwh = 0.0
@@ -797,7 +822,7 @@ def merge_evaluations(parts: Iterable[Mapping]) -> dict:
     f1 = None
     if precision is not None and recall is not None:
         f1 = 2 * precision * recall / (precision + recall) if precision + recall > 0 else 0.0
-    return {
+    out = {
         **total,
         "precision": None if precision is None else round(precision, 3),
         "recall": None if recall is None else round(recall, 3),
@@ -806,6 +831,10 @@ def merge_evaluations(parts: Iterable[Mapping]) -> dict:
         "detected_kwh": round(detected_kwh, 3),
         "energy_ratio": round(detected_kwh / truth_kwh, 3) if truth_kwh > 0 else None,
     }
+    if any("others" in p for p in parts):
+        out["others"] = sum(int(p.get("others") or 0) for p in parts)
+        out["others_kwh"] = round(sum(float(p.get("others_kwh") or 0.0) for p in parts), 3)
+    return out
 
 
 def activation_energy_kwh(a: Mapping) -> float:

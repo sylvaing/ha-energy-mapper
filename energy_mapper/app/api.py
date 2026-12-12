@@ -27,7 +27,9 @@ POST /api/review              {"id", "action": validate|wait|ignore|restore|reop
 GET  /api/teaching            {"teachers": [...]}: the learning status of each appliance
                               taught by a measured device (teaching.py, #14)
 POST /api/teaching            {"appliance": key}: the signature learned for it, created in
-                              the registry when needed: {"signature", "created", "learned"}
+                              the registry when needed: {"signature", "created", "learned"};
+                              refused (422 shared / not_validated) when the registry
+                              signature of its power is not shown to be its own (#207)
 GET  /api/self_test           {"enabled", "devices_per_night", "window_days", "min_uses",
                               "last_day", "devices": [...]}: the nightly self-test, the
                               success rate of each hidden measured device (selftest.py, #15)

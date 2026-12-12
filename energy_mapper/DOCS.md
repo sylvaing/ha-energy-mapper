@@ -1123,7 +1123,7 @@ from the stored days taught by that sensor:
   "learned": {"kind": "steady", "band": "medium", "power_w": 2400, "duration_s": 2700,
               "uses": 5, "runs": 5, "recognisable": true, "phases": [], ...},
   "signature": {"id": "medium-2400w", "in_registry": true, "linked": false, ...},
-  "conflict": null,
+  "conflict": null, "blocked": null,
   "evaluation": {"uses": 5, "found": 5, "missed": 0, "detections": 5, "correct": 5,
                  "false": 0, "precision": 1.0, "recall": 1.0, "f1": 1.0,
                  "truth_kwh": 7.9, "detected_kwh": 7.6, "energy_ratio": 0.962},
@@ -1150,6 +1150,17 @@ from the stored days taught by that sensor:
   template within the cycle distance. `in_registry: false` when there is none
   yet (it is then evaluated as the expected signature it would be);
   `conflict` names another appliance that already owns it.
+- **Its own, or other appliances'** (add-on 0.59.0+, #207): the registry
+  signature nearest its power may have been made by other appliances of that
+  power. `blocked` is `{"reason", "id"}` when the learning days do not show
+  it is the appliance's: `unproven` (the curve found none of the appliance's
+  uses with it) or `shared` (two or more of its uses are outside the
+  appliance's runs, and more than inside: the curve does not tell those
+  appliances apart). `POST /api/teaching` then answers 422 `not_validated`
+  or `shared`, and the signature stays unnamed in the review. Keep the
+  sensor as a sub-meter of the appliance: it measures it exactly. Not judged:
+  a signature already linked to the appliance, an expected one nobody used
+  yet, a multi-phase template.
 - **Evaluation**: the curve-based detections of that signature on the taught
   days (its activations, and for a multi-phase one the candidate cycles within
   the template distance) against the runs. A detection and a run match when
@@ -1276,10 +1287,19 @@ report and the statistics never change; a failure only costs the test.
 For each test, the device's own readings give its runs that day (as for
 [learning from a measured device](#learning-from-a-measured-device)). The
 signature to look for is learned from its runs of the day and of its
-previous tests, then resolved in the registry, or, since a subtracted device
-never reaches the registry, evaluated as the expected signature it would be.
-Its detections in the hidden day are compared with the runs (precision,
-recall, energy). A signature below the step threshold is not looked for (no
+previous tests. A subtracted device never reaches the registry: a signature
+the registry holds near its power was made by other appliances, so the device
+is looked for as the expected signature its own runs make, standing for those
+of that power in a copy of the registry (add-on 0.59.0+, #207; only a
+signature of the device's own appliance or a multi-phase template is taken
+from the registry). Its detections in the hidden day are compared with the
+runs (precision, recall, energy). The uses the **real** analysis of the day
+gives that signature too are there without the device: they are other
+appliances of the same power, counted apart (`others`) and not as wrong
+detections, nor in the energy found. `own_share` is, of all the uses of that
+power on the tested nights, the share that is the device's (null when there
+is no other): what a signature of that power would be worth without its
+meter. A signature below the step threshold is not looked for (no
 hidden analysis): the device is reported as too low for the curve, or, when
 the measured noise of the curve lets it show (`learned.visible`, add-on
 0.17.0+), as seen on the curve but too small to be tracked yet.
@@ -1294,7 +1314,8 @@ the measured noise of the curve lets it show (`learned.visible`, add-on
    "first_day": "2027-02-01", "last_day": "2027-03-09",
    "uses": 6, "found": 5, "detections": 5, "correct": 5,
    "recall": 0.833, "precision": 1.0, "truth_kwh": 15.1, "detected_kwh": 14.2,
-   "energy_ratio": 0.94, "rate": 0.833, "trend": "stable",
+   "energy_ratio": 0.94, "others": 0, "own_share": null,
+   "rate": 0.833, "trend": "stable",
    "learned": {"kind": "steady", "band": "long", "power_w": 2500, ...},
    "signature": {"id": "long-2500w", "in_registry": false, ...},
    "history": [{"day": "2027-02-01", "uses": 1, "found": 1, "detections": 1, "correct": 1}]}]}

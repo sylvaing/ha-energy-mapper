@@ -97,6 +97,9 @@ export interface TeachingStatus {
   min_found?: number;
   signature: { id: string; in_registry: boolean; linked: boolean } | null;
   conflict: { id: string; appliance: string } | null;
+  /** the registry signature of its power is not its own (add-on 0.59.0+, #207): mostly other
+   * appliances' (shared), or none of its uses found with it yet (unproven) */
+  blocked?: { reason: "shared" | "unproven"; id: string } | null;
   evaluation: TeachingEvaluation | null;
   /** a small appliance (#80): absent for the others, and before add-on 0.22.0 */
   small?: TeachingSmall | null;
@@ -128,6 +131,8 @@ export type TeachState =
         | "small_unreliable"
         | "small_unseen"
         | "state_unfound"
+        | "shared"
+        | "unproven"
         | null;
     };
 
@@ -147,6 +152,8 @@ export function teachState(listing: TeachingListing | null, appliance: Appliance
   // a connected appliance (#142): Finish once the curve found enough of its uses
   else if (status?.mode === "state" && status.min_found != null && (status.evaluation?.found ?? 0) < status.min_found)
     blocker = "state_unfound";
+  // the signature of its power is other appliances', or not shown to be its own (#207)
+  else if (status?.blocked) blocker = status.blocked.reason;
   return { kind: "learning", teacher, status, blocker };
 }
 
@@ -284,5 +291,9 @@ export function teachingLines(
     );
   }
   if (unfound) lines.push(t("teach_state_unfound", { needed: formatNumber(st.min_found ?? 0, info) }));
+  if (state.blocker === "shared" || state.blocker === "unproven") {
+    const power = st.learned ? roundedPower(st.learned.power_w, info) : "";
+    lines.push(t(state.blocker === "shared" ? (st.mode === "state" ? "teach_shared_state" : "teach_shared") : "teach_unproven", { power }));
+  }
   return lines;
 }

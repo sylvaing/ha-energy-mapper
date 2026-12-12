@@ -1297,9 +1297,12 @@ the stored day summaries.
   to the signature parts of the peaks. The API applies it when serving a report, so the ids are
   always the current ones.
 - **A use is not held to what a measured device's runs look like** (#205: tried, not kept).
-  The signature of a measured device (the self-test's, § 8.7; a teacher's, § 8.6) is the
+  The signature of a measured device (the self-test's, § 8.7; a teacher's, § 8.6) was the
   registry signature of its group within 12 % of its power (`teaching.resolve`), and every
-  activation of that group and power is a use of it. On the reference installation
+  activation of that group and power is a use of it. (Since add-on 0.59.0, #207, a signature
+  other appliances made is no longer the device's: § 8.6 *Its own signature*, § 8.7; the
+  figures below are those of before, and what they say of telling two appliances of one
+  power apart still holds.) On the reference installation
   (15 days) two plugs of 676 W resolve to a cluster of short uses centred on 700–724 W,
   which the other appliances of the house made (the plugs are subtracted from the real
   analysis): hidden, one plug has 4 right detections of 23 by that signature (17 %; 19 and
@@ -2106,6 +2109,14 @@ Synthetic results (`tests/test_connected.py`): a heat-pump dryer ramping over 3 
 every 15 minutes: 4.50 kWh counted for 4.49 kWh true, ratio 0.98, energy of a use 0.568 kWh for
 0.562 true (0.581 from the curve alone); two programmes give two templates and the second one's
 expected signature; relays with sharp steps unchanged.
+
+**Uses that are there without the appliance** (#207, add-on 0.59.0+). `evaluate(others=)`
+takes what the same signature has on the same day analysed **with the appliance's meter
+subtracted** (the self-test has that day: it is the real one). A detection that matches no
+run and is one of them (same overlap rule) is another appliance of the same power: counted
+in `others` / `others_kwh`, left out of `detections`, `false`, the precision and
+`detected_kwh`. A detection that matches a run is right whatever else is there.
+`merge_evaluations` adds them up when a part has them. Without `others` nothing changes.
 
 Synthetic results (`tests/test_teaching.py`): an oven (2.35–2.45 kW, 35–50 min, three days
 out of four) next to a fridge, kettles and a water heater, 8 days: learned `steady`/`medium`
@@ -4887,6 +4898,36 @@ of the registry. A signature that belongs to another appliance (`appliance` set 
 key, or a label without appliance) is reported as `conflict`. The evaluation runs
 `groundtruth.detections` and `evaluate` on each learning day, then merges them.
 
+**Its own signature** (#207, add-on 0.59.0, integration 0.41.0). `nearest_signature` gives
+the signature of the group nearest the learned power, whoever made it: for an appliance of
+676 W, a cluster of short uses of 710 W that other appliances make every day. Linked on
+*Finish*, it gave the appliance all their uses and their energy, and took their signature
+out of the review. A registry signature is now the appliance's only when the learning days
+show it (`teaching.judge`, on the evaluation above, where the plug says when the appliance
+ran):
+
+- `unproven`: the curve found none of the appliance's uses with it (`OWN_MIN_FOUND`, 1: a
+  use of that signature while the plug says the appliance runs is the appliance; a state
+  teacher still needs `STATE_MIN_FOUND`);
+- `shared`: at least two of its uses are outside the appliance's runs (`OWN_MIN_OTHERS`) and
+  they outnumber those inside: it is mostly other appliances', and nothing stored tells
+  their uses from the appliance's (#205, § 4.8);
+- not judged: a signature already the appliance's (`appliance`, or among its sources), an
+  expected one nobody used yet (nothing to take from anyone), a multi-phase template (a
+  shape, not a power), a small appliance (§ 4.16, its own bar).
+
+The status gives `blocked: {reason, id}` (null otherwise); `apply` refuses with `shared`
+(422, the signature's id) or `not_validated`, except with `force` (the benchmark). The
+registry is not touched: the signature stays unnamed in the review, for the appliances that
+make it. The appliance keeps its sensor: a plug goes back to being a sub-meter (*Stop
+learning*), which measures it exactly; a connected appliance stays measured by its state.
+The panel (`teachState`: blockers `shared` and `unproven`, after `conflict`) disables
+*Finish* and says so under the figures (`teach_shared`, `teach_shared_state`,
+`teach_unproven`). No Repairs issue and no review state change: nothing was decided for the
+user. Limits: with no registry signature near its power the appliance still gets an expected
+signature, which the first cluster of that power takes, whoever makes it; and between one
+and two foreign uses, or as many foreign uses as its own, the signature is linked.
+
 **Finishing** (`POST /api/teaching`, `teaching.apply`; `energy_mapper/stop_teaching` with
 `use`). The add-on returns the registry signature, or creates an **expected signature** from
 the learned one (§ 8.2): labelled with the appliance and its key, the learned duration, on-time,
@@ -5111,10 +5152,21 @@ in turn.
    (`not_recognisable`). No hidden analysis is run then: the slot costs nothing.
 4. Otherwise `analyze` runs on the same histories with `selftest.hidden_config` (a deep copy of
    the day's `AnalysisConfig` without that sub-meter; the peak reference and the cycle
-   templates are those of the real analysis). The signature is `teaching.resolve` in the stored
-   registry; when there is none (a subtracted device never reaches the registry), it is the
-   expected signature `teaching.new_signature` would create, added to a **copy** of the
-   registry. `teaching.evaluate_days` gives that day's precision, recall and energy ratio.
+   templates are those of the real analysis). The signature is **the one its own runs make**
+   (#207, add-on 0.59.0+): a subtracted device never reaches the registry, so a signature the
+   registry holds near its power was made by other appliances. `teaching.own_signature` builds
+   the expected signature of what was learned (`new_signature`) in a **copy** of the registry
+   where it stands for its neighbours (`teaching.neighbours`: the signatures of its group the
+   clustering would merge it with, within 12 % of the smaller power), so a use of that power
+   is matched to it as it would be in a house where the device has no meter. Only a signature
+   of the device's own appliance (a plug kept after *Finish*), a multi-phase template
+   (`teaching.resolve`) or a taught small one is taken from the registry.
+5. `teaching.evaluate_days(real=)` compares the hidden day with **the real one**. What the
+   real analysis gives that signature too is there with the device subtracted: other
+   appliances of the same power. Those uses are counted apart (`others`, § 4.10), not as
+   wrong detections of the device nor in its detected energy. The precision is then the
+   share of right detections among the uses that hiding the device adds; recall and the
+   uses found are unchanged.
 
 **Never changes the real analysis.** The real report is stored before the self-test starts,
 the hidden report is never stored, the registry is only read (copied when a signature is
@@ -5125,7 +5177,8 @@ as the day's own analysis), nothing for a device that cannot be seen.
 **Storage** (`self_test.json`, `{version: 1, tests: [...]}`): per test `{day, entity_id, name,
 appliance (the key of an appliance with this sub-meter source), at, status (tested | no_use |
 not_recognisable), runs, covered_s, learned, signature: {id, kind, band, power_w, label,
-in_registry}, evaluation}`. A test of the same device and day replaces the old one; tests
+in_registry, neighbours? (the registry signatures of that power: `[{id, label, power_w}]`)},
+evaluation (with `others` and `others_kwh` since add-on 0.59.0)}`. A test of the same device and day replaces the old one; tests
 older than 60 days are dropped when the next one is stored, and `GET /api/self_test` only
 reads the window.
 
@@ -5134,7 +5187,12 @@ its `tested` nights. `rate` is its recall, "found again X % of the time", once i
 5 true uses (`min_uses`); before that the `state` is `not_enough_data` and `rate` is null,
 never a misleading 0 %. `trend`: the recall of the newer half of the tests against the older
 half, `up` / `down` from 10 points, else `stable`; null while either half has fewer than 3
-uses. Devices are sorted by name.
+uses. Devices are sorted by name. `others` (#207): the uses of the device's power that are
+other appliances', over its tested nights, and `own_share` = right detections / (detections
++ others), null without any: of the uses of that power, the share that is the device's, that
+is what a signature of that power would be worth if the device had no meter (the figure the
+precision used to be). Tests stored before add-on 0.59.0 have no `others`: their detections
+count as before until they leave the window.
 
 **Integration**: `energy_mapper/self_test` relays it for every user, with `supported: false`
 for an add-on before 0.11.0. The options flow has the setting in *Analysis and storage*
@@ -5146,7 +5204,9 @@ card between the appliance cards and *All signatures*, shown once a device was t
 says what the test does and over how many days (and that it is switched off, when it is). One
 line per device, by friendly name: the rate on the right (green from 80 %, orange from 50 %,
 red below), "Found again 83 % of the time" with the trend (↗ Improving, → Stable, ↘ Getting
-worse), then "6 tests · 10 of 12 uses · precision 90 % · energy 97 %". A device without enough
+worse), then "6 tests · 10 of 12 uses · precision 90 % · energy 97 %", and since integration
+0.41.0, when other appliances draw the same power (`others`), "· 18 other uses of the same
+power (other appliances)", also on a device without a rate yet. A device without enough
 uses shows "Not enough data yet (2 of 5 uses)" and no rate; one below the step threshold "Too
 low for the whole-house curve (90 W)"; one that never ran "No use seen yet".
 
@@ -5555,7 +5615,13 @@ after.
   **other** days as the previous ones: the signature looked for is the one a perfect teacher
   would give. Per device, the merged evaluation of its days (`merge_evaluations`): uses,
   found, detections, precision, recall, energy ratio. A device with no use on a day still
-  counts that day's detections as false.
+  counts that day's detections as false. The day's real report is given as `real` (#207):
+  the uses of the device's signature that are there with its meter subtracted are the
+  `others` column, not detections. On the reference installation (15 days, add-on
+  configuration; before → after): a 676 W plug with five runs, 4 right detections of 23
+  (17 %) → 4 of 5 (80 %) and 18 others; a 676 W plug with one run the curve does not show,
+  0 of 18 and "661 %" of its energy → no detection, 18 others; a 936 W pump, 13 of 14 → 13
+  of 13 and 1 other. Uses, uses found and the registry-free score are the same.
 - **Below the threshold**: a device the analysis does not track (`learned.recognisable`
   false) is `below_threshold`: its uses and energy are counted, none found, so that a lower
   threshold (`--threshold`, `--night-threshold`) or a later detector shows its gain.

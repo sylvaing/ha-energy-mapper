@@ -35,7 +35,10 @@ What a device's line means:
 
 - ``tested``: the signature learned from its own runs (all the days of the
   export) is above the smallest step threshold; each day was analysed again
-  without its sub-meter and scored (precision, recall, energy ratio).
+  without its sub-meter and scored (precision, recall, energy ratio). The
+  uses matched to that signature that the real analysis has too (the meter
+  subtracted) are other appliances of the same power: ``others``, left out
+  of the detections, the precision and the energy (#207).
 - ``below_threshold``: the curve cannot show it with these thresholds. Its
   uses and energy are still counted, with nothing found, so that a lower
   threshold (``--threshold``, ``--night-threshold``) or a later change of
@@ -951,7 +954,10 @@ def state_learning(
         "conflict": status.get("conflict"),
         "evaluation": status.get("evaluation"),
         "finish": bool(
-            learned.get("recognisable") and not status.get("conflict") and found >= teaching.STATE_MIN_FOUND
+            learned.get("recognisable")
+            and not status.get("conflict")
+            and not status.get("blocked")
+            and found >= teaching.STATE_MIN_FOUND
         ),
     }
 
@@ -1276,6 +1282,8 @@ def run(
                     others,
                     now,
                     step_threshold_w=config.smallest_step_w(),
+                    # what is there without the device: other appliances (#207)
+                    real=reports[day],
                 )
             )
         out_devices.append({**_device(entity, names[entity], tests), "free": _free_merge(free)})
@@ -1493,13 +1501,18 @@ def table(result: Mapping) -> str:
         f" | small uses per day: {_num(result.get('small_uses_per_day'))}",
         "",
         f"{'device':28} {'status':16} {'power':>7} {'uses':>5} {'found':>5} {'recall':>6} "
-        f"{'detect.':>7} {'precis.':>7} {'energy':>6}",
+        f"{'detect.':>7} {'precis.':>7} {'energy':>6} {'others':>6}",
     ]
     for d in result["devices"]:
         lines.append(
             f"{d['name'][:28]:28} {d['status']:16} {_num(d['power_w'], ' W'):>7} {d['uses']:5d} "
             f"{d['found']:5d} {_pct(d['recall']):>6} {d['detections']:7d} {_pct(d['precision']):>7} "
-            f"{_pct(d['energy_ratio']):>6}"
+            f"{_pct(d['energy_ratio']):>6} {d.get('others', 0):6d}"
+        )
+    if any(d.get("others") for d in result["devices"]):
+        lines.append(
+            "others: uses of the device's power that are there with its meter subtracted (other"
+            " appliances, #207): not counted in its detections, precision or energy"
         )
     lines += [
         "",
