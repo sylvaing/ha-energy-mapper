@@ -108,6 +108,57 @@ class SecondPassTests(unittest.TestCase):
         again = pair_steps(st, level=level, refused={id(st[3]): st[1].ts})
         self.assertEqual(spans(again), [(-1.0, 0.0)])
 
+    def test_a_dropped_on_step_does_not_go_on_to_a_later_off_step(self):
+        # a use of 330 W from -10 to 160 holds the curve up. A load of 417 W
+        # comes on at 0 and fades within a minute (no off-step); two other
+        # loads, whose on-steps were not seen, go off at 7 (511 W) and at
+        # 155 (481 W)
+        points = curve((-10, 160, 330), (0, 1, 417), (3, 7, 511), (100, 155, 481), start=-30, end=180)
+        level = LoadLevel(points, BASE)
+
+        def steps():
+            return [up(-10, 336), up(0, 417), down(7, 511), down(155, 481), down(160, 330)]
+
+        # the first pass pairs 0 -> 7, which the validation drops (two steps
+        # far apart in size, and nothing left once the use of 330 W is out)
+        self.assertEqual(spans(pair_steps(steps(), level=level)), [(-10.0, 160.0), (0.0, 7.0)])
+        self.assertEqual(spans(paired_uses(steps(), points, BASE, level, passes=1)), [(-10.0, 160.0)])
+        # the on-step, free again, is within the tolerance of the off-step of
+        # 155 and the curve never falls under half its power: without the
+        # rule, a use of 449 W lasting 2 h 35 that the validation accepts
+        st = steps()
+        st[0].used = st[4].used = True
+        long = pair_steps(st, level=level, refused={id(st[2]): st[1].ts})
+        self.assertEqual(spans(long), [(0.0, 155.0)])
+        st = steps()
+        st[0].used = st[4].used = True
+        self.assertEqual(pair_steps(st, level=level, ended={id(st[1]): st[2].ts}), [])
+        # ... the passes leave it unpaired
+        st = steps()
+        self.assertEqual(spans(paired_uses(st, points, BASE, level)), [(-10.0, 160.0)])
+        self.assertEqual([s.used for s in st], [True, False, False, False, True])
+
+    def test_a_dropped_on_step_still_takes_an_earlier_off_step(self):
+        st = [up(0, 417), down(5, 430), down(7, 511)]
+        self.assertEqual(spans(pair_steps(st, ended={id(st[0]): st[2].ts})), [(0.0, 5.0)])
+        # the off-step it was dropped with, or one after it: no
+        st = [up(0, 417), down(7, 430), down(9, 425)]
+        self.assertEqual(pair_steps(st, ended={id(st[0]): st[1].ts}), [])
+
+    def test_an_on_step_in_no_dropped_pair_takes_a_freed_off_step(self):
+        # a pump of 1000 W from 0 to 150; a load of 1080 W came on at -20 and
+        # faded (no off-step): the off-step of 150 goes to it first (closer
+        # in size than the pump's own, seen at 1130 W), that pair is
+        # dropped, and the pump's on-step, never dropped, takes it
+        points = curve((-20, -18, 1080), (-18, 0, 600), (0, 150, 1000), start=-40, end=170)
+        level = LoadLevel(points, BASE)
+
+        def steps():
+            return [up(-20, 1080), up(0, 1130), down(150, 1000)]
+
+        self.assertEqual(spans(pair_steps(steps(), level=level)), [(-20.0, 150.0)])
+        self.assertEqual(spans(paired_uses(steps(), points, BASE, level)), [(0.0, 150.0)])
+
     def test_the_pairs_made_first_are_validated_with_the_others(self):
         points = curve(*self.FADING)
         steps = self.steps()

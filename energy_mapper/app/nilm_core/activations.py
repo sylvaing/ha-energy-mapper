@@ -490,6 +490,7 @@ def pair_steps(
     same: Callable[[Step, Step], bool] | None = None,
     level: LoadLevel | None = None,
     refused: Mapping[int, float] | None = None,
+    ended: Mapping[int, float] | None = None,
 ) -> list[Activation]:
     """Pair each off-step with the open on-step closest in size.
 
@@ -513,6 +514,11 @@ def pair_steps(
     on-step after it: the load was not there from that on-step to the
     off-step, so it was not from an earlier one either, whatever a longer
     span lets through.
+
+    ``ended`` (#200): the same for the on-step of such a pair (its ``id``),
+    the time of the off-step it was dropped with. That on-step only takes
+    an off-step before it: its load was not there up to that off-step, so
+    it is not up to a later one either.
     """
     open_: list[Step] = []
     out: list[Activation] = []
@@ -532,6 +538,8 @@ def pair_steps(
             if err > tol or (same is not None and not same(o, s)):
                 continue
             if since is not None and o.ts <= since:
+                continue
+            if ended and s.ts >= ended.get(id(o), math.inf):
                 continue
             if level is not None and level.absent(o.ts, s.ts, (o.delta + size) / 2):
                 continue
@@ -712,9 +720,15 @@ def paired_uses(
     left: an off-step closer in size to an older on-step, whose load was
     gone, than to its own a minute before.
 
-    In the later passes an off-step of a dropped pair only takes an on-step
-    more recent than the one it was dropped with (``refused`` of
-    :func:`pair_steps`); the others pair as in the first. All the pairs,
+    In the later passes a step of a dropped pair only takes a partner
+    **inside the span it was dropped with**: an off-step an on-step more
+    recent than the one it was dropped with (``refused`` of
+    :func:`pair_steps`), an on-step an off-step earlier than the one it
+    was dropped with (``ended``, #200: freed from a pair of 7 minutes, an
+    on-step of 417 W took an off-step 2 h 35 later, across a busy lunch
+    whose other uses held the curve up, and a use of 1 h 25 with two
+    steps of the same size was dropped for it). The steps that were in no
+    dropped pair pair as in the first. All the pairs,
     those kept before and the new ones, are then validated together, on
     the same footing: where two of the same power cannot both be, the one
     the load supports best stays, whichever pass made it, and the steps of
@@ -725,6 +739,7 @@ def paired_uses(
     with the others; ``points`` and ``base_w`` as :func:`validate_activations`.
     """
     refused: dict[int, float] = {}
+    ended: dict[int, float] = {}
     pairs = sorted([*first, *pair_steps(steps, level=level)], key=lambda a: a.start)
     kept = validate_activations(pairs, points, base_w)
     for _ in range(passes - 1):
@@ -735,7 +750,8 @@ def paired_uses(
         for a in dropped:
             on, off = a.steps
             refused[id(off)] = max(on.ts, refused.get(id(off), on.ts))
-        more = pair_steps(steps, level=level, refused=refused)
+            ended[id(on)] = min(off.ts, ended.get(id(on), off.ts))
+        more = pair_steps(steps, level=level, refused=refused, ended=ended)
         if not more:
             break
         pairs = sorted([*kept, *more], key=lambda a: a.start)
