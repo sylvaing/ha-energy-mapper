@@ -950,11 +950,12 @@ that can be paired with the other appliance.
     days (the add-on's configuration) they add 31 uses and replace 3, 28 of the 31 under
     15 minutes and 16 under a minute, an on-step and an off-step of the same size (462 W /
     −461 W 17 s apart, whose off-step had gone to an on-step of 462 W three minutes
-    before). The limit of the validation remains: in a busy hour a pair of 17 minutes
-    (+606 W, the rest of a hob's combined step, and −464 W) is made although the curve
-    comes back to its level in between, the hob's cycling holding the low readings up;
-    the level of a long small use is unknown under it, and one of five hours is no
-    longer found. Another, of an hour and a half at 93 W, goes with a right pair: a
+    before). In a busy hour a pair of 17 minutes
+    (+606 W, the rest of a hob's combined step, and −464 W) was made although the curve
+    comes back to its level in between, another use holding the low readings up; the
+    level of a long small use is unknown under it, and one of five hours was no longer
+    found: since add-on 0.56.0 the validation drops it (net of the surer uses, #198,
+    below). Another long small use, of an hour and a half at 93 W, goes with a right pair: a
     burst that joins its series makes the cycling use start eight minutes earlier.
   - **All the pairs are validated together at each pass**, those kept before and the new
     ones: where two of the same power overlap and the load cannot carry both, the one the
@@ -1019,6 +1020,47 @@ that can be paired with the other appliance.
   On the reference installation (15 days, its sub-meters and switched loads), the negative
   peaks disappear and 0 to 6 uses a day go, 0 to 1.3 kWh a day of stacked signatures going
   back to `other` (the busiest evenings and lunches); the quiet days are unchanged.
+- **A pair of two steps far apart in size is judged net of the surer uses** (#198, add-on
+  0.56.0+; `NET_MISMATCH`, `NET_SHARE`). The load a use is measured against is the whole
+  house's: while another load runs, the low readings never come near the base, and an
+  on-step and an off-step of two appliances pass as one use although the curve is back to
+  its level between them. The case that showed it: +606 W (one part of a hob's ring, gone
+  a minute later in a combined step) and −464 W seventeen minutes later (a load come on in
+  another combined step), over a use of 290 W and a small one of 137 W: the low readings
+  stay 430 W above the base, more than `0.6 × 535 W`, and nothing of 535 W is there. The
+  hob's bursts are not what holds the readings up (a burst is over in half a minute, the
+  low percentile is read between them): the longer use under the pair is.
+  - **Which pairs are doubted.** Two steps of one load are about the same size; the
+    pairing accepts up to 25 % (60 W at least) for want of a better match. The *mismatch*
+    of a pair is the difference of its two steps as a share of that tolerance (`_mismatch`:
+    0 the same size, 1 the most `pair_steps` pairs). A pair at `NET_MISMATCH` (0.75) or
+    more is doubtful; the others are sure. +606 / −464 W is at 0.94, +281 / −300 W at 0.27.
+  - **The test.** For a doubtful pair that overlaps sure uses, the power of each sure use
+    is taken out of the readings it runs at, and the low percentile (10 %) of what is left
+    must stay above `base + NET_SHARE × power` (0.4: under the 0.6 of the test alone, the
+    powers taken out being estimates too). A pair too short to judge (fewer than three
+    readings) is kept. A dropped pair frees its steps, which the next pass pairs again
+    (`paired_uses`).
+  - **Only sure uses are taken out**, and only doubtful pairs are judged: a pair is never
+    doubted on the word of another doubtful pair (the result does not depend on an order),
+    and a pair whose steps agree is never dropped by this test. That is its limit: two
+    unrelated steps of the same size over another load still pass.
+  - Tried and not kept, on the reference days: judging **every** pair net of the uses kept
+    before it (349 pairs dropped in 15 days; the long pairs of small powers, which the
+    load always "supports", are kept first and accuse the real uses above them; a pump's
+    uses and a dishwasher's heatings are lost), and judging every pair net of the better
+    matched ones without a threshold (147 dropped, the dishwasher's energy from 95 % to
+    92 %). With the threshold between 0.75 and 0.9 the figures against the truths do not
+    move, but for a use of the pump gained; from 0.6 down, uses of the pump and of the
+    plugs start to move.
+  - Measured on the reference installation (15 days, the add-on's configuration): 8 uses
+    go (5 of ten minutes or less, all in a busy lunch or evening), 3 are paired with
+    another step, and two long small uses hidden under them are found (five hours at
+    137 W, three and a half at 86 W); one of 40 minutes at 149 W is now a use of the fixed
+    thresholds. The pump hidden from the analysis keeps the run of 2.6 kWh the second pass
+    found; every figure against a truth (pump, plugs, television, cold appliances, the
+    dishwasher's cycles) is the same or better on all the benchmark's flag sets (with
+    `--variable --pulses`, the dishwasher's cycles go from 9 right of 11 to 9 right of 10).
 
 The result is a list of **activations** (one use of one appliance): start, end, power, and
 for sessions duty, on-time and period.

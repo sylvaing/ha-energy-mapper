@@ -34,6 +34,11 @@ JOINT_SHARE = 0.8
 # every whole bucket of ABSENT_RES_S between the two steps
 ABSENT_SHARE = 0.5
 ABSENT_RES_S = 60.0
+# a pair whose two steps differ by this share of the pairing tolerance or
+# more is judged net of the surer uses running with it (#198): the load,
+# those uses taken out, holds at least NET_SHARE of its power
+NET_MISMATCH = 0.75
+NET_SHARE = 0.4
 
 
 @dataclass
@@ -555,6 +560,16 @@ def _similar(a: Activation, b: Activation, tol_frac: float = 0.25, tol_w: float 
     return abs(a.power_w - b.power_w) <= max(tol_w, tol_frac * max(a.power_w, b.power_w))
 
 
+def _mismatch(a: Activation, tol_frac: float = 0.25, tol_w: float = 60.0) -> float:
+    """How far apart the two steps of a pair are, as a share of the
+    tolerance of :func:`pair_steps` (0: the same size, 1: the most it
+    pairs); 0 for a use that is not one on-step and one off-step."""
+    if len(a.steps) != 2:
+        return 0.0
+    on, off = a.steps
+    return abs(on.delta + off.delta) / max(tol_w, tol_frac * abs(on.delta))
+
+
 def validate_activations(
     acts: list[Activation],
     points: list[tuple[float, float]],
@@ -562,6 +577,8 @@ def validate_activations(
     min_share: float = 0.6,
     low_percentile: float = 0.1,
     joint_share: float = JOINT_SHARE,
+    net_mismatch: float = NET_MISMATCH,
+    net_share: float = NET_SHARE,
 ) -> list[Activation]:
     """Drop pairings the load does not support.
 
@@ -581,10 +598,28 @@ def validate_activations(
     must carry ``base + joint_share * (sum of the powers of all the uses
     running there)``; a use that would break it is dropped, the shorter uses
     being kept first (a phantom pairing spans the cycles it mixes up, the
-    real cycles are short). Uses of different powers are left as they are:
-    in a busy hour (a hob modulating next to a long load) the uses kept
-    first may be the wrong ones, and the totals already cap what they
+    real cycles are short). Uses of different powers are not checked that
+    way: in a busy hour (a hob modulating next to a long load) the uses
+    kept first may be the wrong ones, and the totals already cap what they
     explain (:func:`~.report._curve`).
+
+    A pair of **two steps far apart in size** is last judged **net of the
+    surer uses** it overlaps (#198). The load a use is measured against is
+    the whole house's: while another load runs, the low readings never
+    come near the base, and an on-step and an off-step of two appliances
+    pass as one use although the curve is back to its level between them
+    (+606 W, part of a hob's combined step, and -464 W seventeen minutes
+    later, over a use of 290 W that carried the low readings). Two steps
+    of one load are about the same size; two that differ by
+    ``net_mismatch`` of the pairing tolerance or more are a pair only for
+    want of a better match, and such a pair must show in what the uses
+    whose steps agree leave: the low percentile of the load, the power of
+    those uses taken out while they run, stays above ``base + net_share *
+    power``. Only the uses whose steps agree are taken out: a pair is only
+    ever doubted on the word of surer ones, never of another doubtful
+    pair, and a pair whose steps agree is never doubted that way.
+    ``net_share`` is
+    under ``min_share``: the powers taken out are estimates too.
     """
     ts = [p[0] for p in points]
 
@@ -595,6 +630,17 @@ def validate_activations(
         window = sorted(p[1] for p in points[i:j])
         if len(window) < 3:
             return None  # too short to judge
+        return window[int(low_percentile * (len(window) - 1))]
+
+    def net_low(a: Activation, others: list[Activation]) -> float | None:
+        """:func:`low_between` over ``a``, the power of ``others`` taken
+        out of each reading they run at."""
+        margin = min(15.0, (a.end - a.start) / 4)
+        i = bisect.bisect_left(ts, a.start + margin)
+        j = bisect.bisect_right(ts, a.end - margin)
+        if j - i < 3:
+            return None  # too short to judge
+        window = sorted(v - sum(b.power_w for b in others if b.start <= t <= b.end) for t, v in points[i:j])
         return window[int(low_percentile * (len(window) - 1))]
 
     def drop(a: Activation) -> None:
@@ -631,8 +677,19 @@ def validate_activations(
             kept.append(a)
         else:
             drop(a)
-    kept_ids = {id(a) for a in kept}
-    return [a for a in acts if id(a) in kept_ids]
+    # the pairs of two steps far apart in size, net of the surer uses (#198)
+    sure = [a for a in kept if _mismatch(a) < net_mismatch]
+    out_ids = {id(a) for a in sure}
+    for a in kept:
+        if id(a) in out_ids:
+            continue
+        others = [b for b in sure if b.start < a.end and b.end > a.start]
+        low = net_low(a, others) if others else None
+        if low is not None and low < base_w + net_share * a.power_w:
+            drop(a)
+        else:
+            out_ids.add(id(a))
+    return [a for a in acts if id(a) in out_ids]
 
 
 # the pairing passes of :func:`paired_uses`: the first, and those on the

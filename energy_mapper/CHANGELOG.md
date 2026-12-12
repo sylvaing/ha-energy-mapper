@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.56.0
+
+- Steps: a pair whose switch-on and switch-off are **far apart in size** is
+  now checked against what the surer uses leave (#198). A use is measured
+  on the whole house's curve: while another appliance runs, the lowest
+  readings never come near the base, and the switch-on of one appliance
+  and the switch-off of another passed as one use although the curve was
+  back to its level in between (+606 W and −464 W seventeen minutes apart,
+  over a use of 290 W).
+  - Such a pair (its two steps differ by three quarters of the pairing
+    tolerance or more) must show once the uses whose steps agree are taken
+    out of the curve while they run: 40 % of its power, at least. A pair
+    whose steps agree is never doubted that way, and its steps, once
+    freed, are paired again (0.55.0).
+  - On the reference installation (15 days): 8 such uses go and 3 are
+    paired differently; two small uses of hours, hidden under them, are
+    found again (five hours at 137 W, three and a half at 86 W). The
+    devices compared with their plug are found as before.
+
 ## 0.55.0
 
 - Steps: the switch-on and the switch-off of a pair the curve does not
