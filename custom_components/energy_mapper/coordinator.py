@@ -733,6 +733,10 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     name = f"~{round(power)} W ({sid})" if power else sid
                     async_rename(self.hass, replace(target, name=name))
             self.parked[sid] = record
+            if (self.duplicates.get(target.key) or {}).get("signature_id") == sid:
+                # the measured signature left it (#195)
+                self.duplicates.pop(target.key, None)
+                self._async_update_duplicate_issues()
             await self._async_save()  # before the subentry changes: the statistic is kept
             if removed:
                 self.hass.config_entries.async_remove_subentry(entry, target_id)
@@ -805,7 +809,9 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _async_update_duplicate_issues(self) -> None:
         """One Repairs issue per appliance a real sensor duplicates (#162):
         it names the appliance and the sensor and links to the Appliances
-        tab, where Merge and Delete are offered. The issues of the
+        tab, where Merge and Delete are offered; when only one of its
+        signatures is measured (``partial``, #195) the issue names that
+        signature and its fix flow sends it back to review. The issues of the
         appliances that are no longer duplicates (merged, deleted, or no
         longer marked by the add-on) are removed."""
         wanted = {ISSUE_DUPLICATE_PREFIX + key: key for key in self.duplicates}
@@ -815,6 +821,37 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for issue_id, key in wanted.items():
             record = self.duplicates[key]
             appliance = self.appliances.get(key)
+            placeholders = {
+                "name": appliance.name if appliance is not None else key,
+                "sensor": str(record.get("name") or record["entity_id"]),
+                "url": PANEL_APPLIANCES_PATH,
+            }
+            if record.get("partial"):
+                # only one of its signatures is measured (#195): a fix flow
+                # sends that one back to review, the appliance keeps the rest
+                sid = str(record["signature_id"])
+                power = self.powers.get(f"{KIND_SIGNATURE}:{sid}")
+                ir.async_create_issue(
+                    self.hass,
+                    DOMAIN,
+                    issue_id,
+                    is_fixable=True,
+                    is_persistent=False,
+                    severity=ir.IssueSeverity.WARNING,
+                    translation_key="measured_signature",
+                    translation_placeholders={
+                        **placeholders,
+                        "signature": f"{sid} (~{round(power)} W)" if power else sid,
+                    },
+                    learn_more_url=PANEL_APPLIANCES_PATH,
+                    data={
+                        "entry_id": self.config_entry.entry_id,
+                        "key": key,
+                        "kind": "detach",
+                        "signature_id": sid,
+                    },
+                )
+                continue
             ir.async_create_issue(
                 self.hass,
                 DOMAIN,
@@ -823,11 +860,7 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 is_persistent=False,
                 severity=ir.IssueSeverity.WARNING,
                 translation_key="measured_duplicate",
-                translation_placeholders={
-                    "name": appliance.name if appliance is not None else key,
-                    "sensor": str(record.get("name") or record["entity_id"]),
-                    "url": PANEL_APPLIANCES_PATH,
-                },
+                translation_placeholders=placeholders,
                 learn_more_url=PANEL_APPLIANCES_PATH,
             )
 
@@ -846,8 +879,16 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         days the sensor was missing (it is not found while the sensor
         measures), and the result, measured by a sensor of its own, is no
         longer offered to the Energy dashboard (#140). Returns ``{"key",
-        "name", "entity_id", "merged_into"}``."""
+        "name", "entity_id", "merged_into"}``. Refused (``partly_measured``)
+        when the appliance has sources the sensor does not measure (#195):
+        it would fold the real appliance into the sensor's; its measured
+        signature goes back to review instead (:meth:`async_back_to_review`)."""
         record = self._duplicate(key)
+        if record.get("partial"):
+            raise ReviewError(
+                "partly_measured",
+                f"only the signature {record['signature_id']} of {key} is measured: send it back to review",
+            )
         source = Source(KIND_SUBMETER, record["entity_id"])
         current = self.appliances_by_subentry()
         target_id = next(i for i, a in current.items() if a.key == key)
@@ -1311,7 +1352,10 @@ class EnergyMapperCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         missing (:data:`BLOCKED_DUPLICATE`, #141): it would be counted twice."""
         if appliance.measured:
             return BLOCKED_MEASURED
-        if appliance.key in self.duplicates:
+        record = self.duplicates.get(appliance.key)
+        if record is not None and not record.get("partial"):
+            # only one of its signatures measured (#195): the appliance is
+            # still estimated, that signature is sent back to review
             return BLOCKED_DUPLICATE
         return None
 

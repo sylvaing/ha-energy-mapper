@@ -6,14 +6,18 @@
 
 import { isStateSource, type ApplianceInfo } from "./appliances.ts";
 import { backSignatures } from "./back-to-review.ts";
+import { isPartial } from "./measured.ts";
 import type { StringKey, Translate } from "./i18n.ts";
 import type { EnergyState } from "./takeover.ts";
 import type { TeachState } from "./teaching.ts";
 
 /** One action of a card. An appliance a real sensor measures while a
- * signature tracks it (#141) gets its own: merge with the sensor, delete. */
+ * signature tracks it (#141) gets its own: merge with the sensor, delete;
+ * or, when only one of its signatures is measured (#195), send that one
+ * back to review. */
 export type CardAction =
   | { id: "merge_measured"; sensor: string }
+  | { id: "detach_measured"; sensor: string; signature: string }
   | { id: "delete_duplicate"; sensor: string }
   | { id: "add" }
   | { id: "replace"; device: string }
@@ -64,10 +68,23 @@ export function teachSensors<T extends { id: string }>(appliance: Sources, choic
  * Back to review for a recognised signature (#128), Settings (rename,
  * change its sources, delete). An appliance a real sensor measures (#141)
  * is offered Merge and Delete first, and nothing that would estimate it
- * again: neither Add nor Replace (counted twice), nor a plug to teach it. */
-export function cardActions(appliance: ApplianceInfo | undefined, energy: EnergyState, teach: TeachState): CardAction[] {
+ * again: neither Add nor Replace (counted twice), nor a plug to teach it.
+ * When only one of its signatures is measured (#195) it is offered to send
+ * that signature back to review first, and its ordinary actions. */
+export function cardActions(
+  appliance: ApplianceInfo | undefined,
+  energy: EnergyState,
+  teach: TeachState,
+  signatureName: (id: string) => string = (id) => id,
+): CardAction[] {
   const out: CardAction[] = [];
-  const by = appliance?.measured_by ?? null;
+  const measured = appliance?.measured_by ?? null;
+  // only one of its signatures is measured (#195): that one goes back to
+  // review, the appliance keeps everything else (the Energy dashboard too)
+  if (measured && isPartial(measured)) {
+    out.push({ id: "detach_measured", sensor: measured.name, signature: signatureName(measured.signature_id) });
+  }
+  const by = isPartial(measured) ? null : measured;
   if (by) out.push({ id: "merge_measured", sensor: by.name }, { id: "delete_duplicate", sensor: by.name });
   if (by && (energy.kind === "suggested" || energy.kind === "available")) {
     // never offered for a duplicate, whatever the tracking listing says
@@ -90,6 +107,7 @@ export function cardActions(appliance: ApplianceInfo | undefined, energy: Energy
 
 const LABEL: Record<CardActionId, StringKey> = {
   merge_measured: "measured_merge",
+  detach_measured: "measured_detach",
   delete_duplicate: "measured_delete",
   add: "add_action",
   replace: "takeover_action",
@@ -104,6 +122,7 @@ const LABEL: Record<CardActionId, StringKey> = {
 
 const HELP: Record<CardActionId, StringKey> = {
   merge_measured: "help_merge_measured",
+  detach_measured: "help_detach_measured",
   delete_duplicate: "help_delete_duplicate",
   add: "help_add",
   replace: "help_replace",
@@ -120,6 +139,7 @@ const HELP: Record<CardActionId, StringKey> = {
 export function actionLabel(action: CardAction, t: Translate): string {
   if (action.id === "replace" || action.id === "undo") return t(LABEL[action.id], { device: action.device });
   if (action.id === "merge_measured" || action.id === "delete_duplicate") return t(LABEL[action.id], { sensor: action.sensor });
+  if (action.id === "detach_measured") return t(LABEL[action.id], { sensor: action.sensor, signature: action.signature });
   return t(LABEL[action.id]);
 }
 
@@ -127,5 +147,6 @@ export function actionLabel(action: CardAction, t: Translate): string {
 export function actionHelp(action: CardAction, t: Translate): string {
   if (action.id === "replace" || action.id === "undo") return t(HELP[action.id], { device: action.device });
   if (action.id === "merge_measured" || action.id === "delete_duplicate") return t(HELP[action.id], { sensor: action.sensor });
+  if (action.id === "detach_measured") return t(HELP[action.id], { sensor: action.sensor, signature: action.signature });
   return t(HELP[action.id]);
 }

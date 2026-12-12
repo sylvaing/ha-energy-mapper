@@ -326,6 +326,21 @@
       "title": "Energy Mapper : {name} est mesuré par {sensor}",
       "description": "L'appareil {name} a été trouvé dans la courbe de la maison pendant que {sensor} ne mesurait pas. Maintenant que {sensor} le mesure, les deux comptent le même appareil : {name} est tenu hors du tableau Énergie pour ne pas être compté deux fois. Ouvrez l'[onglet Appareils]({url}) du panneau Energy Mapper pour fusionner {name} avec {sensor} (un seul appareil, son historique conservé) ou le supprimer. Cet avis disparaît une fois que c'est fait."
     },
+    "measured_signature": {
+      "title": "Energy Mapper : la signature {signature} de {name} est mesurée par {sensor}",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Remettre en examen la signature {signature} de {name}",
+            "description": "L'appareil {name} a plusieurs sources. L'une d'elles, la signature {signature}, a été trouvée dans la courbe de la maison pendant que {sensor} ne mesurait pas, et {sensor} la mesure maintenant : c'est surtout l'appareil de {sensor}, fusionné par erreur dans {name}. {name} lui-même n'est pas mesuré : il reste dans le tableau de bord Énergie. Validez pour remettre {signature} en examen : {name} garde son nom, ses autres sources et son historique d'énergie (ses jours conservés sont recomptés sans cette signature), et vous pourrez ensuite ignorer la signature dans À examiner. La même chose est proposée sur la carte de {name} dans l'[onglet Appareils]({url}) du panneau Energy Mapper. Cet avis disparaît une fois que c'est fait."
+          }
+        },
+        "abort": {
+          "not_loaded": "Energy Mapper n'est pas configuré.",
+          "nothing_to_detach": "Cette signature n'est plus une source de l'appareil."
+        }
+      }
+    },
     "takeover_removed": {
       "title": "Energy Mapper : remettre {device} dans le tableau de bord Énergie ?",
       "fix_flow": {

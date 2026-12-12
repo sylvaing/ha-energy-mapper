@@ -3763,7 +3763,7 @@ administrator. Except `status`, `day_stats`, `appliances`, `tracking`, `take_ove
 | `energy_mapper/validate` | `signature_id`, `name`, `entity_id`?, `on_states`? (at most 20) | Creates the appliance (§ 8.3, § 8.4): `{"appliance": {"key", "name", "sources"}}`; admin only |
 | `energy_mapper/merge_signature` | `signature_id`, `appliance` (its key) | Adds the signature as a source of that appliance (§ 8.4): `{"appliance": {"key", "name", "sources"}}`; admin only |
 | `energy_mapper/wait`, `energy_mapper/ignore`, `energy_mapper/restore` | `signature_id` | `POST /api/review`: `{"signature"}`; admin only |
-| `energy_mapper/merge_measured` | `appliance` (its key) | An appliance a real sensor measures while a signature tracks it (§ 8.12, `measured_by` in `energy_mapper/appliances`): one appliance of the two. `{"key", "name", "entity_id", "merged_into"}`; `not_found` when it is not such a duplicate; admin only. Integration 0.32.0+ |
+| `energy_mapper/merge_measured` | `appliance` (its key) | An appliance a real sensor measures while a signature tracks it (§ 8.12, `measured_by` in `energy_mapper/appliances`): one appliance of the two. `{"key", "name", "entity_id", "merged_into"}`; `not_found` when it is not such a duplicate, `partly_measured` when only one of its signatures is (`measured_by.partial`, integration 0.40.0+, #195: send that one back to review instead); admin only. Integration 0.32.0+ |
 | `energy_mapper/delete_duplicate` | `appliance` (its key) | The same appliance: its signature is ignored and leaves it, the appliance is removed when it has nothing else. `{"key", "name", "signature_id", "removed"}`; admin only. Integration 0.32.0+ |
 | `energy_mapper/back_to_review` | `appliance` (its key), `signature_id`? (needed when it has several signatures) | Un-names that signature and proposes it again (§ 8.3, *Back to review*): `{"signature_id", "key", "name", "removed"}`; `not_found` (no such appliance or signature source); admin only |
 | `energy_mapper/tracking` | – | `{"devices": [{"stat_consumption", "name", "included_in_stat"}], "appliances": [{"key", "statistic_id", "in_dashboard", "taken_over": {"stat_consumption", "name"} \| null, "suggested": [{"stat_consumption", "reason"}], "addable", "added"}]}` (§ 8.5; `addable`/`added` integration 0.21.0+); answered by the integration alone; admin only. Integration 0.8.0+ |
@@ -5457,12 +5457,30 @@ in `counts.measured`. With `unavailable` the ordinary rules apply and the listin
 
 **Integration** (`custom_components/energy_mapper/duplicates.py`, pure, and
 `coordinator.py`). At each synchronisation `duplicates()` maps the appliances to the marks
-of the registry: appliance key → `{signature_id, entity_id, name, state, since, target}` for
-an appliance with such a signature that does not have the sensor itself; `target` is the key
-of the appliance that has the sensor as a sub-meter source, if any. Kept in `.storage`
-(`duplicates`) for the restarts, served as `measured_by` by `energy_mapper/appliances`.
+of the registry: appliance key → `{signature_id, entity_id, name, state, since, target,
+partial}` for an appliance with such a signature that does not have the sensor itself;
+`target` is the key of the appliance that has the sensor as a sub-meter source, if any.
+`partial` (integration 0.40.0+, #195): the appliance also has sources that no such sensor
+measures (another signature, a relay, a sub-meter): only that signature is a duplicate, see
+below. Kept in `.storage` (`duplicates`) for the restarts, served as `measured_by` by
+`energy_mapper/appliances`.
 
-- `dashboard_blocker` returns `duplicate` for these appliances (after `measured`, § 8.5):
+**Only one signature measured** (`partial`, #195). A signature found while a sensor was
+missing can be merged by mistake into another appliance of about the same power (a
+microwave's 1.3 kW signature that was mostly the induction hob, before the hob had its
+clamp). Merging the whole appliance with the sensor would fold the real microwave and its
+history into the hob; deleting it would lose it. So for a `partial` duplicate:
+`dashboard_blocker` does not block (the appliance is still estimated, from its other
+sources), `merge_measured` refuses with `partly_measured`, and the card and the Repairs issue
+offer to send **that signature** back to review (`async_back_to_review(key, signature_id)`,
+§ 8.10: the appliance keeps its name, key, other sources and statistic, whose stored days are
+imported again without the signature); in *To review* it can then be ignored. The duplicate
+record is dropped at once (the signature left the appliance) together with its issue.
+`delete_duplicate` still works on it (the signature is ignored and leaves the appliance) but
+the panel does not offer it. An appliance whose sources are all measured signatures (by one
+sensor or several) is a duplicate as before; the first measured signature is named.
+
+- `dashboard_blocker` returns `duplicate` for these appliances, `partial` ones apart (after `measured`, § 8.5):
   `energy_mapper/tracking` says `blocked: "duplicate"`, no suggestion, not addable, and
   `take_over` / `add_to_dashboard` refuse with that code. Whatever is already in the
   dashboard can still be undone or removed.
@@ -5494,7 +5512,13 @@ signature found again on the measured days, the two merged by hand), and with th
 entry; it follows a rename. Both states (`measured`, `unavailable`) raise it: the appliance
 is a duplicate either way, kept out of the Energy dashboard. Not persistent: rebuilt at
 start from the stored duplicates. A single issue per appliance rather than one for all,
-because each has its own sensor and resolution.
+because each has its own sensor and resolution. For a `partial` duplicate (#195,
+integration 0.40.0+) the same issue id is a **fixable** warning, translation key
+`measured_signature`, placeholders `name`, `sensor`, `url` and `signature` (its id and
+learned power, "short-1200w (~1288 W)"), data `{entry_id, key, kind: "detach",
+signature_id}`: its fix flow (`repairs.DetachSignatureFlow`) confirms, then sends that
+signature back to review, and aborts with `nothing_to_detach` when the signature is no
+longer a source of the appliance.
 
 **Panel** (`frontend/src/measured.ts`, `card-actions.ts`, unit tested). The card of such an
 appliance has a line for every user, "Now measured by <sensor> (since <day>): nothing left
@@ -5503,7 +5527,11 @@ the curve meanwhile", and for administrators *Merge with <sensor>* and *Delete t
 duplicate*, each with a confirmation that says what happens to the name, the history and
 the days without the sensor (`mergeEffect`: attach or join; `deleteEffect`: removed or
 detached). `cardActions` puts them first and offers neither *Add*, *Replace* nor *Learn
-from a plug*; *Back to review* and *Settings* stay.
+from a plug*; *Back to review* and *Settings* stay. A `partial` duplicate (#195) has instead
+"Its signature <signature> is measured by <sensor> (since <day>): it is mostly the appliance
+of <sensor>, merged into this one by mistake" and *Send <signature> back to review*
+(`detach_measured`, first), which opens the confirmation of *Back to review* with that
+signature chosen; its ordinary actions (the Energy dashboard's, *Learn from a plug*) stay.
 
 **Measured** on the reference installation (15 days of raw history replayed as the service
 does, the freezer's plug missing on the first 4 days, measuring 4 whole days, then missing
@@ -5525,7 +5553,9 @@ failure; the coverage written by `_run_day`; a synthetic fridge through the engi
 without its plug for four days, marked on the third day the plug measures),
 `tests_integration/test_duplicates.py` (the listing, the Energy dashboard refusals, admin
 only, restart, merge by attaching and by joining with the history, delete removing and
-detaching, the add-on refusing), `frontend/test/measured.test.ts`.
+detaching, the add-on refusing; one measured signature of two: kept in the Energy dashboard,
+merge refused, the fixable issue sending it back to review, the flow aborting when the
+signature is gone), `frontend/test/measured.test.ts`.
 
 ## 9. Settings and precedence
 

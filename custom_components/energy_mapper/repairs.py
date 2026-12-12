@@ -9,6 +9,11 @@ put back in the Energy dashboard.
 Energy dashboard as a new device was deleted (or merged into another); after
 the user's confirmation its entry, which points to a cleared statistic, is
 removed.
+
+``measured_duplicate_<key>`` with ``partial`` (#195): one signature of an
+appliance that has other sources is measured by a real sensor (it was merged
+into the appliance by mistake); after the user's confirmation that signature
+is sent back to review, the appliance keeps everything else.
 """
 
 from __future__ import annotations
@@ -20,6 +25,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN
+from .coordinator import ReviewError
 from .takeover import TakeoverError
 
 
@@ -49,8 +55,34 @@ class RestoreTakeoverFlow(ConfirmRepairFlow):
         return self.async_create_entry(data={})
 
 
+class DetachSignatureFlow(ConfirmRepairFlow):
+    """Confirm, then send the measured signature of the appliance back to
+    review (#195, ``async_back_to_review``)."""
+
+    def __init__(self, entry_id: str, key: str, signature_id: str) -> None:
+        self._entry_id = entry_id
+        self._key = key
+        self._signature_id = signature_id
+
+    async def async_step_confirm(self, user_input: dict[str, str] | None = None):
+        if user_input is None:
+            return await super().async_step_confirm()
+        entry = self.hass.config_entries.async_get_entry(self._entry_id)
+        if entry is None or entry.domain != DOMAIN or entry.state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="not_loaded")
+        try:
+            await entry.runtime_data.coordinator.async_back_to_review(self._key, self._signature_id)
+        except ReviewError:
+            return self.async_abort(reason="nothing_to_detach")
+        return self.async_create_entry(data={})
+
+
 async def async_create_fix_flow(
     hass: HomeAssistant, issue_id: str, data: dict[str, Any] | None
 ) -> RepairsFlow:
     data = data or {}
+    if data.get("kind") == "detach":
+        return DetachSignatureFlow(
+            str(data.get("entry_id")), str(data.get("key")), str(data.get("signature_id"))
+        )
     return RestoreTakeoverFlow(str(data.get("entry_id")), str(data.get("key")), data.get("kind") == "added")
