@@ -511,7 +511,13 @@ most of the uses of that signature are theirs, *Finish* is not offered
 0.41.0): the curve does not tell them apart, the card says to keep the plug as a sub-meter of
 the appliance (*Stop learning*), and that signature stays in the review for the appliances
 that make it. It is not offered either while the curve has found none of the appliance's uses
-with a signature that others made. *Stop learning* drops what was learned. An appliance
+with a signature that others made. When there is no signature of that power yet, *Finish*
+creates one that waits for its uses
+([#210](https://github.com/sylvaing/ha-energy-mapper/issues/210), add-on 0.60.0): the first
+group of uses of that power that appears later is given to the appliance only when it is
+shown to be its own (uses at the times the plug, or the appliance's operation state, says it
+ran); otherwise it shows up in the review as an unnamed signature, to name yourself if it is
+that appliance. Once the plug is unplugged nothing can show it any more. *Stop learning* drops what was learned. An appliance
 below the step threshold (300 W by default) cannot be learned this way, unless the
 *threshold adapted to the noise of the curve* is on: a **small appliance** the curve can
 still show is then learned, experimentally
@@ -1435,7 +1441,14 @@ n'est pas proposé ([#207](https://github.com/sylvaing/ha-energy-mapper/issues/2
 0.59.0, intégration 0.41.0) : la courbe ne les distingue pas, la carte conseille de garder la
 prise comme sous-compteur de l'appareil (*Arrêter l'apprentissage*), et cette signature reste
 dans la revue pour les appareils qui la produisent. Il ne l'est pas non plus tant que la
-courbe n'a retrouvé aucune utilisation de l'appareil avec une signature faite par d'autres. *Arrêter l'apprentissage* oublie ce qui a été appris. Un
+courbe n'a retrouvé aucune utilisation de l'appareil avec une signature faite par d'autres.
+Quand aucune signature de cette puissance n'existe encore, *Terminer* en crée une qui attend
+ses utilisations ([#210](https://github.com/sylvaing/ha-energy-mapper/issues/210), add-on
+0.60.0) : le premier groupe d'utilisations de cette puissance qui apparaît ensuite n'est
+donné à l'appareil que s'il est montré que ce sont les siennes (des utilisations aux moments
+où la prise, ou l'état de fonctionnement de l'appareil, dit qu'il tournait) ; sinon il
+apparaît dans la revue comme une signature sans nom, à nommer vous-même si c'est bien cet
+appareil. Une fois la prise débranchée, plus rien ne peut le montrer. *Arrêter l'apprentissage* oublie ce qui a été appris. Un
 appareil sous le seuil de marche (300 W par défaut) ne peut pas être appris ainsi, sauf si le
 *seuil adapté au bruit de la courbe* est activé : un **petit appareil** que la courbe montre
 encore est alors appris, à titre expérimental

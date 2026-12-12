@@ -15,7 +15,12 @@ From the stored days, :func:`status` learns the appliance's signature
 (:func:`resolve`) and measures how well the curve-based recognition finds
 the true uses (:func:`nilm_core.groundtruth.evaluate`). :func:`apply` gives
 the signature to link to the appliance, created as an expected signature
-when the registry has none yet.
+when the registry has none yet. That one is **held** (#210): the first
+cluster that forms at its power later may be other appliances', so a cluster
+takes it only when its uses are shown to be the appliance's, with the same
+test, against the runs the stored days know (``nilm_core.registry``: the
+learning days' ground truth stays in the day summaries after the plug is
+gone, and an operation state still followed keeps giving its runs).
 
 **Its own signature** (#207). The registry signature nearest the learned
 power may have been made by other appliances of that power. It is the
@@ -76,7 +81,11 @@ from nilm_core import small as sm
 from nilm_core import taught as tg
 from nilm_core.groundtruth import (
     MULTIPHASE,
+    OWN_MIN_FOUND,  # noqa: F401  (the bars of ``judge``, re-exported)
+    OWN_MIN_OTHERS,  # noqa: F401
+    SHARED,
     STEADY,
+    UNPROVEN,
     GroundTruthConfig,
     Learned,
     Run,
@@ -84,6 +93,7 @@ from nilm_core.groundtruth import (
     evaluate,
     learn,
     merge_evaluations,
+    own_verdict,
     runs_of,
     state_runs,
     truth_intervals,
@@ -115,14 +125,6 @@ STATE_MIN_FOUND = 2
 # what such an appliance learned tells which uses inside its runs are its own
 # (#130) once that many of its runs agree (one run may hold a neighbour's use)
 ENVELOPE_MIN_USES = 2
-# a registry signature near the power of a taught appliance is the
-# appliance's (#207) once the curve found one of its uses with it (the plug
-# says when it ran: a use of that signature at that time is the appliance),
-# and not when that many of its uses are outside the appliance's runs and
-# outnumber those inside (other appliances of the same power made it)
-OWN_MIN_FOUND = 1
-OWN_MIN_OTHERS = 2
-SHARED, UNPROVEN = "shared", "unproven"
 # the states of a small appliance's learning
 LEARNING, READY, UNRELIABLE, UNSEEN = "learning", "ready", "unreliable", "unseen"
 
@@ -343,9 +345,11 @@ def new_signature(
     registry: Mapping | None, learned: Learned, appliance: Mapping, entity_id: str, now: float
 ) -> dict:
     """An expected signature built from the learned one (the registry has
-    none): labelled with the appliance, so it is kept and the first cluster
-    near it takes its id; a multi-phase one has the learned template, so the
-    analysis recognises its cycles at once."""
+    none): labelled with the appliance, so it is kept; a cluster near it
+    takes its id (the first one, unless :func:`apply` holds it, #210); a
+    multi-phase one has the learned template, so the analysis recognises its
+    cycles at once. ``taught`` keeps the teacher: the entity whose runs tell
+    later whether a cluster is the appliance's."""
     sig = expected_signature(registry, learned.kind, learned.band, learned.power_w, appliance["name"], now)
     sig["appliance"] = appliance["key"]
     sig["duration_s"] = round(learned.duration_s)
@@ -429,13 +433,7 @@ def judge(sig: Mapping, key: str, evaluation: Mapping | None, linked: bool = Fal
         return None
     if not (int(sig.get("count") or 0) or sig.get("occurrences")):
         return None  # an expected signature nobody used yet: nothing to take from anyone
-    ev = evaluation or {}
-    correct, wrong = int(ev.get("correct") or 0), int(ev.get("false") or 0)
-    if wrong >= OWN_MIN_OTHERS and wrong > correct:
-        return SHARED
-    if int(ev.get("found") or 0) < OWN_MIN_FOUND:
-        return UNPROVEN
-    return None
+    return own_verdict(evaluation)
 
 
 def owner_of(sig: Mapping | None, key: str) -> str | None:
@@ -668,7 +666,8 @@ def apply(
 ) -> tuple[dict, bool, dict]:
     """The signature to link to a taught appliance: ``(signature, created,
     learned)``. A new expected signature is added to ``registry`` (modified)
-    when it has none. Raises :class:`TeachingError`. ``adaptive``: as
+    when it has none, held until a cluster is shown to be the appliance's
+    (#210; not a multi-phase one, nor with ``force``). Raises :class:`TeachingError`. ``adaptive``: as
     :func:`status`; a small appliance (#80) gets a signature of kind
     ``small`` with its template once its targeted detection passes the bar
     (``force``: whatever the score, for the benchmark). A connected
@@ -711,6 +710,12 @@ def apply(
             _refuse_others(appliance, days, summaries, registry, sig, learned)
         return sig, False, learned.to_dict()
     sig = new_signature(registry, learned, appliance, teacher["entity_id"], now)
+    if learned.kind != MULTIPHASE and not force:
+        # held (#210): the first cluster of that power may be other
+        # appliances'. One takes this signature only once its uses are shown
+        # to be the appliance's, against its runs the stored days know
+        # (``nilm_core.registry``); until then it is unnamed, in the review
+        sig["held"] = {"since": now}
     registry.setdefault("signatures", []).append(sig)
     return sig, True, learned.to_dict()
 

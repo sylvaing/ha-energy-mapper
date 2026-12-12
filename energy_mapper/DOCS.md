@@ -551,7 +551,8 @@ Each report is a JSON document with:
 - `curve`: the stacked breakdown of the house load, one point per minute;
 - `known_loads`: switch-driven appliances with their measured power;
   an operation-state load adds `mode: "run"` and its `runs`, a variable load
-  (add-on 0.26.0+) `mode: "variable"` and its `runs`;
+  (add-on 0.26.0+) `mode: "variable"` and its `runs`; both give when they
+  ran (`intervals`, add-on 0.60.0+);
 - `signatures`, `activations`: the appliances found in the curve that day.
   Their `signature` is a daily cluster id; the API adds `registry_id`, the
   long-lived id of the signature registry. A heater regulating on its own
@@ -668,6 +669,7 @@ Each signature keeps:
 | `phases`, `cycle_kwh` | `multiphase` only: the template, its phases in order (`kind` `heat` or `motor`, `offset_s`, `duration_s`, `power_w`), and the typical energy of one cycle. |
 | `created_at` | When the id was given (unix time). |
 | `expected` | `true` for a signature declared by the user before it is seen ("Kettle, 2000 W"): no use yet; the first cluster of its group within 12 % of its power takes its id and name. |
+| `held` | Add-on 0.60.0+ (#210), with `expected`: the expected signature of an appliance that learned from a plug or from its operation state. No use is matched to it, and a cluster takes its id only when its uses are shown to be the appliance's (against the appliance's runs the stored days know). `{"since", "candidate"?: {"id", "reason": "unproven" \| "shared", "uses", "correct", "false", "found"}}`: the cluster of its power that was looked at and stays an unnamed signature. |
 | `review` | The user's decision in the review of the panel, when there is one (see [Review](#review)). |
 | `measured_by` | Only when a measured sub-meter measures this signature's appliance (add-on 0.40.0+, see [Measured by a sub-meter](#measured-by-a-sub-meter)): `entity_id`, `name`, `state` (`measured` or `unavailable`), `since` (first day of that state), `found_days`, `measured_days`, `power_w` (the sub-meter's power while it runs, `null` when not known) and `energy_ratio`. |
 
@@ -1161,6 +1163,18 @@ from the stored days taught by that sensor:
   sensor as a sub-meter of the appliance: it measures it exactly. Not judged:
   a signature already linked to the appliance, an expected one nobody used
   yet, a multi-phase template.
+- **No signature of that power yet** (add-on 0.60.0+, #210): *Finish* creates
+  an expected signature, **held** (`held` in the registry). The first
+  cluster that forms at that power later is no longer given to the
+  appliance: it takes the signature only when its uses are shown to be the
+  appliance's, with the same test, against the runs the stored days know
+  (the plug's or the state's runs of the learning days, kept in the day
+  summaries; afterwards the runs of an operation state still followed,
+  `known_loads[].intervals` of each day). Otherwise the cluster is an
+  unnamed signature of its own in the review, and `held.candidate` says why
+  (`unproven`, `shared`). Once the plug is removed nothing can show that a
+  new cluster is the appliance's: name it in the review if it is, or keep
+  the plug as a sub-meter.
 - **Evaluation**: the curve-based detections of that signature on the taught
   days (its activations, and for a multi-phase one the candidate cycles within
   the template distance) against the runs. A detection and a run match when

@@ -805,6 +805,35 @@ def evaluate(
     return out
 
 
+# a signature near the power of an appliance whose runs are known is the
+# appliance's (#207) once the curve found one of its uses with it (the plug
+# says when it ran: a use of that signature at that time is the appliance),
+# and not when that many of its uses are outside the appliance's runs and
+# outnumber those inside (other appliances of the same power made it)
+OWN_MIN_FOUND = 1
+OWN_MIN_OTHERS = 2
+SHARED, UNPROVEN = "shared", "unproven"
+
+
+def own_verdict(evaluation: Mapping | None) -> str | None:
+    """Why the uses of a signature, evaluated against the known runs of an
+    appliance (:func:`evaluate`), do not show it is the appliance's (#207,
+    #210); None when they do.
+
+    - ``shared``: at least :data:`OWN_MIN_OTHERS` of them are outside the
+      appliance's runs and they outnumber those inside: mostly other
+      appliances', and the curve does not tell them apart;
+    - ``unproven``: none of the appliance's runs was found with it
+      (:data:`OWN_MIN_FOUND`): nothing shows that it is the appliance's."""
+    ev = evaluation or {}
+    correct, wrong = int(ev.get("correct") or 0), int(ev.get("false") or 0)
+    if wrong >= OWN_MIN_OTHERS and wrong > correct:
+        return SHARED
+    if int(ev.get("found") or 0) < OWN_MIN_FOUND:
+        return UNPROVEN
+    return None
+
+
 def merge_evaluations(parts: Iterable[Mapping]) -> dict:
     """The evaluation of several periods (days) from their own. ``others``
     (#207) is there when a part has it."""
