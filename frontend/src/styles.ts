@@ -1560,6 +1560,14 @@ export const panelStyles = css`
     display: inline-flex;
     gap: 4px;
   }
+  /* the candidate of a held signature (#212): a caution, not an offer */
+  .rq-held {
+    border-color: rgba(var(--rgb-warning-color, 255, 166, 0), 0.5);
+    background: rgba(var(--rgb-warning-color, 255, 166, 0), 0.08);
+  }
+  .rq-held > svg {
+    fill: var(--warning-color, #ffa600);
+  }
   .rq-form {
     display: flex;
     flex-direction: column;
@@ -1855,6 +1863,12 @@ export const panelStyles = css`
   }
   .teach-title {
     color: var(--primary-text-color);
+  }
+  /* Finish allowed, but its signature can never be confirmed (#212) */
+  .teach-caution {
+    margin: 2px 0;
+    padding-left: 8px;
+    border-left: 3px solid var(--warning-color, #ffa600);
   }
   .takeover-buttons {
     display: flex;

@@ -4020,7 +4020,7 @@ JSON in and out; request bodies are limited to 64 KB (413 above).
 | `PUT /api/settings` | Replaces the settings: `200 {"settings": <as stored>}`; `400 {"error": "invalid_settings" \| "invalid_json", "message"}` |
 | `GET /api/appliances` | `200 {"appliances": [...], "estimate_marks": [...]}`: the user's appliances (§ 8.2) and estimate marks (§ 8.5, #175) |
 | `PUT /api/appliances` | Replaces them: `{"appliances", "estimate_marks"?}` (absent: none) → `200 {"appliances": <as stored>, "estimate_marks": [...]}`; `400 {"error": "invalid_appliances" \| "invalid_json", "message"}` |
-| `GET /api/review` | `200 {"criteria": {min_uses, min_days, wait_days, wait_factor}, "now", "counts": {proposed, waiting, ignored, validated, measured (0.40.0+, § 8.12)}, "signatures": [...], "suggest": {computed_at, days, candidates, attribute_candidates, min_score, unrecorded_domains, unrecorded_entities}}`: the registry signatures `proposed` (most weighted energy first), `waiting` and `ignored`, each with its `review_state` (§ 8.3), when some entity matches, its `suggestions` (§ 8.4), and for a `var-` signature that is probably another level of a variable appliance already named (0.52.0+, § 4.17) `part_of: {key, name, via: "variable", range_w}`, or a long steady one that is probably a whole run of it (0.54.0+) `part_of: {key, name, via: "run", range_w}` |
+| `GET /api/review` | `200 {"criteria": {min_uses, min_days, wait_days, wait_factor}, "now", "counts": {proposed, waiting, ignored, validated, measured (0.40.0+, § 8.12)}, "signatures": [...], "suggest": {computed_at, days, candidates, attribute_candidates, min_score, unrecorded_domains, unrecorded_entities}}`: the registry signatures `proposed` (most weighted energy first), `waiting` and `ignored`, each with its `review_state` (§ 8.3), when some entity matches, its `suggestions` (§ 8.4), and for a `var-` signature that is probably another level of a variable appliance already named (0.52.0+, § 4.17) `part_of: {key, name, via: "variable", range_w}`, or a long steady one that is probably a whole run of it (0.54.0+) `part_of: {key, name, via: "run", range_w}`; on the candidate of a held expected signature (0.61.0+, #212, § 8.6) `held_by: {key, name, reason: unproven\|shared, uses, correct, false, found}` |
 | `POST /api/review` | `{"id", "action": "validate" \| "wait" \| "ignore" \| "restore" \| "reopen" (0.29.0+, back to review, § 8.3), "appliance"?}`: `200 {"signature"}` with its `review_state`; `404 not_found`; `400 invalid_review` (`validate` needs `appliance`) |
 | `POST /api/signatures` | `{"kind", "band", "power_w", "label"}`: the signature of an appliance not seen yet: `200 {"signature", "created"}` (an existing unnamed signature at that power is returned, `created: false`); `409 {"error": "conflict", "message", "id"}` when that signature belongs to another appliance; `400 invalid_signature` |
 | `GET /api/teaching` | `200 {"teachers": [...]}`: per appliance with a teacher, `{key, name, entity_id, since, days, first_day, last_day, uses, energy_kwh, learned, signature: {id, kind, band, power_w, label, in_registry, linked}, conflict: {id, appliance} \| null, evaluation, per_day}` (§ 8.6) A small appliance (add-on 0.22.0+, § 8.6) adds `small`: `{state: learning / ready / unreliable / unseen, template, observed, seen, evaluated_days, evaluation, bar: {min_uses, recall, precision}}`, and its `evaluation` (also `covered`, `inside_kwh`, `outside_kwh`, `inside_ratio`, `outside_ratio`) is that of the rehearsals. |
@@ -4670,6 +4670,21 @@ longer hold the key, and for an ignored signature. The integration relays `part_
 integration 0.39.0+, add-on 0.54.0+; `partOfKeys`) opens the same way, with its own words:
 "Probably a whole run of Heat pump. Heat pump was seen from 600 W to 2.4 kW so far; this one
 draws about 800 W for 1 h 40 at a time, as long as one of its runs."
+
+**The candidate of a held signature** (#212, integration 0.42.0+, add-on 0.61.0+; `heldBy`,
+`heldText` in `review.ts`). A signature the add-on marked `held_by` (§ 8.6 *A held expected
+signature*: the cluster of the power a taught appliance learned, not shown to be its own)
+shows a box in the warning colours above the form: "At the power Tumble dryer learned, but
+not shown to be that appliance", and why: `shared`, "8 of its uses were outside the measured
+runs of Tumble dryer, 2 inside: mostly other appliances of the same power, which the
+whole-house curve does not tell apart"; `unproven`, "None of its uses happened while the runs
+of Tumble dryer were measured (its plug while it learned, or its state)" (no use in the
+periods its runs are known, the usual case once the plug is gone) or "3 of its uses happened
+while the runs of Tumble dryer were measured, none of them during a run". It is **not an
+offer**: the form starts blank (those uses are more likely other appliances'); when the
+appliance is in the listing's `appliances` the box ends "If it is Tumble dryer anyway, merge
+it" and offers *Merge*. Nothing for an ignored signature. The integration relays `held_by` as
+it is.
 `energy_mapper/validate` accepts `on_states`, sent when the entity is one of the edge state
 suggestions and its on states are not just `on`. Any linked entity becomes a **switched load**
 (§ 4.3): the engine handles any state values once the on states are known (and still tries the
@@ -4993,9 +5008,24 @@ later are its own (#205: the curve does not tell two appliances of one power apa
 cluster with one use of the appliance and one foreign use, or as many of each, is bound
 (the bars of #207); days stored before 0.60.0 have no `known_loads[].intervals` (an
 operation state says nothing on them); once the learning days have left the summaries a held
-signature can only be bound through an operation state; the panel does not show yet that an
-unnamed signature is the candidate of a held one (`held.candidate` is in `GET
-/api/registry`).
+signature can only be bound through an operation state.
+
+**In the panel** (#212, add-on 0.61.0, integration 0.42.0). `GET /api/review` marks a
+listed signature (proposed or waiting) that is the `held.candidate` of a held signature with
+`held_by: {key, name, reason, uses, correct, false, found}` (`review.mark_held`: the
+appliance of the held signature, its name from the declared appliances, else the label; the
+night's verdict). The review card says so (§ 8.4 *The candidate of a held signature*). On the
+learning card, a **caution** (`teachState(...).caution = "unbindable"`, `teach_unbindable`,
+and `teach_finish_unbindable` in the *Finish* confirmation) when *Finish* would create a held
+signature nothing can ever bind: learned from a plug (not an operation state, whose runs stay
+known and whose *Finish* already needs its uses found, #142), not small nor multi-phase, no
+registry signature near its power (`signature.in_registry` false) and none of its uses found
+by the curve (`evaluation.found` 0). The learning days are then the only ones that can prove
+a cluster, and they hold no use of it. It advises learning a few more days, or keeping the
+plug as a sub-meter (*Stop learning*). A caution, not a blocker like `unproven` (§ above):
+`unproven` blocks because linking would take a signature other appliances made; here *Finish*
+takes nothing from anyone (no use is matched to a held signature) and leaves the user free to
+name the cluster in the review, where it now says what it is.
 
 **Finishing** (`POST /api/teaching`, `teaching.apply`; `energy_mapper/stop_teaching` with
 `use`). The add-on returns the registry signature, or creates an **expected signature** from

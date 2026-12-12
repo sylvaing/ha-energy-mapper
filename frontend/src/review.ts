@@ -3,11 +3,14 @@
 import type {
   ApplianceRef,
   EntitySuggestion,
+  HeldBy,
   PartOf,
   ReviewListing,
   ReviewSignature,
   SignatureExample,
 } from "./types.ts";
+import { formatNumber, type LocaleInfo } from "./format.ts";
+import type { Translate } from "./i18n.ts";
 
 export interface ReviewGroups {
   proposed: ReviewSignature[];
@@ -251,6 +254,23 @@ export function partOfKeys(part: Pick<PartOf, "via">): {
   return part.via === "run"
     ? { title: "review_part_of_run", range: "review_part_of_run_range" }
     : { title: "review_part_of", range: "review_part_of_range" };
+}
+
+/** The held expected signature a signature to review is the candidate of
+ * (#212): the add-on's ``held_by``, while the signature waits for a
+ * decision. Not an offer: the cluster was not shown to be the appliance's. */
+export function heldBy(sig: Pick<ReviewSignature, "held_by"> & Partial<Pick<ReviewSignature, "review_state">>): HeldBy | undefined {
+  const h = sig.held_by;
+  if (!h?.key || sig.review_state === "ignored") return undefined;
+  return h.reason === "shared" || h.reason === "unproven" ? h : undefined;
+}
+
+/** Why the candidate of a held signature was not given to its appliance
+ * (#212), in words. */
+export function heldText(h: HeldBy, t: Translate, info: LocaleInfo): string {
+  const n = (v: number) => formatNumber(Number.isFinite(v) ? v : 0, info);
+  if (h.reason === "shared") return t("review_held_shared", { name: h.name, outside: n(h.false), inside: n(h.correct) });
+  return h.uses > 0 ? t("review_held_unproven_seen", { name: h.name, uses: n(h.uses) }) : t("review_held_unproven", { name: h.name });
 }
 
 /** The form a signature opens with: a merge into the appliance it is

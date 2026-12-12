@@ -39,6 +39,16 @@ median) at a power such an appliance was seen at is probably a whole run
 of it the pairing made one use of (a heat pump's hot-water run, #190): it
 is offered the same way, with ``"via": "run"``.
 
+A signature to review that is the candidate of a **held** expected
+signature (#210, ``held.candidate`` in the registry: the cluster of the
+power a taught appliance learned, not shown to be its own) says so
+(#212, :func:`mark_held`): ``held_by``, ``{"key", "name", "reason",
+"uses", "correct", "false", "found"}``, the appliance and why the cluster
+was not given to it (``unproven``: none of its runs was found among the
+cluster's uses; ``shared``: ``false`` of them were outside its runs,
+``correct`` inside). It is not offered to the appliance: more likely other
+appliances' uses; the user can still merge it.
+
 The decision is stored in the registry signature as ``review``:
 ``{"state": "waiting", "at", "count", "until_count", "until"}``,
 ``{"state": "ignored", "at"}``, ``{"state": "validated", "at",
@@ -54,7 +64,7 @@ import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
-from nilm_core.registry import VariableRanges, variable_offer, variable_ranges
+from nilm_core.registry import VariableRanges, is_held, variable_offer, variable_ranges
 
 DAY_S = 86400.0
 ACTIONS = ("validate", "wait", "ignore", "restore", "reopen")
@@ -249,4 +259,33 @@ def offer_parts(listing: dict, registry: Mapping | None, appliances: Iterable[Ma
                 "via": via,
                 "range_w": offer["range_w"],
             }
+    return listing
+
+
+# what ``held_by`` copies of ``held.candidate`` (#212)
+HELD_FIELDS = ("reason", "uses", "correct", "false", "found")
+
+
+def mark_held(listing: dict, registry: Mapping | None, appliances: Iterable[Mapping]) -> dict:
+    """``held_by`` on the listed signatures (proposed or waiting) that are
+    the candidate of a held expected signature (#210, #212): ``{"key",
+    "name", "reason", "uses", "correct", "false", "found"}``, the appliance
+    the held signature belongs to (its name from the declared
+    ``appliances``, else the signature's label) and the verdict of the
+    night (``held.candidate``). Modifies and returns ``listing``."""
+    names = {a["key"]: a["name"] for a in appliances or ()}
+    held: dict[str, dict] = {}
+    for s in (registry or {}).get("signatures") or []:
+        cand = s["held"].get("candidate") if is_held(s) else None
+        key = s.get("appliance")
+        if not isinstance(cand, Mapping) or not cand.get("id") or not key:
+            continue
+        held[cand["id"]] = {
+            "key": key,
+            "name": names.get(key) or s.get("label") or key,
+            **{f: cand.get(f) for f in HELD_FIELDS},
+        }
+    for sig in listing.get("signatures") or []:
+        if sig.get("review_state") in OFFERED and sig.get("id") in held:
+            sig["held_by"] = held[sig["id"]]
     return listing

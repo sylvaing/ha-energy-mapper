@@ -312,3 +312,35 @@ test("a signature that is other appliances' is not offered (#207)", () => {
   assert.ok(fr("teach_shared", { power: "680 W" }).includes("sous-compteur"));
   assert.ok(fr("teach_unproven", { power: "680 W" }).includes("Terminer"));
 });
+
+test("Finish with a signature nothing can confirm is cautioned (#212)", () => {
+  // a plug, no registry signature of its power, none of its uses found
+  const lone = status({
+    signature: { id: "medium-2400w", in_registry: false, linked: false },
+    evaluation: { uses: 5, found: 0, detections: 0, correct: 0, precision: null, recall: 0, f1: null, energy_ratio: null },
+  });
+  const state = teachState(listing([lone]), OVEN) as Extract<ReturnType<typeof teachState>, { kind: "learning" }>;
+  // a caution, not a blocker: Finish stays offered
+  assert.equal(state.blocker, null);
+  assert.equal(state.caution, "unbindable");
+  const lines = teachingLines(state, t, info, (k) => k);
+  assert.equal(lines.at(-1), t("teach_unbindable", { power: "2.4 kW" }));
+  assert.ok(lines.at(-1)!.includes("sub-meter"));
+  // one of its uses found: a cluster holding it can be shown to be the appliance's
+  const found = status({ signature: lone.signature, evaluation: { ...lone.evaluation!, found: 1, correct: 1, detections: 1 } });
+  assert.equal((teachState(listing([found]), OVEN) as { caution: string | null }).caution, null);
+  // a registry signature of its power: #207's blockers decide, no caution
+  const known = status({ evaluation: lone.evaluation });
+  assert.equal((teachState(listing([known]), OVEN) as { caution: string | null }).caution, null);
+  // an operation state keeps giving its runs; a multi-phase one is recognised by its template
+  const state2 = teachState(listing([{ ...lone, mode: "state" }]), OVEN) as { blocker: string | null; caution: string | null };
+  assert.equal(state2.caution, null);
+  const cycle = status({ ...lone, learned: { ...lone.learned!, kind: "multiphase" } });
+  assert.equal((teachState(listing([cycle]), OVEN) as { caution: string | null }).caution, null);
+  // nothing learned: the blocker, no caution
+  assert.equal((teachState(listing([status({ ...lone, learned: null })]), OVEN) as { caution: string | null }).caution, null);
+  const fr = translator("fr");
+  assert.ok(fr("teach_unbindable", { power: "2,4 kW" }).includes("sous-compteur"));
+  assert.ok(fr("teach_finish_unbindable", { name: "Four", sensor: "Prise" }).includes("sous-compteur"));
+  assert.ok(t("teach_finish_unbindable", { name: "Oven", sensor: "Plug" }).includes("sub-meter"));
+});

@@ -669,7 +669,7 @@ Each signature keeps:
 | `phases`, `cycle_kwh` | `multiphase` only: the template, its phases in order (`kind` `heat` or `motor`, `offset_s`, `duration_s`, `power_w`), and the typical energy of one cycle. |
 | `created_at` | When the id was given (unix time). |
 | `expected` | `true` for a signature declared by the user before it is seen ("Kettle, 2000 W"): no use yet; the first cluster of its group within 12 % of its power takes its id and name. |
-| `held` | Add-on 0.60.0+ (#210), with `expected`: the expected signature of an appliance that learned from a plug or from its operation state. No use is matched to it, and a cluster takes its id only when its uses are shown to be the appliance's (against the appliance's runs the stored days know). `{"since", "candidate"?: {"id", "reason": "unproven" \| "shared", "uses", "correct", "false", "found"}}`: the cluster of its power that was looked at and stays an unnamed signature. |
+| `held` | Add-on 0.60.0+ (#210), with `expected`: the expected signature of an appliance that learned from a plug or from its operation state. No use is matched to it, and a cluster takes its id only when its uses are shown to be the appliance's (against the appliance's runs the stored days know). `{"since", "candidate"?: {"id", "reason": "unproven" \| "shared", "uses", "correct", "false", "found"}}`: the cluster of its power that was looked at and stays an unnamed signature; `GET /api/review` marks it `held_by` (add-on 0.61.0+, #212). |
 | `review` | The user's decision in the review of the panel, when there is one (see [Review](#review)). |
 | `measured_by` | Only when a measured sub-meter measures this signature's appliance (add-on 0.40.0+, see [Measured by a sub-meter](#measured-by-a-sub-meter)): `entity_id`, `name`, `state` (`measured` or `unavailable`), `since` (first day of that state), `found_days`, `measured_days`, `power_w` (the sub-meter's power while it runs, `null` when not known) and `energy_ratio`. |
 
@@ -1174,7 +1174,12 @@ from the stored days taught by that sensor:
   unnamed signature of its own in the review, and `held.candidate` says why
   (`unproven`, `shared`). Once the plug is removed nothing can show that a
   new cluster is the appliance's: name it in the review if it is, or keep
-  the plug as a sub-meter.
+  the plug as a sub-meter. Since add-on 0.61.0 (#212) `GET /api/review`
+  marks that cluster `held_by` (`{"key", "name", "reason", "uses",
+  "correct", "false", "found"}`) and the panel's review card says why it
+  was not given to the appliance; the learning card warns before *Finish*
+  when the curve found none of the appliance's uses and no signature of
+  its power exists (nothing could ever bind it once the plug is gone).
 - **Evaluation**: the curve-based detections of that signature on the taught
   days (its activations, and for a multi-phase one the candidate cycles within
   the template distance) against the runs. A detection and a run match when
