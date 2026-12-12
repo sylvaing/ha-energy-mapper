@@ -1296,6 +1296,45 @@ the stored day summaries.
   cold one: the cold signature with the same steps), to the `cold` items and
   to the signature parts of the peaks. The API applies it when serving a report, so the ids are
   always the current ones.
+- **A use is not held to what a measured device's runs look like** (#205: tried, not kept).
+  The signature of a measured device (the self-test's, § 8.7; a teacher's, § 8.6) is the
+  registry signature of its group within 12 % of its power (`teaching.resolve`), and every
+  activation of that group and power is a use of it. On the reference installation
+  (15 days) two plugs of 676 W resolve to a cluster of short uses centred on 700–724 W,
+  which the other appliances of the house made (the plugs are subtracted from the real
+  analysis): hidden, one plug has 4 right detections of 23 by that signature (17 %; 19 and
+  22 % with other usual flag sets), the other none of 18. What was looked at, on the
+  detections of every usual flag set of `tools/benchmark.py`, to keep a use only when it
+  looks like the device's runs:
+  - **The truth is a handful of runs.** One plug ran once (258 s; the curve does not show
+    that run at all), the other five times (116 s to 28 min), found by four activations on
+    two days: 41 s, 164 s, 114 s and 497 s, read at 681 to 700 W. Any rule is set on
+    those four.
+  - **Duration.** The wrong detections last 12 to 227 s, the right ones 41 to 497 s: a
+    range from the device's runs (a third of the shortest to three times the longest)
+    keeps 13 wrong of 19; from half the shortest it loses a right detection (a fragment of
+    a longer run) for 8 wrong.
+  - **Power, as the meter of the device knows it** (its runs are within 1 % of 676 W).
+    Within 4 % the four right detections stay with 6 wrong of 19 (40 %), within 5 %
+    7 wrong; within 3 % a right one goes. With the duration range, 4 right and 4 wrong at
+    best, 4 and 6 with `--variable --pulses`. What stays is 44 to 227 s at 677 to 709 W:
+    nothing stored tells it from the plug (it may be the same appliance on another
+    socket). And the rule is not general: the pump (936 W on its meter) is read from the
+    curve at 849 to 1047 W in the solar hours, so within 5 % it keeps 7 of its 13 right
+    detections; a window per signature learned from its right detections would be learned
+    here from two days.
+  - **A signature of its own at the device's power**, uses going to the nearer of the two:
+    3 right (2 with the first configuration, 1 with `--pulses`) and 5 or 6 wrong; and the
+    clustering merges two centres 6 % apart on the next night (`MERGE_FACTOR`).
+  - **Time of day**: the right detections are between 14:00 and 18:00 on two days; 5 to 8
+    of the wrong ones are in the afternoon too.
+  - **Reactive step**: only the long small uses carry one (§ 4.15). Read on the steps of
+    the ordinary uses in a trial, it is measured for 6 of the 23 detections: −22 var for
+    the right one, −71 to +32 var for the five wrong ones.
+  - Not kept: no rule holds on more than these four detections, and each one that helps
+    the plugs costs the pump or a right detection. What would tell such uses apart is not
+    in the stored activations (the shape of the step, a reactive step for every use), and
+    a truth with more runs of a short appliance is needed to judge it.
 - **Switched loads memory**: power (weighted median, weight × confirmed transitions) and
   polarity (weighted vote) from the days with confirmed transitions; a day without transitions
   keeps the last values, and the add-on uses the learned power as the fallback of such a day.
