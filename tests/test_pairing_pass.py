@@ -1,6 +1,6 @@
 """The steps of a pair the curve does not support are paired again (#189),
-and the cycles read the absence of a use on the points the step detector
-read.
+the cycles read the absence of a use on the points the step detector read,
+and the live feed does not pair across a minute where the load is off.
 
 Synthetic data only."""
 
@@ -8,16 +8,21 @@ from __future__ import annotations
 
 import pathlib
 import sys
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "energy_mapper" / "app"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+from live_service import last_base_w  # noqa: E402
+from nilm_core import AnalysisConfig  # noqa: E402
 from nilm_core.activations import Activation, LoadLevel, pair_steps, paired_uses  # noqa: E402
 from nilm_core.cycles import CycleConfig, _Load  # noqa: E402
-from nilm_core.steps import Step  # noqa: E402
-from synth import DAY0, HOUR  # noqa: E402
+from nilm_core.live import LivePairer, replay  # noqa: E402
+from nilm_core.steps import CONFIRMED, LiveStep, Step  # noqa: E402
+from storage import ReportStore  # noqa: E402
+from synth import DAY0, HOUR, House, Shaped, Steady  # noqa: E402
 
 MIN = 60.0
 T = DAY0 + 10 * HOUR
@@ -146,6 +151,83 @@ class CycleAbsenceTests(unittest.TestCase):
                 Activation(T + 6 * MIN, T + 19 * MIN, 800.0)
             )
         )
+
+
+def live(step_id, ts, delta):
+    return LiveStep(id=step_id, ts=ts, delta=delta, before=BASE, after=BASE + delta, state=CONFIRMED)
+
+
+class LivePairingTests(unittest.TestCase):
+    def test_the_pairer_leaves_an_event_the_curve_shows_off(self):
+        asked = []
+
+        def absent(start, end, power):
+            asked.append((start, end, round(power)))
+            return start < T  # the load switched on before T is gone
+
+        p = LivePairer()
+        p.absent = absent
+        p.feed(live(1, T - 40 * MIN, 737.0))
+        p.feed(live(2, T + 40.0, 789.0))
+        closed = p.feed(live(3, T + 4 * MIN, -753.0))[0]
+        self.assertEqual((closed.t_on, closed.t_off), (T + 40.0, T + 4 * MIN))
+        self.assertIn((T - 40 * MIN, T + 4 * MIN, 745), asked)
+        # without the test, the closest size wins
+        p = LivePairer()
+        p.feed(live(1, T - 40 * MIN, 737.0))
+        p.feed(live(2, T + 40.0, 789.0))
+        self.assertEqual(p.feed(live(3, T + 4 * MIN, -753.0))[0].t_on, T - 40 * MIN)
+
+    def test_an_off_step_no_event_can_take_is_a_line_of_its_own(self):
+        p = LivePairer()
+        p.absent = lambda *_: True
+        on = p.feed(live(1, T, 770.0))[0]
+        off = p.feed(live(2, T + HOUR, -760.0))[0]
+        self.assertTrue(on.running)
+        self.assertLess(off.delta_w, 0)
+
+    def house(self):
+        return House(
+            base_w=BASE,
+            noise_w=8.0,
+            loads=[
+                Shaped(T - 45 * MIN, [(0, 745), (5 * MIN, 745), (25 * MIN, 0)]),
+                Shaped(T + 40.0, [(0, 790), (200.0, 750)]),
+                Steady(T + 5 * MIN, T + 17 * MIN, 2000),
+                Steady(T + 18 * MIN, T + 115 * MIN, 1100),
+                Shaped(T + 40 * MIN, [(0, 0), (17 * MIN, 770), (21 * MIN, 770)]),
+            ],
+        )
+
+    def uses(self, result):
+        return [
+            (round((e.t_on - T) / MIN), round((e.t_off - T) / MIN))
+            for e in result.events
+            if e.state == CONFIRMED and e.delta_w > 0 and not e.running and 600 <= e.power_w <= 900
+        ]
+
+    def test_a_day_through_the_live_pipeline(self):
+        hist = self.house().histories(DAY0, DAY0 + 24 * HOUR)
+        cfg = AnalysisConfig(grid_entity="sensor.grid_power")
+        # without a base the feed pairs as before: the step of 753 W closes
+        # the load that faded out half an hour earlier
+        before = self.uses(replay(hist, cfg))
+        self.assertNotIn((1, 4), before)
+        self.assertEqual(self.uses(replay(hist, cfg, base_w=BASE)), [(1, 4)])
+        # a base far too high for the day is brought down by the minutes seen
+        self.assertEqual(self.uses(replay(hist, cfg, base_w=5000.0)), [(1, 4)])
+
+
+class LastBaseTests(unittest.TestCase):
+    def test_the_base_of_the_last_analysed_day(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ReportStore(pathlib.Path(tmp))
+            self.assertIsNone(last_base_w(store))
+            store.save("2026-01-01", {"energy_kwh": {"base_w": 210}})
+            store.save("2026-01-02", {"energy_kwh": {"base_w": 185}})
+            self.assertEqual(last_base_w(store), 185.0)
+            store.save("2026-01-03", {"energy_kwh": {}})
+            self.assertIsNone(last_base_w(store))
 
 
 if __name__ == "__main__":
