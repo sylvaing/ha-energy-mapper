@@ -132,7 +132,9 @@ one cycling use too, from its fourth regular burst.
   add-on 0.56.0 a pair whose two steps are far apart in size must also show once the surer
   uses running with it are taken out of the curve; since add-on 0.57.0 a switch-on
   freed from a dropped pair no longer takes a switch-off later than the one it was dropped
-  with). A
+  with). Since add-on 0.58.0 a candidate whose "heating" is smaller loads adding up to the
+  programme's heating power over a busy hour (the steps found uses of 1.6 kW under a phase
+  of 2.2 kW) is no longer counted as a cycle of that programme. A
   heating mixed with
   another load, and a heat-pump dryer (no heating phase: follow its state instead) are not
   recognised, and one appliance can give several such signatures (one per programme)
@@ -1001,7 +1003,10 @@ quatrième rafale régulière.
   tailles éloignées doit aussi se voir une fois retranchées de la courbe les utilisations
   plus sûres qui tournent en même temps ; depuis l'add-on 0.57.0, un allumage libéré d'une
   paire écartée ne prend plus une extinction postérieure à celle avec laquelle il a été
-  écarté).
+  écarté). Depuis l'add-on 0.58.0, un candidat dont la « chauffe » est une addition de
+  charges plus petites qui atteint la puissance de chauffe du programme pendant une heure
+  chargée (les marches ont trouvé des utilisations de 1,6 kW sous une phase de 2,2 kW)
+  n'est plus compté comme un cycle de ce programme.
   Une chauffe
   mêlée à une autre charge et un sèche-linge à pompe à chaleur (sans chauffe : suivez plutôt
   son état) ne sont pas reconnus, et un appareil peut donner plusieurs signatures de ce type

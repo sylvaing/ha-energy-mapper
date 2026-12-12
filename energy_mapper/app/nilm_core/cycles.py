@@ -72,6 +72,14 @@ paired in part (an undeclared water heater): what goes on at the heating
 power is no low activity, and a heating phase longer than ``long_s`` is no
 cycle's.
 
+A heating the steps hold (#204). A phase's power is read on the curve, where
+the loads of a busy hour add up to any power; the distance to a template
+compares phases. A candidate is a template's only when, under each heating
+phase aligned with a heating of the template, the heating-like uses the
+steps made (its members) amount to ``heating_share`` of the phase's power
+(:func:`heatings_held`): an element has one power, and the steps measured
+it. A heating the steps missed is not judged.
+
 A cycle and midnight (#131). A day's analysis reads the hours before it (the
 context) and, for the cycles, a few hours after it (``lookahead_s``): a
 cycle is found whole from either side of midnight. The day of its **start**
@@ -143,6 +151,12 @@ class CycleConfig:
     # (the larger of the two, from the first heating)
     skeleton_tol_s: float = 600.0
     skeleton_tol: float = 0.1
+    # recognition by the distance (``attribute``): a heating phase's power is
+    # read on the curve, where the loads of a busy hour add up; what the steps
+    # measured under it (its heating members) is at least this share of it
+    # (#204). The steps of a true heating read a tenth under its phase (the
+    # pump, what else ran)
+    heating_share: float = 0.77
     # a recognised cycle's power outside its heatings is at most this times the
     # template's phase there (0 where the template draws nothing): the loads
     # running beside it are not in it
@@ -1261,12 +1275,83 @@ def between(s: Sample, others: Iterable[Sample]) -> bool:
 def match(phases: Sequence[Phase], templates: Mapping[str, Sequence[Phase]], max_distance: float):
     """``(template id, distance)`` of the nearest template within
     ``max_distance``, or ``(None, None)``."""
-    best, best_d = None, math.inf
-    for tid in sorted(templates):
-        d = distance(phases, templates[tid])
-        if d <= max_distance and d < best_d:
-            best, best_d = tid, d
-    return (best, best_d) if best is not None else (None, None)
+    near = _near(phases, templates, max_distance)
+    return (near[0][1], near[0][0]) if near else (None, None)
+
+
+def _near(
+    phases: Sequence[Phase], templates: Mapping[str, Sequence[Phase]], max_distance: float
+) -> list[tuple[float, str]]:
+    """``(distance, template id)`` of the templates within ``max_distance``,
+    nearest first."""
+    out = [(distance(phases, templates[tid]), tid) for tid in sorted(templates)]
+    return sorted(x for x in out if x[0] <= max_distance)
+
+
+def _measured_w(cycle: Cycle, phase: Phase, cfg: CycleConfig) -> tuple[float | None, float | None]:
+    """What the steps measured under a phase of the cycle, and what the curve
+    holds in it without them. The first is the power of the cycle's
+    heating-like members while one of them is on in the phase (two that run
+    together add up, a heating that starts in two steps; two in a row
+    average, by their time in the phase): None when none is on in it. The
+    second is the cycle's power in the buckets of the phase where none of
+    them is on: None under ``topup_min_s`` of such buckets (too little to
+    tell a heating)."""
+    res = cycle.resolution_s
+    p0 = cycle.start + phase.offset_s
+    p1 = p0 + phase.duration_s
+    heats = sorted(
+        (m for m in cycle.members if _heat_like(m, cfg) and m.end > p0 and m.start < p1),
+        key=lambda m: m.start,
+    )
+    on_s = 0.0
+    last = p0
+    for m in heats:
+        a, b = max(m.start, last), min(m.end, p1)
+        if b > a:
+            on_s += b - a
+            last = b
+    if on_s <= 0.0:
+        return None, None
+    measured = sum(m.overlap_energy_wh(p0, p1) for m in heats) * 3600.0 / on_s
+    k0 = max(int(phase.offset_s // res), 0)
+    k1 = min(int(math.ceil((phase.offset_s + phase.duration_s) / res)), len(cycle.profile))
+    bare = [
+        cycle.profile[k]
+        for k in range(k0, k1)
+        if not any(m.start < cycle.start + (k + 1) * res and m.end > cycle.start + k * res for m in heats)
+    ]
+    alone = sum(bare) / len(bare) if len(bare) * res >= cfg.topup_min_s else None
+    return measured, alone
+
+
+def heatings_held(cycle: Cycle, template: Sequence[Phase], config: CycleConfig | None = None) -> bool:
+    """Whether the steps hold the heatings the distance aligned (#204). A
+    phase's power is read on the curve minute by minute: over a busy hour
+    the loads add up, and a pair of 1.6 kW among the loads of a meal being
+    cooked reads as a heating phase of 2.2 kW, the power of a dishwasher's
+    template. In each heating phase of the cycle aligned with a heating of
+    the template, what the steps measured under it (:func:`_measured_w`)
+    must be at least ``heating_share`` of the phase's power: an element has
+    one power, and its phase is that power and a pump.
+
+    Not judged: a heating phase the steps made no use under (the curve is
+    all there is), and one that draws the template's heating (that share of
+    it) in the minutes where none of those uses is on. There the heating is
+    not theirs: the steps missed it, and paired a smaller load that ran over
+    it (a hob switched on five minutes into a washing machine's heating)."""
+    cfg = config or CycleConfig()
+    _, path = _dtw(cycle.phases, template)
+    for i, j in path:
+        p, q = cycle.phases[i], template[j]
+        if p.kind != HEAT or q.kind != HEAT:
+            continue
+        measured, alone = _measured_w(cycle, p, cfg)
+        if measured is None or measured >= cfg.heating_share * p.power_w:
+            continue
+        if alone is None or alone < cfg.heating_share * q.power_w:
+            return False
+    return True
 
 
 def trimmed(cycle: Cycle, template: Sequence[Phase]) -> Cycle:
@@ -1347,20 +1432,23 @@ def attribute(
     load draws there besides their heatings: the nearest to its template is
     recognised first, and the next one does not count again what that one
     took (:func:`_left`); one that shares a member with a recognised cycle is
-    left as it is. Returns the new list of activations."""
+    left as it is. A template is a candidate's only when the steps hold its
+    heatings (:func:`heatings_held`, #204): the nearest of those within the
+    distance that do. Returns the new list of activations."""
     cfg = config or CycleConfig()
     if not templates:
         return list(activations)
     matched = []
     for k, c in enumerate(cycles):
-        tid, d = match(c.phases, templates, cfg.match_distance)
-        if tid is not None:
-            matched.append((d, c.start, k, tid))
+        for d, tid in _near(c.phases, templates, cfg.match_distance):
+            t = trimmed(c, templates[tid])
+            if heatings_held(t, templates[tid], cfg):
+                matched.append((d, c.start, k, tid, t))
+                break
     absorbed: set[int] = set()
     made: list[Cycle] = []
-    for d, _, k, tid in sorted(matched):
+    for d, _, k, tid, t in sorted(matched, key=lambda x: x[:4]):
         c = cycles[k]
-        t = trimmed(c, templates[tid])
         if any(id(a) in absorbed for a in t.members):
             continue
         c.template, c.distance = tid, d

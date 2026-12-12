@@ -772,6 +772,14 @@ switch-off of another appliance across a busy lunch). Whether a use
 is on the curve all along is read on the points the step detector read (a
 late solar reading set aside), and the live view applies the same rule to
 its feed, with the base load of the last analysed day.
+Since add-on 0.58.0 a candidate is a cycle of a named programme only when
+the steps hold its heatings: under each heating phase that matches a heating
+of the template, the uses of heating power the steps found must amount to
+at least 77 % of the phase's power. A phase is read on the curve, where the
+loads of a busy hour add up: two uses of 1.6 kW among the loads of a meal
+being cooked read as a heating of 2.2 kW, and a lunch was counted as a run
+of the dishwasher.
+A heating the steps did not find at all is still recognised from the curve.
 
 The registry also remembers the **switched loads** (power and polarity
 learned on the days with transitions, with the same decay; a day without
