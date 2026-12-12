@@ -957,6 +957,40 @@ that can be paired with the other appliance.
     found: since add-on 0.56.0 the validation drops it (net of the surer uses, #198,
     below). Another long small use, of an hour and a half at 93 W, goes with a right pair: a
     burst that joins its series makes the cycling use start eight minutes earlier.
+  - **An on-step of a dropped pair only takes an off-step earlier** than the one it was
+    dropped with (#200, add-on 0.57.0+; `ended` of `pair_steps`): the rule above,
+    mirrored. The load was not there from the on-step to that off-step, so it is not to a
+    later one either, and a longer span passes the validation only because the readings
+    that refused the pair weigh less in it. Together: a step of a dropped pair only takes
+    a partner **inside the span it was dropped with**; a step that was in no dropped pair
+    pairs as in the first pass (the pump's run of 2.6 kWh above is such a pair: an on-step
+    left alone by the first pass and an off-step freed from an older on-step).
+    - The case, on the reference installation: +417 W and −511 W seven minutes apart,
+      dropped net of a use of 333 W (#198). The on-step then took an off-step of −481 W
+      2 h 35 later, across a lunch: the two steps differ by 0.61 of the tolerance (a
+      "sure" pair), and the readings stay 3.6 times its power above the base, held by the
+      other uses of the lunch. Where it overlapped a use of 495 W (+498 / −492 W, 1 h 25),
+      the uses of one power checked together (#107) kept the long one, better "supported"
+      alone, and dropped the other.
+    - Tried and not kept: the rule only for the pairs the validation drops alone (first
+      stage; the case is dropped by the third and is not caught); only for those dropped
+      net of the surer uses (catches the case; the figures against the truths are the
+      same as with every stage). The absence is as well founded for the three stages as
+      it is for the off-step, so one rule for both steps. Judging a later pair net of the
+      surer uses instead (the other idea of #200) comes after the check of the uses of one
+      power: the use of 495 W would already be dropped.
+    - Measured on the reference installation (15 days, the add-on's configuration, against
+      add-on 0.56.0): the use of 449 W goes, the use of 495 W is back, and a pair of ten
+      minutes at 1586 W that the sum with the long use had dropped; elsewhere 3 short
+      uses go or are paired with another step, a use of 189 W of 66 minutes ends ten
+      minutes earlier on another off-step, and one signature of long small uses is back
+      (190 W, 4 uses). Every figure against a truth (pump, plugs, television, cold
+      appliances, the dishwasher's cycles) is the same on all the benchmark's flag sets
+      but one: with `--variable --pulses` the dishwasher's cycles are 9 right of 11
+      again, as before 0.56.0 (9 of 10 there). The cycle too many is read on that lunch,
+      around the pair of 1586 W; 0.56.0 lost it only because the wrong use of 449 W had
+      that pair dropped. The synthetic evaluations of the cycles are unchanged to the
+      last figure.
   - **All the pairs are validated together at each pass**, those kept before and the new
     ones: where two of the same power overlap and the load cannot carry both, the one the
     load supports best stays (the validation's own order), whichever pass made it, and the

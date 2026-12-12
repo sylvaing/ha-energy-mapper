@@ -764,7 +764,11 @@ two appliances' steps.
 Since add-on 0.55.0 the two steps of a pair the curve does not support are
 paired again instead of being left alone (a switch-off only with a
 switch-on more recent than the one it was dropped with): short uses whose
-switch-off had first gone to an older switch-on are found. Whether a use
+switch-off had first gone to an older switch-on are found. Since add-on
+0.57.0 the same holds for the switch-on of such a pair: it only takes a
+switch-off earlier than the one it was dropped with (freed from a pair of
+seven minutes, a switch-on no longer makes a use of hours with a
+switch-off of another appliance across a busy lunch). Whether a use
 is on the curve all along is read on the points the step detector read (a
 late solar reading set aside), and the live view applies the same rule to
 its feed, with the base load of the last analysed day.

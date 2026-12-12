@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.57.0
+
+- Steps: a switch-on freed from a pair the curve does not support **no
+  longer takes a switch-off later** than the one it was dropped with
+  (#200). Paired again (0.55.0), such a switch-on could go to a switch-off
+  hours later, across a busy hour whose other uses held the curve up: on
+  the reference installation a switch-on of 417 W, dropped with a
+  switch-off seven minutes later, made a use of 449 W lasting 2 h 35 over
+  a lunch, and a use of 1 h 25 whose two steps had the same size was
+  dropped for it.
+  - The rule is the one a freed switch-off already follows, mirrored: its
+    load was not there up to that switch-off, so it is not up to a later
+    one. A step that was in no dropped pair pairs as before.
+  - On the reference installation (15 days): that use goes and the one it
+    had displaced is back; the devices compared with their plug are found
+    as before.
+
 ## 0.56.0
 
 - Steps: a pair whose switch-on and switch-off are **far apart in size** is
