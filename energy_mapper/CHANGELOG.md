@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.55.0
+
+- Steps: the switch-on and the switch-off of a pair the curve does not
+  support are **paired again** (#189). The validation dropped such a pair
+  and left its two steps alone, although each could still have its own
+  match: a short use whose switch-off was first given to an older
+  switch-on of about that size (a load long gone) was lost with it.
+  - The steps left are paired again, and all the pairs validated together,
+    until nothing new comes (four passes at most). A switch-off of a
+    dropped pair only takes a switch-on **more recent** than the one it was
+    dropped with: the load was not there from that one, so it was not from
+    an earlier one either (a longer span only hides the same minutes).
+  - On the reference installation (15 days): about two more uses a day,
+    most of them bursts of seconds to a few minutes whose two steps are a
+    minute apart and of the same size; a pump hidden from the analysis is
+    found on one more of its 15 runs.
+- Cycles: whether a use is on the curve all along (the use of a wrong pair
+  is not taken out of a cycle's heating, 0.51.0) is read on the points the
+  step detector read, a late solar reading set aside, as the pairing does
+  since 0.53.0: half a minute of a solar production not yet reported is no
+  longer an absence. No change on the reference days.
+- Live view: the feed no longer closes a switch-on with a switch-off of the
+  same size across a whole minute where the house draws less than half the
+  pair's power above its base (the night's rule since 0.53.0). The base is
+  that of the last analysed day, or the lowest minute the view has seen
+  since it started when that is lower; before the first analysed day the
+  feed pairs as before. Replayed over the same 15 days, a quarter of the
+  feed's uses crossed such a minute (274 of 1100); 3 still do. The
+  switch-off then closes the right line, or is a line of its own, and a
+  switch-on whose load is gone stays "running" until it expires, as any
+  switch-on whose switch-off was not seen.
+
 ## 0.54.0
 
 - The review offers a **whole run** of a named variable appliance to it

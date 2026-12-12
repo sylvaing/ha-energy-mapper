@@ -756,6 +756,13 @@ use of an hour, closed by another appliance's switch-off). The switch-off
 takes the next closest switch-on the curve allows, or stays alone. Other
 appliances running at that time hold the curve up: the test can miss such a
 pair, it does not refuse a use that is there.
+Since add-on 0.55.0 the two steps of a pair the curve does not support are
+paired again instead of being left alone (a switch-off only with a
+switch-on more recent than the one it was dropped with): short uses whose
+switch-off had first gone to an older switch-on are found. Whether a use
+is on the curve all along is read on the points the step detector read (a
+late solar reading set aside), and the live view applies the same rule to
+its feed, with the base load of the last analysed day.
 
 The registry also remembers the **switched loads** (power and polarity
 learned on the days with transitions, with the same decay; a day without

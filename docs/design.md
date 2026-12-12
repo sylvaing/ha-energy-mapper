@@ -931,8 +931,55 @@ that can be paired with the other appliance.
     never refuse a load that is there. An absence is final for an on-step (every later
     off-step spans the same minute): it stays unpaired, as any step without its match.
   - Not applied to the small uses of the adaptive threshold (`small_uses` has its own test
-    of the level, `pair_ok`; half of 60 W is within what the base estimate is off by), nor
-    to the live view's own pairing (`live.py`: the feed pairs as steps come).
+    of the level, `pair_ok`; half of 60 W is within what the base estimate is off by). The
+    live view's pairing applies it since add-on 0.55.0 (§ 5.1, #189).
+- **The steps of a dropped pair are paired again** (#189, add-on 0.55.0+; `paired_uses`).
+  The validation (below) frees the two steps of a pair it drops; until 0.55.0 nothing
+  paired them again, and a short use was lost with a wrong pair: its off-step had gone to
+  an older on-step closer in size, where the curve still held more than half that power
+  (so the level above said nothing) and less than the validation asks. `paired_uses` pairs,
+  validates, and pairs again the steps left, at most `PAIR_PASSES` (4) times, until a pass
+  makes nothing new.
+  - **An off-step of a dropped pair only takes an on-step more recent** than the one it
+    was dropped with (`refused` of `pair_steps`). The load was not there from that on-step
+    to the off-step, so it was not from an earlier one either; a longer span would pass
+    the validation only because its low readings weigh less in it. Measured without that
+    rule: an off-step of 488 W dropped with an on-step 4 minutes before it took one
+    93 minutes before, across a hob's cycling that held the curve up, and that use hid a
+    small use of five hours. With it the later passes make short pairs: on the reference
+    days (the add-on's configuration) they add 31 uses and replace 3, 28 of the 31 under
+    15 minutes and 16 under a minute, an on-step and an off-step of the same size (462 W /
+    −461 W 17 s apart, whose off-step had gone to an on-step of 462 W three minutes
+    before). The limit of the validation remains: in a busy hour a pair of 17 minutes
+    (+606 W, the rest of a hob's combined step, and −464 W) is made although the curve
+    comes back to its level in between, the hob's cycling holding the low readings up;
+    the level of a long small use is unknown under it, and one of five hours is no
+    longer found. Another, of an hour and a half at 93 W, goes with a right pair: a
+    burst that joins its series makes the cycling use start eight minutes earlier.
+  - **All the pairs are validated together at each pass**, those kept before and the new
+    ones: where two of the same power overlap and the load cannot carry both, the one the
+    load supports best stays (the validation's own order), whichever pass made it, and the
+    steps of the other are free for the next pass. Keeping the pairs of the first pass
+    whatever comes after was measured too: the same short uses, and one pump run fewer
+    found (a pair of the first pass over its start kept its on-step).
+  - Measured on the reference installation (15 days, against add-on 0.54.0), each
+    measured appliance hidden in turn. The add-on's configuration: the pump 11 of 15 runs
+    found by its signature for 10 (14 detections, 13 right, for 13 and 12; energy 67 %
+    for 62 %: one whole run of 2.6 kWh on a day where none was found), 26 right
+    detections of 26 by the uses of its power for 24 of 24; a 676 W
+    plug (5 runs): 5 of 5 right detections outside the solar hours for 4 of 4, and by its
+    signature 23 detections for 20 with the same 3 runs found (17 % right for 20 %: three
+    more short uses of other appliances of that power); the other 676 W plug (one run of
+    4 minutes, not found) 18 detections for 15. The dishwasher's programme, the
+    television on its test plug and the cold appliances: unchanged. The first
+    configuration: the pump 6 of 8 runs for 5 (plain thresholds), 11 of 15 for 10. Nothing
+    declared: the dishwasher 8 of 10 as before, its energy 59 % of the run mode's for
+    60 %. With `--variable --pulses`: the pump 14 of 15 as before by the uses of its
+    power (24 detections, all right, for 26). The long small uses (no truth) regroup:
+    3.5 a day for 3.7, two signatures of four uses each (140 W, 190 W) fall under the
+    uses that make one. The synthetic evaluations of the cycles are unchanged to the
+    last figure. With the size tolerance halved in the later passes (measured, not
+    kept) the wrong pair above is not made, and neither is the pair of the pump's run.
   - Measured on the reference installation (15 days, `tools/benchmark.py`, against add-on
     0.52.0). Nothing declared, the morning of the case: the uses are 09:56 → 09:59:59
     (771 W), 10:46 → 10:52 (786 W) and 10:54 → 10:57 (718 W) for 09:56 → 10:57 (766 W)
@@ -1614,7 +1661,17 @@ light version (standard library, deterministic, a few ms per day) groups them:
      not a recognised cycle) with a whole minute of its span where the load above the base,
      switched loads out, is under **half** its power. Half, not the 15 % of the other
      tolerances: a minute's mean moves with the noise and with the base (a fridge that
-     stops), and the test must not doubt a use that is there.
+     stops), and the test must not doubt a use that is there. Since add-on 0.55.0 (#189)
+     it is `LoadLevel.absent` (§ 4.5) on **the points the step detector read** (`read` of
+     `find_cycles` and `find_skeletons`: a late solar reading set aside, #86), the
+     switched loads taken out of each minute (`taken`): on the raw curve half a minute of
+     a production the solar meter had not reported yet could make a use that is there
+     look off. Since the steps no longer pair across such a minute (0.53.0) the test only
+     seldom speaks: on the reference days with nothing declared, 11 uses are in doubt with
+     both readings, 3 with the raw curve only (among them a pump's run of 3 h 30 at
+     911 W, which is there) and 1 with the detector's points only; with the add-on's
+     configuration no use is read differently. No candidate cycle changes, and the
+     benchmark is the same to the last figure in every configuration.
    - **During a heating of the cycle** (`_Load.own_power`), such a use claims at most what
      the load holds besides the heating and the uses not in doubt: `min(claim, own -
      heating)`, where `own` is the load above the base and the load around the cycle,
@@ -1898,7 +1955,24 @@ flowchart LR
    confirmed or cancelled) opens one; a confirmed off-step closes the running event closest
    in size (`pair_steps`: `max(60 W, 25 %)`, ties to the most recent); an off-step with no
    running event is an event of its own (negative `delta_w`: switched on before the view
-   started). A switch-on of at least 600 W within 120 s of the off-step of an event whose
+   started). Since add-on 0.55.0 (#189) an event **the curve shows off** in a whole minute
+   before the off-step is not a candidate (the night's rule, § 4.5, #184; not asked of a
+   session). The detector keeps the minute means of the points it read for as long as an
+   event may run (6 h) and answers with `LoadLevel.absent`; its base is `base_w`, the base
+   load of the last analysed day (`live_service.last_base_w`: `energy_kwh.base_w` of the
+   last summary, the very base the night's pairing used that day), or the lowest whole
+   minute seen since the view started when that is lower. A base too low only lets a pair
+   through; one too high could refuse a use that is there, hence the minutes seen: for
+   that, the house without the load must fall by half its power under every minute the
+   view has seen and under yesterday's base. Without a base (no day analysed yet) nothing
+   is tested. Replayed over the 15 reference days (a view left open all day, the base of
+   the day before): 274 of the feed's 1100 closed uses crossed a minute off by the
+   night's own level; 3 of 856 do with the test (their day's base differs), 121 uses are
+   paired otherwise (a thermostat's bursts of 50 s each closed by its own off-step
+   instead of the next one's: 48 sessions for 56, the fragments of two bursts joined
+   into the series they belong to, up to 56 bursts in one), and what cannot be paired
+   stays as it is: 444 off-steps alone for 296, 369 switch-ons left running for 221, as
+   the night leaves them unpaired. A switch-on of at least 600 W within 120 s of the off-step of an event whose
    steps are all as close and of the same size (20 % of their median) continues it as a
    **session** (the cycling rule of § 4.4), `confirmed` from the 6 steps the night needs.
    The night's split of a step combining a cycle and another appliance is not done live.
@@ -1988,7 +2062,7 @@ days give exactly the steps of `detect_steps` (noise, overlapping loads, multi-p
 appliances, motor bursts, solar with dropouts, recorder gaps, irregular readings, 2 s
 meters, the night threshold on a solar day with meter drift, cloudy days with a slow or late
 solar meter in `tests/test_solar_doubt.py`, the noise-adaptive threshold alone and with the
-night threshold, the solar doubt and late sub-meters in `tests/test_adaptive_threshold.py`); closed events equal `pair_steps`; a hob is one session with the night's cycle
+night threshold, the solar doubt and late sub-meters in `tests/test_adaptive_threshold.py`); closed events equal `pair_steps` (without a base; with one, `tests/test_pairing_pass.py`); a hob is one session with the night's cycle
 count; on 60 uses of 6 steady appliances the right one is first in ≥ 80 % and in the top 3
 in ≥ 95 %. A day of a 10 s meter replays in about 0.1 s. Burst series
 (`tests/test_bursts.py`): a 1 kW heater on for 40 s every 4 minutes for 2 hours is one
