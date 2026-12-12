@@ -122,6 +122,8 @@ import { type StringKey, type Translate, translator } from "./i18n.ts";
 import { distinctNames, phasesSummary, provisionalName } from "./names.ts";
 import {
   bestSuggestion,
+  heldBy,
+  heldText,
   openingForm,
   partOf,
   partOfKeys,
@@ -1933,6 +1935,9 @@ export class EnergyMapperPanel extends LitElement {
             ? t(connected ? "teach_finish_confirm_state" : "teach_finish_confirm", { name: c.name, sensor })
             : t(connected ? "teach_stop_confirm_state" : "teach_stop_confirm", { sensor })}
         </p>
+        ${finish && state.caution === "unbindable"
+          ? html`<p class="teach-caution" role="alert">${t("teach_finish_unbindable", { name: c.name, sensor })}</p>`
+          : nothing}
         ${form.error ? html`<p class="takeover-error" role="alert">${form.error}</p>` : nothing}
         <div class="takeover-buttons">
           ${this.textButton(t("takeover_cancel"), cancel, form.busy)}
@@ -1943,7 +1948,11 @@ export class EnergyMapperPanel extends LitElement {
     return html`<div class="appliance-takeover appliance-teach">
       <div class="teach-status">
         <span class="teach-title">${t("teach_learning", { sensor })}${since ? html` · ${since}` : nothing}</span>
-        ${lines.map((l) => html`<span class="teach-line">${l}</span>`)}
+        ${lines.map((l, i) => {
+          // the caution of #212 is the last line
+          const caution = state.caution !== null && i === lines.length - 1;
+          return html`<span class="teach-line ${caution ? "teach-caution" : ""}">${l}</span>`;
+        })}
       </div>
       ${this.isAdmin && !form
         ? html`<div class="takeover-buttons">
@@ -3201,7 +3210,7 @@ export class EnergyMapperPanel extends LitElement {
         </span>
       </div>
       ${this.renderFacts(s, t)} ${s.occurrences ? this.renderRaster(s, t) : this.renderHistogram(s, t)}
-      ${this.renderExamples(s, t)} ${this.renderPartOf(s, t)} ${this.renderSuggestion(s, t)}
+      ${this.renderExamples(s, t)} ${this.renderPartOf(s, t)} ${this.renderHeld(s, t)} ${this.renderSuggestion(s, t)}
       ${this.renderValidateForm(s, t)}`;
   }
 
@@ -3382,6 +3391,35 @@ export class EnergyMapperPanel extends LitElement {
             : html`<div class="rq-example">${picture}${label}</div>`;
         })}
       </div>
+    </div>`;
+  }
+
+  /** The candidate of a held expected signature (#212): the cluster of the
+   * power a taught appliance learned, not given to it, and why. Not an
+   * offer; "Merge" when the user knows better. */
+  private renderHeld(s: ReviewSignature, t: Translate): TemplateResult | typeof nothing {
+    const held = heldBy(s);
+    if (!held) return nothing;
+    const busy = this._reviewBusy !== null;
+    const known = this._review?.appliances?.some((a) => a.key === held.key) ?? false;
+    const merging = this.formOf(s).mode === "merge" && this.formOf(s).appliance === held.key;
+    return html`<div class="rq-suggestion rq-held">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d=${mdiHelpCircleOutline}></path></svg>
+      <div class="rq-suggestion-text">
+        <strong>${t("review_held", { name: held.name })}</strong>
+        <span class="secondary">${heldText(held, t, this.info)} ${known ? t("review_held_hint", { name: held.name }) : ""}</span>
+      </div>
+      <span class="rq-suggestion-actions">
+        ${known && !merging
+          ? this.textButton(
+              t("rq_merge"),
+              () => (this._reviewForm = { id: s.id, mode: "merge", name: "", entity: "", appliance: held.key }),
+              busy,
+              "plain",
+              t("rq_merge_hint", { name: held.name }),
+            )
+          : nothing}
+      </span>
     </div>`;
   }
 

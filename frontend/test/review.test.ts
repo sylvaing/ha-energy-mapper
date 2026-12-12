@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { localeInfo } from "../src/format.ts";
 import { translator } from "../src/i18n.ts";
 import {
   blankForm,
@@ -10,6 +11,8 @@ import {
   filterOf,
   formForMerge,
   formForUse,
+  heldBy,
+  heldText,
   nextAfter,
   openingForm,
   partOf,
@@ -517,4 +520,28 @@ test("queue strings exist in French", () => {
     assert.notEqual(fr(key), en(key));
   }
   assert.equal(fr("rq_step", { pos: "1", count: "34" }), "1 sur 34");
+});
+
+test("the candidate of a held signature says why it is not the appliance's (#212)", () => {
+  const info = localeInfo(undefined, "en", "UTC");
+  const en = translator("en");
+  const fr = translator("fr");
+  const shared = { key: "appliance:toaster", name: "Toaster", reason: "shared" as const, uses: 10, correct: 2, false: 8, found: 2 };
+  const s = { ...sig("short-700w-2", "proposed"), held_by: shared };
+  assert.equal(heldBy(s), shared);
+  assert.equal(heldText(shared, en, info), en("review_held_shared", { name: "Toaster", outside: "8", inside: "2" }));
+  assert.match(heldText(shared, en, info), /^8 of its uses were outside the measured runs of Toaster, 2 inside/);
+  assert.match(heldText(shared, fr, localeInfo(undefined, "fr", "UTC")), /^8 de ses utilisations étaient en dehors/);
+  // unproven: none of its uses while the runs were measured (the plug is gone), or none in a run
+  const unproven = { ...shared, reason: "unproven" as const, uses: 0, correct: 0, false: 0, found: 0 };
+  assert.equal(heldText(unproven, en, info), en("review_held_unproven", { name: "Toaster" }));
+  assert.equal(heldText({ ...unproven, uses: 3, false: 3 }, en, info), en("review_held_unproven_seen", { name: "Toaster", uses: "3" }));
+  assert.ok(fr("review_held_unproven", { name: "Grille-pain" }).includes("Grille-pain"));
+  // ignored, or an unknown reason: nothing said; without held_by: nothing
+  assert.equal(heldBy({ ...s, review_state: "ignored" }), undefined);
+  assert.equal(heldBy({ ...s, held_by: { ...shared, reason: "other" as never } }), undefined);
+  assert.equal(heldBy(sig("x", "proposed")), undefined);
+  // not an offer: the form still opens blank
+  assert.equal(openingForm(s).mode, "new");
+  for (const key of ["review_held", "review_held_hint"] as const) assert.notEqual(fr(key, { name: "X" }), en(key, { name: "X" }));
 });

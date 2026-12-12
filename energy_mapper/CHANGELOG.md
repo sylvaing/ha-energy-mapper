@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.61.0
+
+- The panel **shows held signatures** (#212, integration 0.42.0).
+  - `GET /api/review` marks a signature to review that is the candidate of
+    a held expected signature (#210, `held.candidate`) with `held_by`:
+    `{"key", "name", "reason", "uses", "correct", "false", "found"}`. Its
+    review card says it is at the power the appliance learned but was not
+    shown to be it, and why: `shared` (so many of its uses outside the
+    appliance's measured runs, so many inside) or `unproven` (none of its
+    uses while the runs were measured, or none in a run). Not an offer:
+    the form starts blank; *Merge* is there if the user knows better.
+  - The learning card **warns before *Finish*** when a plug taught a steady
+    or cycling appliance, no registry signature is near its power and the
+    curve found none of its uses: the held signature *Finish* creates could
+    never be bound once the plug is gone. It advises learning a few more
+    days or keeping the plug as a sub-meter. A warning, not a block:
+    *Finish* takes nothing from other appliances (unlike `unproven`, #207),
+    and the user can still name the cluster in the review.
+
 ## 0.60.0
 
 - The expected signature of a taught appliance is **no longer taken by the

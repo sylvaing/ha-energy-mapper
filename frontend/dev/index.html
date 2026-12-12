@@ -93,6 +93,7 @@
           <option value="not_configured">not configured</option>
           <option value="empty">no report yet</option>
           <option value="many">30+ signatures to review</option>
+          <option value="held">held signature (#212)</option>
         </select>
       </label>
       <label><input type="checkbox" id="admin" checked /> admin</label>
@@ -544,6 +545,14 @@
             s.part_of = { ...APPLIANCES[1], via: "run", range_w: [650, 1800] };
           }
         }
+        // the candidate of a held expected signature (#212): synthetic, on the first short steady proposal
+        if ($("scenario").value === "held") {
+          const cand = sigs.find((s) => s.kind === "steady" && s.band !== "long" && s.review_state === "proposed" && !s.part_of);
+          if (cand) {
+            cand.suggestions = undefined;
+            cand.held_by = { key: "submeter:sensor.dryer_power", name: APPLIANCES.find((a) => a.key === "submeter:sensor.dryer_power")?.name ?? "Dryer", reason: "shared", uses: 10, correct: 2, false: 8, found: 2 };
+          }
+        }
         return {
           criteria: { min_uses: 5, min_days: 3, wait_days: 14, wait_factor: 2 },
           now: NOW,
@@ -672,6 +681,14 @@
             ? null
             : { uses: 5, found: 4, detections: 4, correct: 4, precision: 1, recall: 0.8, f1: 0.889, energy_ratio: 0.93 },
           ...(a.teacher.mode === "state" ? connectedOf(a, fresh) : {}),
+          // a plug that taught a steady appliance the curve never found, no registry signature of its power (#212)
+          ...($("scenario").value === "held" && a.teacher.mode !== "state" && !fresh
+            ? {
+                learned: { kind: "steady", band: "short", power_w: 690, duration_s: 150, uses: 5, runs: 5, recognisable: true, phases: [] },
+                signature: { id: "short-690w", in_registry: false, linked: false },
+                evaluation: { uses: 5, found: 0, detections: 0, correct: 0, precision: null, recall: 0, f1: null, energy_ratio: null },
+              }
+            : {}),
         };
       }
       // what a connected appliance's learning adds (#79), invented

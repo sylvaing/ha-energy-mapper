@@ -72,7 +72,7 @@ test("the actions of each kind of card", () => {
   ]);
   assert.deepEqual(ids(cardActions(PUMP, NONE, IDLE)), ["teach_plug", "settings"]);
   // while something teaches it: no learning action
-  const learning: TeachState = { kind: "learning", teacher: { entity_id: "sensor.oven_plug_power" }, status: null, blocker: "no_use" };
+  const learning: TeachState = { kind: "learning", teacher: { entity_id: "sensor.oven_plug_power" }, status: null, blocker: "no_use", caution: null };
   assert.deepEqual(ids(cardActions(OVEN_TAUGHT, NONE, learning)), ["settings"]);
   // the add-on cannot teach: none either
   assert.deepEqual(ids(cardActions(FRIDGE, NONE, { kind: "none" })), ["back", "settings"]);

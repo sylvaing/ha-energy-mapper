@@ -21,7 +21,10 @@ GET  /api/review              {"criteria", "now", "counts", "signatures", "sugge
                               their entity "suggestions" (suggest.py) and, on a var- signature
                               that is probably another level of a named variable appliance
                               (#181) or a long steady one that is probably a whole run
-                              of it (#190), "part_of": {"key", "name", "via", "range_w"}
+                              of it (#190), "part_of": {"key", "name", "via", "range_w"};
+                              on the candidate of a held expected signature (#212),
+                              "held_by": {"key", "name", "reason", "uses", "correct",
+                              "false", "found"}
 POST /api/review              {"id", "action": validate|wait|ignore|restore|reopen, "appliance"?}:
                               {"signature": <with its review_state>}
 GET  /api/teaching            {"teachers": [...]}: the learning status of each appliance

@@ -134,6 +134,10 @@ export type TeachState =
         | "shared"
         | "unproven"
         | null;
+      /** Finish is allowed but its held signature could never be confirmed
+       * (#212): taught by a plug, no registry signature of its power, and
+       * the curve found none of its uses */
+      caution: "unbindable" | null;
     };
 
 export function teachState(listing: TeachingListing | null, appliance: ApplianceInfo | undefined): TeachState {
@@ -154,7 +158,27 @@ export function teachState(listing: TeachingListing | null, appliance: Appliance
     blocker = "state_unfound";
   // the signature of its power is other appliances', or not shown to be its own (#207)
   else if (status?.blocked) blocker = status.blocked.reason;
-  return { kind: "learning", teacher, status, blocker };
+  return { kind: "learning", teacher, status, blocker, caution: blocker === null ? cautionOf(status) : null };
+}
+
+/** Finish with nothing that can ever confirm the signature (#212). With no
+ * registry signature near its power, Finish creates an expected signature
+ * that is held (#210): a cluster takes it only once its uses are shown to
+ * be the appliance's, against the runs the stored days know. For a plug
+ * those are the learning days only (once unplugged, or kept as a
+ * sub-meter, nothing more is known): when the curve found none of its uses
+ * on them, no cluster can ever pass, and the appliance would not be
+ * tracked. Not a blocker: nothing is taken from anyone (unlike #207's
+ * ``unproven``), and the user may prefer to name the cluster in the review;
+ * a few more days of learning, or keeping the plug, avoid it. Not for an
+ * operation state (its runs stay known, and Finish needs its uses found,
+ * #142), a small appliance (its own template) or a multi-phase one (its
+ * template is recognised, not held). */
+function cautionOf(status: TeachingStatus | null): "unbindable" | null {
+  const learned = status?.learned;
+  if (!status || !learned || status.mode === "state" || status.small || learned.kind === "multiphase") return null;
+  if (!status.signature || status.signature.in_registry) return null;
+  return (status.evaluation?.found ?? 0) === 0 ? "unbindable" : null;
 }
 
 type States = Record<string, { entity_id?: string; state?: string; attributes?: Record<string, unknown> }> | undefined;
@@ -295,5 +319,6 @@ export function teachingLines(
     const power = st.learned ? roundedPower(st.learned.power_w, info) : "";
     lines.push(t(state.blocker === "shared" ? (st.mode === "state" ? "teach_shared_state" : "teach_shared") : "teach_unproven", { power }));
   }
+  if (state.caution === "unbindable" && st.learned) lines.push(t("teach_unbindable", { power: roundedPower(st.learned.power_w, info) }));
   return lines;
 }

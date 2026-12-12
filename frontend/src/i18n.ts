@@ -294,6 +294,10 @@ const en = {
     "Stop learning from {sensor} without using what was learned? Nothing else changes. Learning does not start again by itself: you can start it again from this card.",
   teach_state_unfound:
     "Finish is offered once the whole-house curve finds at least {needed} of its uses with what was learned. Until then, and if it never does, the appliance stays measured by its state.",
+  teach_unbindable:
+    "The whole-house curve has not found any of its uses yet. After Finish, a signature of about {power} is given to this appliance only once its uses are shown to be its own, and only these learning days can show it: once the plug is gone, none will. Keep learning a few more days, or keep the plug as a sub-meter of this appliance (stop learning).",
+  teach_finish_unbindable:
+    "The curve found none of its uses: unless you name a signature in the review yourself, {name} will not be tracked from the curve. Keeping {sensor} as a sub-meter measures it exactly.",
   teach_shared:
     "Other appliances draw about {power} too, and most of the uses of that signature are theirs: the whole-house curve does not tell them apart. Keep the plug as a sub-meter of this appliance: stop learning.",
   teach_shared_state:
@@ -433,6 +437,14 @@ const en = {
   review_missing_appliance: "Choose an appliance.",
   review_merged: "The signature was added to {name}. Its energy statistics follow within a few minutes.",
   review_probably_part: "Probably part of {appliance}: {name} ({score})",
+  review_held: "At the power {name} learned, but not shown to be that appliance",
+  review_held_unproven:
+    "None of its uses happened while the runs of {name} were measured (its plug while it learned, or its state), so nothing shows they are {name}'s: probably other appliances of the same power.",
+  review_held_unproven_seen:
+    "{uses} of its uses happened while the runs of {name} were measured, none of them during a run: probably other appliances of the same power.",
+  review_held_shared:
+    "{outside} of its uses were outside the measured runs of {name}, {inside} inside: mostly other appliances of the same power, which the whole-house curve does not tell apart.",
+  review_held_hint: "If it is {name} anyway, merge it.",
   review_part_of: "Probably another power level of {name}",
   review_part_of_range: "{name} varies from {low} to {high} so far; this one runs at about {power}.",
   review_part_of_hint: "Validating adds it to {name}. Choose another way to track it below if it is a different appliance.",
@@ -1023,6 +1035,10 @@ const fr: Table = {
     "Arrêter l'apprentissage avec {sensor} sans utiliser ce qui a été appris ? Rien d'autre ne change. L'apprentissage ne reprend pas tout seul : vous pouvez le relancer depuis cette carte.",
   teach_state_unfound:
     "« Terminer » est proposé dès que la courbe de la maison retrouve au moins {needed} de ses utilisations avec ce qui a été appris. D'ici là, et si elle n'y parvient jamais, l'appareil reste mesuré par son état.",
+  teach_unbindable:
+    "La courbe de la maison n'a encore retrouvé aucune de ses utilisations. Après « Terminer », une signature d'environ {power} n'est donnée à cet appareil qu'une fois ses utilisations montrées comme les siennes, et seuls ces jours d'apprentissage peuvent le montrer : une fois la prise retirée, plus aucun ne le pourra. Continuez l'apprentissage quelques jours, ou gardez la prise comme sous-compteur de cet appareil (arrêtez l'apprentissage).",
+  teach_finish_unbindable:
+    "La courbe n'a retrouvé aucune de ses utilisations : à moins que vous ne nommiez vous-même une signature dans la revue, {name} ne sera pas suivi dans la courbe. Garder {sensor} comme sous-compteur le mesure exactement.",
   teach_shared:
     "D'autres appareils consomment aussi environ {power}, et la plupart des utilisations de cette signature sont les leurs : la courbe de la maison ne les distingue pas. Gardez la prise comme sous-compteur de cet appareil : arrêtez l'apprentissage.",
   teach_shared_state:
@@ -1156,6 +1172,14 @@ const fr: Table = {
   review_missing_appliance: "Choisissez un appareil.",
   review_merged: "La signature a été ajoutée à {name}. Ses statistiques d'énergie suivent d'ici quelques minutes.",
   review_probably_part: "Probablement une partie de {appliance} : {name} ({score})",
+  review_held: "À la puissance apprise par {name}, mais rien ne montre que c'est cet appareil",
+  review_held_unproven:
+    "Aucune de ses utilisations n'a eu lieu pendant que les marches de {name} étaient mesurées (sa prise pendant l'apprentissage, ou son état) : rien ne montre qu'elles sont à {name}, probablement d'autres appareils de même puissance.",
+  review_held_unproven_seen:
+    "{uses} de ses utilisations ont eu lieu pendant que les marches de {name} étaient mesurées, aucune pendant une marche : probablement d'autres appareils de même puissance.",
+  review_held_shared:
+    "{outside} de ses utilisations étaient en dehors des marches mesurées de {name}, {inside} pendant celles-ci : surtout d'autres appareils de même puissance, que la courbe de la maison ne distingue pas.",
+  review_held_hint: "Si c'est bien {name}, fusionnez-la.",
   review_part_of: "Probablement un autre niveau de puissance de {name}",
   review_part_of_range: "{name} varie de {low} à {high} jusqu'ici ; celle-ci tourne à environ {power}.",
   review_part_of_hint: "Valider l'ajoute à {name}. Choisissez un autre suivi ci-dessous s'il s'agit d'un autre appareil.",

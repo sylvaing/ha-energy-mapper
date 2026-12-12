@@ -517,7 +517,11 @@ creates one that waits for its uses
 group of uses of that power that appears later is given to the appliance only when it is
 shown to be its own (uses at the times the plug, or the appliance's operation state, says it
 ran); otherwise it shows up in the review as an unnamed signature, to name yourself if it is
-that appliance. Once the plug is unplugged nothing can show it any more. *Stop learning* drops what was learned. An appliance
+that appliance. Once the plug is unplugged nothing can show it any more. The review card of that
+signature says it is near the appliance's power and why it was not given to it, and the
+learning card warns before *Finish* when the curve has found none of the appliance's uses
+([#212](https://github.com/sylvaing/ha-energy-mapper/issues/212), add-on 0.61.0, integration
+0.42.0): learn a few more days, or keep the plug as a sub-meter. *Stop learning* drops what was learned. An appliance
 below the step threshold (300 W by default) cannot be learned this way, unless the
 *threshold adapted to the noise of the curve* is on: a **small appliance** the curve can
 still show is then learned, experimentally
@@ -1448,7 +1452,12 @@ ses utilisations ([#210](https://github.com/sylvaing/ha-energy-mapper/issues/210
 donné à l'appareil que s'il est montré que ce sont les siennes (des utilisations aux moments
 où la prise, ou l'état de fonctionnement de l'appareil, dit qu'il tournait) ; sinon il
 apparaît dans la revue comme une signature sans nom, à nommer vous-même si c'est bien cet
-appareil. Une fois la prise débranchée, plus rien ne peut le montrer. *Arrêter l'apprentissage* oublie ce qui a été appris. Un
+appareil. Une fois la prise débranchée, plus rien ne peut le montrer. La carte de revue de
+cette signature dit qu'elle est proche de la puissance de l'appareil et pourquoi elle ne lui a
+pas été donnée, et la carte d'apprentissage prévient avant *Terminer* quand la courbe n'a
+retrouvé aucune utilisation de l'appareil
+([#212](https://github.com/sylvaing/ha-energy-mapper/issues/212), add-on 0.61.0, intégration
+0.42.0) : apprenez quelques jours de plus, ou gardez la prise comme sous-compteur. *Arrêter l'apprentissage* oublie ce qui a été appris. Un
 appareil sous le seuil de marche (300 W par défaut) ne peut pas être appris ainsi, sauf si le
 *seuil adapté au bruit de la courbe* est activé : un **petit appareil** que la courbe montre
 encore est alors appris, à titre expérimental

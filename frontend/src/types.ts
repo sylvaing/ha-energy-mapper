@@ -297,10 +297,26 @@ export interface PartOf extends ApplianceRef {
   range_w?: [number, number];
 }
 
+/** The held expected signature of a taught appliance a signature to review
+ * is the candidate of (#212, add-on 0.61.0+): the cluster of the power the
+ * appliance learned, not shown to be its own (#210), and why: ``unproven``
+ * (none of the appliance's runs found among its ``uses`` while the
+ * appliance's runs were known), ``shared`` (``false`` of them outside its
+ * runs, ``correct`` inside). */
+export interface HeldBy extends ApplianceRef {
+  reason: "unproven" | "shared";
+  uses: number;
+  correct: number;
+  false: number;
+  found: number;
+}
+
 export interface ReviewSignature extends RegistrySignature {
   review_state: ReviewState;
   /** offered to this appliance instead of as a new one (#181) */
   part_of?: PartOf;
+  /** the candidate of a held expected signature, not given to it (#212) */
+  held_by?: HeldBy;
   /** the best entities first (add-on 0.7.0+) */
   suggestions?: EntitySuggestion[];
   /** the decision recorded by the add-on */
