@@ -1095,6 +1095,49 @@ that can be paired with the other appliance.
     found; every figure against a truth (pump, plugs, television, cold appliances, the
     dishwasher's cycles) is the same or better on all the benchmark's flag sets (with
     `--variable --pulses`, the dishwasher's cycles go from 9 right of 11 to 9 right of 10).
+- **A combined step is not split by the pairing** (#201: tried, not kept). Two loads
+  switching within one reading of the meter give one step of their sum, which pairs with
+  nothing and leaves the other steps of the two loads alone (the cycling sessions split
+  the one that falls in a session, § 4.4; nothing else does). On the reference
+  installation 38 on-steps and 46 off-steps of the fixed thresholds stay unpaired on an
+  average day, of 278 steps. What was tried, after the passes of `paired_uses`: an unpaired
+  off-step that is the **sum of two unpaired on-steps** before it, or an unpaired on-step
+  that is the sum of two unpaired off-steps after it, each of the two loads there on the
+  curve up to its step and their sum there while both run (`LoadLevel.absent`); the step
+  is cut into two parts in proportion, the two pairs go through the validation with the
+  others, and a split is undone unless both stay.
+  - **The sum of two steps among forty is found by chance.** With a tolerance of 10 % on
+    the sum (30 W at least), three steps in four that have a candidate have several (a hob
+    modulating leaves on-steps of every size). Taking the closest sum whatever the number
+    of candidates (5 %, 30 W): 44 uses more and 12 fewer in the 15 days, and the pump
+    hidden from the analysis loses a run with `--variable` (13 of 15 for 14 by the uses of
+    its power).
+  - **Only when one combination fits** (5 %, 30 W): 30 uses more, 6 fewer; some are right
+    at sight (+2847 W, then −1534 W after 45 s and −1306 W after four minutes), some are
+    not (a part of 156 W closed six hours later). The pump gains one or two right
+    detections by the uses of its power, and every figure of the 676 W plugs by their
+    signature goes down: one to five more wrong detections, their energy 759 % of the
+    plug's for 661 % (those plugs run a few minutes in 15 days; whatever comes out at
+    500–850 W takes their signature); with `--variable --pulses` the television's energy
+    goes from 126 % to 141 % and the dishwasher's from 92 % to 90 %. The off-steps alone,
+    or the on-steps alone: the same.
+  - **And the two pairs short** (both under 5 minutes, then under 2): 7 splits in the
+    15 days, then 2, all plausible at sight (−797 W for +401 W and +411 W within half a
+    minute before it), and nothing else moves. One more right detection of a 676 W plug
+    by the uses of its power, the pump unchanged. By their signature the plugs still
+    lose: under 5 minutes one more wrong detection each (two with the first
+    configuration, four with `--variable --pulses`); under 2 minutes none but with
+    `--variable --pulses`, two each (18 to 20 for the same 3 runs found). A tolerance of
+    2 % (15 W) leaves those two.
+  - **The cases that asked for it are not of that kind.** The off-step of −1383 W (a hob's
+    ring of +606 W and another load) has no unpaired on-step of the size of its other
+    part before it (the hob's cycling ends three minutes earlier, its steps paired among
+    themselves). The on-step of +789 W is followed by −251 W, −464 W and −152 W: the
+    closest two are 9 % short of it.
+  - Not kept: no variant improves or keeps every figure against a truth, and the safe
+    ones are worth two to seven short uses in 15 days. What would help those cases is
+    upstream of the pairing: the steps the modulation of a hob hides (§ 4.4), and the
+    signature a short use of an unknown appliance takes (§ 4.8).
 
 The result is a list of **activations** (one use of one appliance): start, end, power, and
 for sessions duty, on-time and period.
