@@ -240,7 +240,12 @@ measured noise:
   inventing one. While an appliance followed by its state (a dishwasher,
   a dryer) draws, the curve cannot be read for this (add-on 0.20.1+: only
   while it draws, no longer during its whole state): a small appliance that
-  starts during such a cycle is not found that time. Such a use is first only listed (`small_uses`, `long`).
+  starts during such a cycle is not found that time. Where more was taken
+  out of the curve than the house drew (add-on 0.63.0+: the level is more
+  than 50 W under zero, mostly under a use made of two steps that were not
+  one appliance's), the level is unknown too: nothing is compared with
+  those minutes, and no use is read across more than a quarter of an hour
+  of them. Such a use is first only listed (`small_uses`, `long`).
   When it comes back, 4 uses on 3 different days at the same power, it
   becomes a **signature of kind `small`** (`small-90w`), proposed for review
   like any other: name it, validate it, make it an appliance. From the next
@@ -763,6 +768,13 @@ size (three quarters of what the pairing tolerates, or more) must also show
 once the uses whose steps agree are taken out of the curve while they run
 (40 % of its power): another appliance running no longer makes one use of
 two appliances' steps.
+Since add-on 0.63.0 a pair made while a switched load in step mode runs (a
+water heater on its relay) must also show once that load is taken out: the
+readings where the relay's load draws, between two steps of its own, and
+the curve holds it are read without it, and their median must stay 40 % of
+the pair's power above the base. Under a water heater every switch-on of
+its three hours passed with any switch-off of its size (a half-minute dip
+of the heater itself closed by a hob's switch-off two hours later).
 Since add-on 0.55.0 the two steps of a pair the curve does not support are
 paired again instead of being left alone (a switch-off only with a
 switch-on more recent than the one it was dropped with): short uses whose

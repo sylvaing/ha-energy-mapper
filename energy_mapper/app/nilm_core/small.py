@@ -19,7 +19,10 @@ watts under everything that runs with it), and the runs of the cold
 appliances the curve showed (detected or completed, :mod:`.cold`). Some
 minutes are *unknown*: around the steps of those uses
 and loads (their edges are not known to the second), and during what
-cannot be subtracted (a cycling session, a multi-phase cycle). A load
+cannot be subtracted (a cycling session, a multi-phase cycle), and where
+the level is under zero (#219: more was taken out than the house draws,
+mostly a use made of two steps that were not one load's; no use is
+followed or paired across more than ``hidden_gap_s`` of such minutes). A load
 measured by its runs (an appliance followed by its state, a dishwasher or
 a dryer) hides the level only in the minutes where it draws more than
 ``idle_w`` above its baseline: its state lasts hours, most of them at
@@ -140,6 +143,9 @@ class SmallConfig:
     # level only in the minutes where it draws more than this above its baseline: under
     # the smallest step the adaptive threshold keeps. None: during its whole runs
     idle_w: float | None = 30.0
+    # the level is unknown in the minutes where it is under zero by more than this (#219):
+    # more was taken out than the house draws, and what is left is not a floor. None: read
+    over_w: float | None = 50.0
     mask_margin_s: float = 60.0  # unknown around a step of the fixed thresholds or of a switched load
     # the steps of these runs of the cold appliances are theirs: not paired here
     cold_steps: tuple[str, ...] = (DETECTED, COMPLETED)
@@ -170,8 +176,9 @@ def _quantile(values: Sequence[float], q: float) -> float:
 class Level:
     """The level of the curve, one value per bucket: the median of the
     readings of the bucket, minus ``minus(ts)`` (what is already explained
-    and can be subtracted); None in the buckets without a reading and in
-    those ``masks`` (``(start, end)`` spans) touch."""
+    and can be subtracted); None in the buckets without a reading, in
+    those ``masks`` (``(start, end)`` spans) touch, and in those where the
+    level is under ``-over_w`` (:meth:`_hide_negative`)."""
 
     def __init__(
         self,
@@ -179,6 +186,7 @@ class Level:
         masks: Iterable[tuple[float, float]] = (),
         minus=None,
         bucket_s: float = 60.0,
+        over_w: float | None = None,
     ):
         self.bucket_s = bucket_s
         self.blocked: list[bool] | None = None  # see :meth:`block`
@@ -188,9 +196,37 @@ class Level:
         for t, v in points:
             groups[int((t - self.t0) // bucket_s)].append(v - (minus(t) if minus else 0.0))
         self.values: list[float | None] = [statistics.median(g) if g else None for g in groups]
+        # the buckets clearly under zero (:meth:`_hide_negative`), by index
+        self.under: list[int] = self._hide_negative(over_w) if over_w is not None else []
         for a, b in masks:
-            for k in range(max(self.index(a), 0), min(self.index(b), n - 1) + 1):
-                self.values[k] = None
+            self.mask(a, b)
+
+    def mask(self, start: float, end: float) -> None:
+        """The level is unknown in the buckets ``[start, end]`` touches."""
+        for k in range(max(self.index(start), 0), min(self.index(end), len(self.values) - 1) + 1):
+            self.values[k] = None
+
+    def _hide_negative(self, over_w: float) -> list[int]:
+        """Make unknown the buckets where the level is under ``-over_w``,
+        and those under zero that follow one another up to them: a house
+        draws nothing under zero, so more was taken out there than it drew
+        (a use made of two steps that were not one load's, a relay closed
+        on a load that had not started, a sub-meter ahead of the grid
+        meter), by how much is not known, and the level is not a floor to
+        compare anything with (#219). Returns the buckets under
+        ``-over_w``."""
+        values = self.values
+        under = [k for k, v in enumerate(values) if v is not None and v < -over_w]
+        hidden = set(under)
+        for k in under:
+            for step in (-1, 1):
+                j = k + step
+                while 0 <= j < len(values) and values[j] is not None and values[j] < 0 and j not in hidden:
+                    hidden.add(j)
+                    j += step
+        for k in hidden:
+            values[k] = None
+        return under
 
     def __len__(self) -> int:
         return len(self.values)
@@ -402,7 +438,11 @@ def level_of(
     known = list(known)
     runs = _Runs(explained_power(acts, known, tracks, steps, cfg.ramp), cfg.settle_s)
     masks = masks_of(acts, known, cfg.mask_margin_s, cfg.idle_w, cfg.bucket_s)
-    level = Level(points, masks, runs if runs.runs else None, cfg.bucket_s)
+    level = Level(points, masks, runs if runs.runs else None, cfg.bucket_s, cfg.over_w)
+    # where the level was under zero for longer than the stop of a use may stay unknown,
+    # what the house did is not known: no use is followed, nor paired, across (#219)
+    for i, j in _clusters(level.under, int(cfg.hidden_gap_s // cfg.bucket_s)):
+        level.block(level.start(i), level.start(j))
     if cfg.idle_w is not None:
         # what a load measured by its runs hides for longer than the stop of a
         # use may stay unknown: no use is followed, nor paired, across it
@@ -411,6 +451,22 @@ def level_of(
                 if b - a > cfg.hidden_gap_s:
                     level.block(a, b)
     return level
+
+
+def _clusters(buckets: Sequence[int], gap: int) -> list[tuple[int, int]]:
+    """``(first, last)`` of the groups of ``buckets`` (sorted indices) that
+    hold more than ``gap`` of them, two of a group being at most ``gap``
+    apart."""
+    out: list[tuple[int, int]] = []
+    i = 0
+    while i < len(buckets):
+        j = i
+        while j + 1 < len(buckets) and buckets[j + 1] - buckets[j] <= gap:
+            j += 1
+        if j - i + 1 > gap:
+            out.append((buckets[i], buckets[j]))
+        i = j + 1
+    return out
 
 
 # ---------------------------------------------------------------------------

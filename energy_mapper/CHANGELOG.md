@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.63.0
+
+- **No use is read on a level under zero any more** (#219). With the
+  adaptive threshold, the long small uses are accepted on the level of the
+  curve once what is already explained is taken out of it. Where more was
+  taken out than the house drew, that level was under zero, sometimes by
+  hundreds of watts, and still read as a floor: anything is "raised" above
+  it.
+  - The level is now **unknown** in the minutes where it is more than 50 W
+    under zero (`SmallConfig.over_w`), and in the minutes under zero next
+    to them. A floor is no longer measured on them, and they no longer
+    count as the level "back down".
+  - **No use is followed or paired across** a stretch with more than a
+    quarter of an hour of such minutes, as across the minutes where an
+    appliance followed by its state draws: what the house did then is not
+    known.
+- **A pair of steps made while a switched load runs must show once that
+  load is taken out** (#219): the main source of those minutes. A water
+  heater on its relay keeps the curve far above the base for hours, so the
+  validation let through any on-step paired with any off-step of its size
+  during that time (a half-minute dip of the heater itself, the pulses of
+  a hob crossed with one another): uses of one to two hours that were
+  never there, subtracted from the level and counted in the signatures.
+  - For each pair, the readings where a relay's load draws and the curve
+    holds it are read with that load taken out; their median must stay
+    above the base plus 40 % of the pair's power, or the pair is dropped
+    and its steps are paired again.
+  - A relay only counts between two steps of its own (an on-period that
+    starts and ends with a step it explains): a closed relay whose heater
+    the thermostat has cut says nothing.
+  - Nothing changes without a switched load in step mode.
+
 ## 0.62.0
 
 - A switched load is **no longer turned over, or held on, by a single

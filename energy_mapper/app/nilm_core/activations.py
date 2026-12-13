@@ -39,6 +39,9 @@ ABSENT_RES_S = 60.0
 # those uses taken out, holds at least NET_SHARE of its power
 NET_MISMATCH = 0.75
 NET_SHARE = 0.4
+# a switched load is taken out of a reading a pair is judged on (#219) when
+# the reading holds it: this share of its power above the base, at least
+HELD_SHARE = 0.8
 
 
 @dataclass
@@ -587,6 +590,8 @@ def validate_activations(
     joint_share: float = JOINT_SHARE,
     net_mismatch: float = NET_MISMATCH,
     net_share: float = NET_SHARE,
+    taken: Callable[[float], float] | None = None,
+    held_share: float = HELD_SHARE,
 ) -> list[Activation]:
     """Drop pairings the load does not support.
 
@@ -628,7 +633,28 @@ def validate_activations(
     pair, and a pair whose steps agree is never doubted that way.
     ``net_share`` is
     under ``min_share``: the powers taken out are estimates too.
+
+    ``taken(ts)`` (#219): the watts of the **switched loads** that draw at
+    a time (a relay's state says when, its steps how much and that it
+    does: :func:`~.report.drawn_by_relays`). A water heater on for three
+    hours keeps every low reading far above the base, and any on-step of
+    those hours pairs with any off-step of its size: a dip of the heater
+    itself (off, and back on half a minute later, the on-step closed by
+    the off-step of a hob two hours on), the pulses of a hob crossed with
+    one another. Those uses were never there, and what is left of the
+    curve once they are subtracted is under zero for hours
+    (:mod:`.small`). So a pair is also judged on the readings where such
+    a load draws, that load taken out (``held_low``): their **median**
+    must stay above ``base + net_share * power``. The median and not the
+    low percentile: by day those readings carry the clouds (the two
+    meters are not read together), which the switched load covered until
+    then; a pump that runs four hours beside the water heater keeps its
+    power in most of them, a pair of two unrelated steps in none. Only
+    the readings that hold the switched load count (``held_share`` of it
+    above the base). Not judged when they are fewer than
+    ``low_percentile`` of the readings of the pair.
     """
+    drawn = [taken(t) for t, _ in points] if taken is not None else None
     ts = [p[0] for p in points]
 
     def low_between(a0: float, a1: float) -> float | None:
@@ -651,6 +677,22 @@ def validate_activations(
         window = sorted(v - sum(b.power_w for b in others if b.start <= t <= b.end) for t, v in points[i:j])
         return window[int(low_percentile * (len(window) - 1))]
 
+    def held_low(a: Activation) -> float | None:
+        """The median of the readings of ``a`` where a switched load draws
+        and the curve holds it, that load taken out; None when they are
+        too few to judge."""
+        margin = min(15.0, (a.end - a.start) / 4)
+        i = bisect.bisect_left(ts, a.start + margin)
+        j = bisect.bisect_right(ts, a.end - margin)
+        net = [
+            v - w
+            for (_, v), w in zip(points[i:j], drawn[i:j], strict=True)
+            if w > 0 and v - base_w >= held_share * w
+        ]
+        if len(net) < max(3, low_percentile * (j - i)):
+            return None
+        return statistics.median(net)
+
     def drop(a: Activation) -> None:
         for s in a.steps:
             s.used = False
@@ -658,7 +700,10 @@ def validate_activations(
     alone: list[tuple[float, Activation]] = []
     for a in acts:
         low = low_between(a.start, a.end)
-        if low is None or low >= base_w + min_share * a.power_w:
+        held = held_low(a) if drawn is not None else None
+        if held is not None and held < base_w + net_share * a.power_w:
+            drop(a)  # under a switched load, the curve does not hold it (#219)
+        elif low is None or low >= base_w + min_share * a.power_w:
             # how well the load supports it alone: kept first when uses conflict
             support = (low - base_w) / a.power_w if low is not None and a.power_w > 0 else 1.0
             alone.append((support, a))
@@ -712,6 +757,7 @@ def paired_uses(
     level: LoadLevel | None = None,
     first: Sequence[Activation] = (),
     passes: int = PAIR_PASSES,
+    taken: Callable[[float], float] | None = None,
 ) -> list[Activation]:
     """The pairs of ``steps`` the load supports: :func:`pair_steps`, then
     :func:`validate_activations`, then again on the steps of the pairs the
@@ -736,12 +782,13 @@ def paired_uses(
     nothing new, at most ``passes`` times.
 
     ``first``: pairs made before (:func:`~.report.same_pairs`), validated
-    with the others; ``points`` and ``base_w`` as :func:`validate_activations`.
+    with the others; ``points``, ``base_w`` and ``taken`` as
+    :func:`validate_activations`.
     """
     refused: dict[int, float] = {}
     ended: dict[int, float] = {}
     pairs = sorted([*first, *pair_steps(steps, level=level)], key=lambda a: a.start)
-    kept = validate_activations(pairs, points, base_w)
+    kept = validate_activations(pairs, points, base_w, taken=taken)
     for _ in range(passes - 1):
         ids = {id(a) for a in kept}
         dropped = [a for a in pairs if id(a) not in ids and len(a.steps) == 2]
@@ -755,5 +802,5 @@ def paired_uses(
         if not more:
             break
         pairs = sorted([*kept, *more], key=lambda a: a.start)
-        kept = validate_activations(pairs, points, base_w)
+        kept = validate_activations(pairs, points, base_w, taken=taken)
     return kept
