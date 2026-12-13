@@ -1116,6 +1116,52 @@ that can be paired with the other appliance.
     found; every figure against a truth (pump, plugs, television, cold appliances, the
     dishwasher's cycles) is the same or better on all the benchmark's flag sets (with
     `--variable --pulses`, the dishwasher's cycles go from 9 right of 11 to 9 right of 10).
+- **A pair made under a switched load must show once that load is taken out** (#219, add-on
+  0.64.0+; `validate_activations(taken=…)`, `report.drawn_by_relays`, `HELD_SHARE`). The
+  limit the point above ends on, where it costs most: a water heater on its relay holds the
+  curve 1.8 kW above the base for three hours, so every on-step of those hours passes with
+  any off-step of its size. On the reference installation: the heater drops out for 36 s
+  (−1684 W, +1880 W) and its way back up is closed two hours later by an off-step of
+  1897 W among a hob's steps; an on-step of 1011 W whose load is gone in two stages within
+  five minutes is closed 2 h 26 later by one half of a 20-second dip; four uses of 370 to
+  720 W over the same two hours of a lunch under a curve that holds 490 W besides the
+  heater, base included. Each such use is then subtracted by everything that reads the
+  curve "once what is explained is taken out": the level of the long small uses (§ 4.14)
+  was 50 W to 3.4 kW **under zero** in 622 of the 18 059 minutes it knew on the 15
+  reference days (13 days, up to 141 minutes of one; 89 % of them under the water heater
+  at midday), and in 17 minutes on 9 of the 14 following days.
+  - **Which readings.** `drawn_by_relays` gives the watts of the relays (switched loads in
+    step mode, § 4.3) that **draw** at a time: their learned power over the on-periods that
+    begin with a step the relay explains *and* end with one. A relay says when its load may
+    draw, not that it does: a water heater whose thermostat cuts before the off-peak hours
+    end has no step when the relay opens, and a use that ran under the closed relay after
+    the cut was not on top of it. Of those, a reading counts when it **holds** the load
+    (`HELD_SHARE`, 80 % of it above the base).
+  - **The test.** The relay's power is taken out of the readings that count, and their
+    **median** must stay above `base + NET_SHARE × power` (0.4, as net of the surer uses).
+    Fewer such readings than 10 % of the pair's (the share of low readings a use is judged
+    on), or fewer than three: not judged. A dropped pair frees its steps for the next pass.
+  - **The median, not the low percentile.** Tried first: the relay taken out of every
+    reading that holds it, and the usual tests on what is left (10th percentile above
+    `base + 0.6 × power`). It removes more wrong pairs (158 minutes under zero left of
+    622) and loses the pump: its runs of four hours by day are under the clouds, where a
+    late solar reading lowers one reading in ten by a kilowatt, and they only passed
+    because the water heater covered those readings (11 runs of 15 found by its signature
+    → 7, energy 65 % → 35 %). In most of its readings the pump is there; a pair of two
+    unrelated steps is in none.
+  - **Each pair alone.** Tried: the pairs under the relay judged the shortest first, each
+    net of those kept before it (as #198 tried for every pair). Fewer minutes under zero
+    again, one pump run fewer by its signature (11 → 10, energy 65 % → 61 %): the short
+    pair kept first is not always the right one. Left out; what stays wrong (several pairs
+    over the same hours that the curve holds one at a time, a wrong pair under a load that
+    is itself a pair and not a relay) is caught where it does harm, by the level (§ 4.14).
+  - Measured on the reference installation (15 days, every flag set of the benchmark,
+    against add-on 0.63.0, together with the rule of § 4.14): the pump hidden from the
+    analysis, the plugs, the cold appliances and the dishwasher's cycles are the same on
+    every flag set (the pump one more right detection by the uses of its power; a 57 W
+    electrolyser 3 of 11 detections right for 3 of 13); nothing moves with nothing
+    declared; 43 → 40 signatures on the plain thresholds. The television on its plug:
+    § 4.14.
 - **A combined step is not split by the pairing** (#201: tried, not kept). Two loads
   switching within one reading of the meter give one step of their sum, which pairs with
   nothing and leaves the other steps of the two loads alone (the cycling sessions split
@@ -2672,7 +2718,8 @@ runs of the cold appliances the curve showed (detected or completed; a placed or
 filled run is where the model expects it, and subtracting it would dig a hole). Some minutes
 are **unknown** (`masks_of`): one minute around each step of those uses and loads, and the
 whole of what cannot be subtracted (a cycling session, each burst of a burst series, a
-multi-phase cycle). The **floor** of a stretch is the 20th
+multi-phase cycle), and the minutes where the level is **under zero** (#219, below). The
+**floor** of a stretch is the 20th
 percentile of its known minutes: the level once the short-lived loads on top are left out.
 
 **Beside a load measured by its runs** (#115; an appliance followed by its state, § 4.3: a
@@ -3036,6 +3083,95 @@ one use for the level, and are reported as one. A television that starts in the 
 a dishwasher (the state lasts, the appliance draws nothing) makes the "stretch" itself: it
 is found from the end of the state; reading its plateau from its on-step, when the run
 drew nothing before it, was not tried, for want of a real session of that kind.
+
+**The level under zero (#219, add-on 0.64.0+).** A house draws nothing under zero: where the
+level is, more was taken out than the house drew. On the reference installation it was so in
+622 of the 18 059 known minutes of the 15 reference days (13 of them), by 50 W to 3.4 kW,
+and in 17 minutes of the 14 following days. What makes them, counted on the reference days
+by what was being taken out in each:
+
+| Minutes | What was taken out wrongly |
+|---|---|
+| 551 (89 %) | Uses of the fixed thresholds made of **two steps that were not one load's**, under the water heater's three hours at midday (a dip of the heater, the pulses of a hob crossed with one another, § 4.5) |
+| 64 | The same elsewhere: under a water heater's run that was itself found as a pair that day, under a hob in the evening, beside a bathroom heater |
+| 5 | A **relay closed on a load that is not drawing** for a minute or two: a bathroom heater of 920 W, a dip of the water heater |
+| 2 | The curve itself under zero for a minute (what the sub-meters report exceeds the grid meter's reading) |
+
+Not the sub-meters' alignment (§ 4.12), the estimated lights, the solar production nor the
+appliances followed by their state (whose minutes are unknown while they draw). Those
+minutes were read as they were, and a floor measured on them made anything "raised": on the
+14 following days two long uses were accepted that way on one afternoon (122 W over 3 h 42,
+its "after" floor at −233 W; 90 W over 4 h 15, its "before" floor at −236 W: the four
+minutes between them are under a use of 600 W that the curve does not hold beside the
+water heater), and the 82 W use of 5 h 26 above came back on such a floor as soon as #216
+tried to pair across a hidden stretch.
+
+- **At the source**, the validation refuses a pair under a switched load that the curve
+  does not hold once that load is taken out (§ 4.5): the uses of the first row that are
+  alone under the heater. 406 of the 622 minutes are left, on 12 days (several wrong pairs
+  over the same hours, each of which passes alone; a heater whose on-period has a step at
+  one end only; the other rows), and 13 of the 17.
+- **Unknown** (`Level._hide_negative`, `SmallConfig.over_w`, 50 W): the minutes where the
+  level is under −50 W, and the minutes under zero that follow one another up to them (the
+  same over-subtraction, on its way down). 50 W and not zero: a residual that sub-meters
+  empty is at zero within the noise. No floor is measured on them, and they are not the
+  level "back down" either (a hole of ten minutes dug by a wrong pair no longer ends a use
+  that runs across it).
+- **Nothing across more than a quarter of an hour of them** (`_clusters`, `Level.block`):
+  a group of such minutes, each within `hidden_gap_s` of the next, that holds more than
+  `hidden_gap_s` of them is a stretch no use is followed or paired across. Unknown alone is not enough: `pair_ok` asks that half the minutes be
+  known and skips the others, so hiding forty minutes where the level was (wrongly) down
+  lets through the pairs that those minutes refused. Measured: with the minutes only
+  unknown, the television's energy outside its sessions goes from 60 % to 93 % (0.56 kWh
+  of uses of its power more on a day it was off, where 38 minutes were under zero); with
+  the stretch blocked it stays at 60 %. Tried too, and worse: making unknown the whole span of
+  every use under which the level is under zero (more hidden, more let through: 78 W over
+  5 h 10, 192 W over 7 h 20).
+- **Nor around them** (`Level.block(around=False)`, `Level.bars`): the two rules that read
+  a use on the two sides of a connected appliance's stretch (#218, above: `across_ok`,
+  `_ends_hidden`) do not apply to these. Behind a dryer the house is hidden by a load that
+  is known; here what was taken out is wrong by an amount and over a span that nothing
+  gives, at the hours where the pairs are the least sure. Measured with those rules applied
+  to them: two more long uses on the reference days (110 W over 47 minutes, its end
+  `unknown` at the midday stretch; 74 W over 2 h 21, its start `unknown`), nothing against
+  a truth. A stretch that touches a connected appliance's is one stretch, and is not read
+  around either.
+- What an over-subtraction of less than the floor leaves (the level 100 W low but above
+  zero) is not seen by this rule: only the source can be fixed there.
+
+Measured (reference installation; `tools/benchmark.py --from-report … --adaptive --cold
+--truth`, the television on its plug, never declared, the power factor read on the 14
+following days only; against add-on 0.63.0, whose rules around a connected appliance's
+stretch are in both columns):
+
+| | 15 reference days, before | after | 14 following days, before | after |
+|---|---|---|---|---|
+| Known minutes of the level under −50 W | 622 (13 days) | 0 | 17 (9 days) | 0 |
+| Long uses accepted on a floor under zero | 0 | 0 | 2 | 0 |
+| Sessions found whole | 3 of 9 | 4 of 9 | 5 of 19 | 6 of 19 |
+| Long uses of its power: the television's / all | 3 / 10 | 4 / 11 | 10 / 28 | 11 / 29 |
+| Its energy found inside its sessions | 32 % | 48 % | 56 % | 58 % |
+| Energy of the uses of its power outside them | 59 % | 60 % | 277 % | 280 % |
+| Long small uses a day | 3.7 | 3.9 | 4.1 | 3.9 |
+
+The session that comes back on the reference days is at midday beside the water heater
+(of what the plug measured that day, 2 % was found inside its sessions before, 69 % now):
+the level under it was dug by a wrong pair that is no longer made. On the following days
+the two uses on a floor under zero become one of 96 W over 4 h 33 on sound floors; the
+television was off that day, it is another load of that power. With `--variable --pulses`:
+2 → 3 sessions whole of 9, inside 49 % → 65 %, outside 76 % → 77 %. The other truths
+(pump, plugs, cold appliances, dishwasher's cycles) are in § 4.5.
+
+Tests (`tests/test_negative_level.py`, synthetic): two unrelated steps two hours apart
+under a water heater pass alone and are dropped with the heater taken out, their steps
+freed; a load that is there is kept, and a pump under clouds that lower one reading in six;
+readings that do not hold the relay's load say nothing, nor a short overlap; the heater's
+dip is not the start of a use and the oven's two steps are paired again; a relay counts
+only between two steps of its own; a whole day with a heater that drops out makes no use of
+two hours. The minutes clearly under zero and those under zero beside them are unknown; a
+pair that only a floor under zero supported is refused; a hole of ten minutes no longer
+cuts a use; no use across forty minutes under zero, which the minutes merely unknown would
+let through.
 
 Tests (`tests/test_small_long_uses.py`, synthetic): a 100 W use of 2 hours beside a 95 W
 compressor is found whole, with and without the cold appliances, and the cold track is the

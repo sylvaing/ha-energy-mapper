@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 import statistics
 import time
 from collections.abc import Callable
@@ -363,7 +364,7 @@ def same_pairs(kept: list[Activation], steps: list[Step]) -> list[Activation]:
 
 
 def _paired(
-    steps: list[Step], kept: list[Activation] | None, read, points, base_w: float
+    steps: list[Step], kept: list[Activation] | None, read, points, base_w: float, known=()
 ) -> list[Activation]:
     """The pairs of ``steps`` the load (``points`` above ``base_w``)
     supports (:func:`~.activations.paired_uses`: paired, validated, and
@@ -372,10 +373,42 @@ def _paired(
     (:func:`same_pairs`) are made first. ``read``: the points the detector
     read, a late solar reading set aside (#86), for that test: half a
     minute of a production the solar meter had not reported yet is not a
-    load off."""
+    load off. ``known``: the switched loads; what the relays among them
+    draw is taken out of the readings a pair is judged on
+    (:func:`drawn_by_relays`, #219)."""
     return paired_uses(
-        steps, points, base_w, LoadLevel(read, base_w), same_pairs(kept, steps) if kept else ()
+        steps,
+        points,
+        base_w,
+        LoadLevel(read, base_w),
+        same_pairs(kept, steps) if kept else (),
+        taken=drawn_by_relays(known, steps),
     )
+
+
+def drawn_by_relays(known, steps: list[Step], window_s: float = 30.0) -> Callable[[float], float] | None:
+    """``ts -> watts`` of the relays (step-mode switched loads) among
+    ``known`` that **draw** at a time, or None without one: the on-periods
+    that begin with a step the relay explains and end with one. A relay
+    says when its load may draw, not that it does: a water heater whose
+    thermostat cuts before the off-peak hours end has no step when its
+    relay opens, and what ran under the closed relay after the cut was
+    not on top of it. Between two steps of its own the load was there at
+    both ends."""
+    spans: list[tuple[float, float, float]] = []
+    for k in known:
+        if k.mode in PROFILED or k.power_w <= 0:
+            continue
+        mine = sorted(s.ts for s in steps if s.explained_by in (k.name, k.entity_id))
+        for a, b in k.intervals:
+            if all(
+                (i := bisect.bisect_left(mine, t - window_s)) < len(mine) and mine[i] <= t + window_s
+                for t in (a, b)
+            ):
+                spans.append((a, b, k.power_w))
+    if not spans:
+        return None
+    return lambda ts: sum(w for a, b, w in spans if a <= ts < b)
 
 
 def _without(samples, taken: dict[float, float]):
@@ -690,7 +723,7 @@ def _stepped(
     points = [(s.ts, s.residual) for s in samples if s.residual is not None]
     known = resolve_known(histories, config, steps, points, until, since)
     sessions = find_cycling_sessions(steps)
-    pairs = _paired(steps, kept, read, points, base_w)
+    pairs = _paired(steps, kept, read, points, base_w, known)
     sessions, pairs = group_bursts(sessions, pairs)
     return points, sessions + pairs, known, read
 
@@ -803,7 +836,7 @@ def analyze(
         sessions = find_cycling_sessions(steps)
         in_period = [p for p in points if start <= p[0] < end]
         base_est = base_load(_minute_means(in_period))
-        pairs = _paired(steps, kept, read, points, base_est)
+        pairs = _paired(steps, kept, read, points, base_est, known)
         paired = list(pairs)
         sessions, pairs = group_bursts(sessions, pairs)  # a thermostat's bursts: one cycling use (#87)
         uses = sessions + pairs
