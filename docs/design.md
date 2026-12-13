@@ -749,7 +749,28 @@ tell *whether* it drew power (a hot tank's thermostat may be open) and *how much
    explained; an on-period counts only if it started or ended with such a step.
 4. **Automatic polarity**: the opposite states are tried too, and the polarity confirmed by more
    steps wins; the report then says `inverted: true`. A pilot-wire radiator heats while its
-   relay is *off*.
+   relay is *off*. Turning a load over needs **real evidence** (#214, add-on 0.62.0+): at
+   least two of the switch's changes confirmed by a step (`FLIP_MIN_MATCHED`), and at least
+   half of all its changes of the day (`FLIP_MIN_SHARE`). One step that happens to fall next
+   to one change is none: the load would be held on for as long as the switch stays in its
+   usual state, at the power of another appliance.
+5. **The state the history starts in is not a change** (#214, `known._initial`). Home
+   Assistant gives the state at the start of the window (`start - context_s`) first; so is
+   the first state known after an unavailability the history starts in. An on-period that
+   begins there has no start to look a step at (it is kept only when it *ends* with a
+   confirmed step), and it does not count in `transitions`. A switch that never changes in
+   the day, or whose only edges are `unavailable` blips, therefore learns no power, has no
+   on-period and marks no step, in either polarity and whatever power was learned before.
+   `analyze` passes the start of the histories down (`since`); a direct call without it
+   counts every state as a change, as before.
+
+   Before that, a switch that stayed `off` for the whole day while some appliance started
+   within 30 s of the start of the history was found inverted on that one step (`transitions`
+   1, `matched` 1) and on for 24 h at that appliance's power: it took the whole `other`
+   energy and the cold appliances' with it, hid the day's small uses, and the registry
+   learned a power for it. On the reference installation one day had a water heater turned
+   over on one matched change of two (0 in its own polarity: the tank was hot), on for
+   10.4 h at the 610 W of another appliance.
 
 Switched loads are resolved first, so their steps are never reused as anonymous activations.
 
@@ -1344,6 +1365,11 @@ the stored day summaries.
 - **Switched loads memory**: power (weighted median, weight × confirmed transitions) and
   polarity (weighted vote) from the days with confirmed transitions; a day without transitions
   keeps the last values, and the add-on uses the learned power as the fallback of such a day.
+  A day that found the load inverted counts only with the evidence the analysis asks for
+  (#214, § 4.3: at least two confirmed transitions), so that a day summary an older version
+  wrote, turned over on one transition, teaches nothing; and a memory whose last day is still
+  among the summaries but no longer counts is dropped (what such days taught alone is
+  forgotten at the next night), while one older than the summaries is carried as before.
 - **Notable peak threshold**: 80 % of the highest of the day's maximum and the highest daily
   maximum of the `peak_window_days` (30) days before, to follow the seasons; or the fixed
   `peak_threshold_w` when set. Daily reports still list the day's own top episodes, so a normal

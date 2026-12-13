@@ -122,6 +122,7 @@ from . import reactive as rx
 from . import small as sm
 from . import variable as vb
 from .groundtruth import Interval, evaluate, own_verdict
+from .known import FLIP_MIN_MATCHED
 from .signatures import duration_band, signature_id
 
 REGISTRY_VERSION = 1
@@ -1486,12 +1487,23 @@ def _carried(old, carry, days_w) -> dict:
 def _switched_memory(prev, summaries, day_weight, carry, config) -> list[dict]:
     """Learned power and polarity of the switch-driven loads. Only days on
     which some transitions were confirmed by the load count; a day without
-    transitions keeps the last known values."""
+    transitions keeps the last known values.
+
+    A day that found the load opposite to its configuration counts only with
+    the evidence the analysis now asks for (#214, ``known.FLIP_MIN_MATCHED``):
+    a day summary of an older version may hold a load turned over on one
+    matched transition, on for the whole day at the power of another
+    appliance. What was learned from such days alone is forgotten: a memory
+    whose last day is still among the summaries, and no longer counts, has
+    nothing left under it (a memory older than the summaries is carried)."""
     obs: dict[str, list[tuple[str, dict, float]]] = {}
     for d in sorted(summaries):
         for k in summaries[d].get("known_loads") or []:
             entity = k.get("entity_id")
-            if entity and (k.get("matched") or 0) > 0 and (k.get("power_w") or 0) > 0:
+            matched = k.get("matched") or 0
+            if k.get("inverted") and matched < FLIP_MIN_MATCHED:
+                continue
+            if entity and matched > 0 and (k.get("power_w") or 0) > 0:
                 obs.setdefault(entity, []).append((d, k, day_weight[d]))
 
     old = {x["entity_id"]: x for x in (prev or {}).get("switched_loads", [])}
@@ -1499,6 +1511,8 @@ def _switched_memory(prev, summaries, day_weight, carry, config) -> list[dict]:
     for entity in sorted(set(obs) | set(old)):
         rows = obs.get(entity)
         if not rows:
+            if old[entity].get("last_seen") in summaries:
+                continue  # learned from days that no longer count (#214)
             x = dict(old[entity])
             x["weight"] = round(x.get("weight", 0.0) * carry, 6)
             if x["weight"] >= config.forget_weight:

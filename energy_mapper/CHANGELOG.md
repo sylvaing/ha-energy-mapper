@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.62.0
+
+- A switched load is **no longer turned over, or held on, by a single
+  step** (#214).
+  - The state a switch is in where the day's history starts is not a change
+    of it (nor is the first state known after an unavailability the history
+    starts in): an on-period that begins there is kept only when it ends
+    with a confirmed step, and it no longer counts in `transitions`. A
+    switch that does not change in the day, or whose only edges are
+    `unavailable` blips, learns no power and has no on-period.
+  - The automatic polarity finds a load inverted only on real evidence: at
+    least two of the switch's changes confirmed by a step of the house, and
+    at least half of all its changes of the day.
+  - Before, a switch that stayed `off` all day was found inverted when some
+    appliance started within 30 s of the start of the history
+    (`transitions: 1, matched: 1`): on for 24 h at that appliance's power,
+    it took the day's `other` energy and the cold appliances', and the
+    registry learned a power for it, which made the integration create an
+    appliance.
+  - The registry no longer counts a day that found a load inverted on
+    fewer than two confirmed transitions (the day summaries an older
+    version wrote), and forgets at the next night what such days alone
+    taught. An appliance the integration already created from such a
+    memory is not removed: delete it in the panel.
+
 ## 0.61.0
 
 - The panel **shows held signatures** (#212, integration 0.42.0).

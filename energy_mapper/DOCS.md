@@ -786,7 +786,11 @@ A heating the steps did not find at all is still recognised from the curve.
 The registry also remembers the **switched loads** (power and polarity
 learned on the days with transitions, with the same decay; a day without
 transitions keeps the last known values, and the learned power is used when
-a day has nothing to measure it) and the threshold of the **notable peaks**:
+a day has nothing to measure it; since add-on 0.62.0, #214, a load is found
+inverted only when at least two of its switch's changes of the day, and
+half of them, come with a step of the house, the state the switch is in
+when the day's history starts is not a change, and what an older version
+learned from a day turned over on a single transition is forgotten) and the threshold of the **notable peaks**:
 80 % of the highest power of the last `peak_window_days` days, or of the day
 itself when higher, to follow the seasons (a fixed `peak_threshold_w` replaces
 it). Every daily report still lists the day's top episodes; only those that
