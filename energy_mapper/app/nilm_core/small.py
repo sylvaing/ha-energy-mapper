@@ -27,12 +27,23 @@ measured by its runs (an appliance followed by its state, a dishwasher or
 a dryer) hides the level only in the minutes where it draws more than
 ``idle_w`` above its baseline: its state lasts hours, most of them at
 nothing (:func:`active_spans`). What the house draws above that baseline
-during the state is the load's, so a use that starts then is not seen, and
-no use is followed or paired across a stretch of more than
+during the state is the load's, so a use that starts then is not seen
+there, and no use is followed through a stretch of more than
 ``hidden_gap_s`` where the load draws (:meth:`Level.block`). The
 **floor** of a stretch is a low quantile of its known minutes: what
 the house draws there once the short-lived loads on top (a compressor
 nothing follows, a lamp) are left out.
+
+**Around such a stretch** (#218) a use is read on what is seen of it.
+Two steps alike, one on each side, are one use when the level is raised
+before the stretch and after it and comes out of it where it went in
+(:func:`across_ok`). One step followed as far as the stretch is a use
+whose other end is behind it when, beyond the stretch, the house is back
+where it is on the other side of the step (:func:`find_stop`): it is
+reported as far as it was seen, that end ``unknown``. Inside the stretch
+nothing is read: a dishwasher's pump draws what a television does, for a
+quarter of an hour at a time, and a heat-pump dryer moves by more than
+that from one minute to the next.
 
 **An edge** (:class:`Edge`) is a low step, or two of the same sign within
 ``merge_s`` with no other between them: an appliance that stops in two
@@ -146,6 +157,15 @@ class SmallConfig:
     # the level is unknown in the minutes where it is under zero by more than this (#219):
     # more was taken out than the house draws, and what is left is not a floor. None: read
     over_w: float | None = 50.0
+    # where it draws for longer than ``hidden_gap_s`` no use is followed, but one may be
+    # read on the two sides of such a stretch (#218). Two steps are one use across it when
+    # the level is seen raised on both sides (``across_ok``) and the steps are the same
+    # size within this share of the usual tolerance: the level says less, the steps must
+    # say more. None: never
+    across_tol: float | None = 0.5
+    # one step followed as far as such a stretch is a use whose other end is behind it
+    # when, beyond the stretch, the house is back where it is on the other side of the step
+    hidden_end: bool = True
     mask_margin_s: float = 60.0  # unknown around a step of the fixed thresholds or of a switched load
     # the steps of these runs of the cold appliances are theirs: not paired here
     cold_steps: tuple[str, ...] = (DETECTED, COMPLETED)
@@ -161,8 +181,8 @@ class SmallConfig:
     # a use is a known signature's (``small_models``): its power within this of the signature's
     model_tol: float = 0.12
 
-    def same_size(self, on_w: float, off_w: float) -> bool:
-        return abs(on_w - off_w) <= max(self.pair_tol_w, self.pair_tol * on_w)
+    def same_size(self, on_w: float, off_w: float, share: float = 1.0) -> bool:
+        return abs(on_w - off_w) <= share * max(self.pair_tol_w, self.pair_tol * on_w)
 
 
 SMALL = SmallConfig()
@@ -190,6 +210,7 @@ class Level:
     ):
         self.bucket_s = bucket_s
         self.blocked: list[bool] | None = None  # see :meth:`block`
+        self.barred: set[int] = set()  # ... those nothing is read around either
         self.t0 = points[0][0] if points else 0.0
         n = int((points[-1][0] - self.t0) // bucket_s) + 1 if points else 0
         groups: list[list[float]] = [[] for _ in range(n)]
@@ -231,18 +252,53 @@ class Level:
     def __len__(self) -> int:
         return len(self.values)
 
-    def block(self, start: float, end: float) -> None:
-        """No use may be followed or paired across ``[start, end]``."""
+    def block(self, start: float, end: float, around: bool = True) -> None:
+        """No use may be followed or paired across ``[start, end]``.
+        ``around`` false: nor read around it (:meth:`bars`)."""
         if self.blocked is None:
             self.blocked = [False] * len(self.values)
         for k in range(max(self.index(start), 0), min(self.index(end), len(self.values) - 1) + 1):
             self.blocked[k] = True
+            if not around:
+                self.barred.add(k)
+
+    def bars(self, i: int, j: int) -> bool:
+        """Whether the blocked buckets ``[i, j)`` hold one a use is not read
+        around (#219): the level under zero. A connected appliance hides
+        what the house does behind a load that is known, and what is seen
+        on its two sides can vouch for a use (#218); where the level is
+        under zero, what was taken out is wrong by an amount, and over a
+        span, that nothing gives, and the minutes beside it are as
+        likely off as it is."""
+        return any(k in self.barred for k in range(i, j))
 
     def crosses(self, start: float, end: float) -> bool:
         """Whether ``[start, end]`` holds a blocked bucket."""
         if self.blocked is None:
             return False
         return any(self.blocked[max(self.index(start), 0) : max(self.index(end) + 1, 0)])
+
+    def hidden(self, start: float, end: float) -> list[tuple[int, int]]:
+        """The stretches of blocked buckets ``[i, j)`` that ``[start, end]``
+        holds or touches, each one whole."""
+        if self.blocked is None:
+            return []
+        n = len(self.blocked)
+        out: list[tuple[int, int]] = []
+        k = max(self.index(start), 0)
+        last = min(self.index(end), n - 1)
+        while k <= last:
+            if not self.blocked[k]:
+                k += 1
+                continue
+            i = j = k
+            while i > 0 and self.blocked[i - 1]:
+                i -= 1
+            while j < n and self.blocked[j]:
+                j += 1
+            out.append((i, j))
+            k = j
+        return out
 
     def index(self, ts: float) -> int:
         return int((ts - self.t0) // self.bucket_s)
@@ -440,12 +496,14 @@ def level_of(
     masks = masks_of(acts, known, cfg.mask_margin_s, cfg.idle_w, cfg.bucket_s)
     level = Level(points, masks, runs if runs.runs else None, cfg.bucket_s, cfg.over_w)
     # where the level was under zero for longer than the stop of a use may stay unknown,
-    # what the house did is not known: no use is followed, nor paired, across (#219)
+    # what the house did is not known: no use is followed, nor paired, across, and none
+    # is read around it either (#219)
     for i, j in _clusters(level.under, int(cfg.hidden_gap_s // cfg.bucket_s)):
-        level.block(level.start(i), level.start(j))
+        level.block(level.start(i), level.start(j), around=False)
     if cfg.idle_w is not None:
         # what a load measured by its runs hides for longer than the stop of a
-        # use may stay unknown: no use is followed, nor paired, across it
+        # use may stay unknown: no use is followed through it (around it:
+        # ``across_ok``, ``_ends_hidden``)
         for k in known:
             for a, b in active_spans(getattr(k, "profile", None) or (), cfg.idle_w, cfg.bucket_s):
                 if b - a > cfg.hidden_gap_s:
@@ -532,7 +590,7 @@ def _stays_up(level: Level, start: float, end: float, bar: float, hold: int) -> 
     return True
 
 
-def pair_ok(
+def across_ok(
     level: Level,
     start: float,
     end: float,
@@ -541,13 +599,83 @@ def pair_ok(
     span: tuple[float, float] | None = None,
 ) -> bool:
     """Whether the level supports a use of ``power_w`` from ``start`` to
+    ``end`` that runs across one stretch no use is followed across
+    (:meth:`Level.block`, #218). What the level did in the stretch is not
+    known, so the use must be seen going into it and coming out of it:
+
+    * the stretch lies between the two steps, and the known minutes on its
+      two sides are ``min_cover`` of the use (the stretch counted): a use
+      is not mostly what nobody saw;
+    * the floor of the minutes after the on-step (those before the
+      stretch, ``ref_s`` at most) is above the floor before the use by
+      ``raised`` of the step, and the floor of the minutes before the
+      off-step (those after the stretch) above the floor after the use as
+      much, as for any pair;
+    * the house did not change by more than ``back`` of the step behind
+      the stretch: the floor it comes out at against the floor it goes in
+      at (``ref_s`` on each side, inside the use). More than that, and the
+      use itself may have stopped there;
+    * that change left out, the level never stays under the higher of the
+      two outer floors plus ``raised`` of the step: the rule of any pair,
+      where only what the load that hides the stretch may have covered is
+      forgiven. Each side held against the floor on its own side alone,
+      an evening's level is above the night's floor for hours, and the
+      off-step of one use pairs with an on-step six hours before it.
+
+    One stretch only: between two of them, neither step vouches for the
+    level."""
+    g = cfg.guard_s
+    first, last = span or (start, end)
+    spans = level.hidden(first, last)
+    if len(spans) != 1 or level.bars(*spans[0]):
+        return False
+    left, right = level.start(spans[0][0]), level.start(spans[0][1])  # the stretch, in time
+    if not (start + g < left and right < end - g):
+        return False  # a step of the use is in the stretch
+    seen = len(level.known(start + g, left)) + len(level.known(right, end - g))
+    total = level.buckets(start + g, end - g)
+    if total <= 0 or seen < max(cfg.min_ref, cfg.min_cover * total):
+        return False
+    q, n = cfg.floor_q, cfg.min_ref
+    before = level.floor(first - g - cfg.ref_s, first - g, q, n)
+    after = level.floor(last + g, last + g + cfg.ref_s, q, n)
+    head = level.floor(start + g, min(start + g + cfg.ref_s, left), q, n)
+    tail = level.floor(max(end - g - cfg.ref_s, right), end - g, q, n)
+    entry = level.floor(max(left - cfg.ref_s, start + g), left, q, n)
+    leave = level.floor(right, min(right + cfg.ref_s, end - g), q, n)
+    if None in (before, after, head, tail, entry, leave):
+        return False
+    need = cfg.raised * power_w
+    shift = leave - entry  # what the house changed by behind the stretch
+    return (
+        head - before >= need
+        and tail - after >= need
+        and abs(shift) <= cfg.back * power_w
+        and _stays_up(level, start + g, left, max(before, after - shift) + need, cfg.hold)
+        and _stays_up(level, right - level.bucket_s, end - g, max(before + shift, after) + need, cfg.hold)
+    )
+
+
+def pair_ok(
+    level: Level,
+    start: float,
+    end: float,
+    power_w: float,
+    cfg: SmallConfig = SMALL,
+    span: tuple[float, float] | None = None,
+    across: bool = False,
+) -> bool:
+    """Whether the level supports a use of ``power_w`` from ``start`` to
     ``end`` (see the module: raised at both ends, and never back down in
     between). ``span``: the outer times of its two edges, when they are
-    made of two steps (``start`` and ``end`` are then the inner ones)."""
+    made of two steps (``start`` and ``end`` are then the inner ones).
+    ``across``: the use may run across a stretch where a connected
+    appliance draws (:func:`across_ok`, #218); else such a use is refused."""
     g = cfg.guard_s
     first, last = span or (start, end)
     if level.crosses(first, last):
-        return False  # a connected appliance ran in between: what the level did then is not known
+        # a connected appliance drew in between: what the level did then is not known
+        return across and across_ok(level, start, end, power_w, cfg, span)
     inside = level.known(start + g, end - g)
     total = level.buckets(start + g, end - g)
     if total <= 0 or len(inside) < max(cfg.min_ref, cfg.min_cover * total):
@@ -622,7 +750,9 @@ def pair_long(
             if not cfg.same_size(u.size, d.size) or not rx.same_load(u.steps, d.steps, rcfg):
                 continue
             power = (u.size + d.size) / 2
-            if pair_ok(level, u.last, d.first, power, cfg, (u.first, d.last)):
+            # across a stretch a connected appliance hides, only two steps that are alike
+            across = cfg.across_tol is not None and cfg.same_size(u.size, d.size, cfg.across_tol)
+            if pair_ok(level, u.last, d.first, power, cfg, (u.first, d.last), across):
                 merged = len(u.steps) + len(d.steps) > 2
                 found.append((merged, d.first - u.last, abs(u.size - d.size) / power, len(found), u, d))
     out: list[Activation] = []
@@ -654,17 +784,20 @@ def find_stop(
     """Where the level raised by a step of ``power_w`` at ``ts`` stops:
     walking forwards from an on-step (backwards from an off-step), the last
     minute it is seen raised, and how that end is known: ``level`` (it
-    stays back down after it) or, with ``open_end``, ``unknown`` (the
-    level is not known for longer than ``hidden_gap_s`` beyond it). None
+    stays back down after it) or ``unknown``: the walk reached a stretch
+    no use is followed across with the house back where it was beyond it
+    (:func:`_ends_hidden`, #218), or, with ``open_end``, the level is not
+    known for longer than ``hidden_gap_s`` beyond that minute. None
     when the use cannot be kept (see the module). ``near``: the floor on
     the other side of the step when the caller knows it better than the
     level there (a taught appliance, :mod:`.taught`)."""
     g = cfg.guard_s
-    if near is None and forward:
-        near = level.floor(ts - g - cfg.ref_s, ts - g, cfg.floor_q, cfg.min_ref)
-    elif near is None:
-        near = level.floor(ts + g, ts + g + cfg.ref_s, cfg.floor_q, cfg.min_ref)
-    if near is None:
+    beside = level.known(ts - g - cfg.ref_s, ts - g) if forward else level.known(ts + g, ts + g + cfg.ref_s)
+    if near is not None:
+        beside = []  # the caller's floor: nothing to check it against
+    elif len(beside) >= cfg.min_ref:
+        near = _quantile(beside, cfg.floor_q)
+    else:
         return None
     bar = near + cfg.raised * power_w
     step = 1 if forward else -1
@@ -698,8 +831,13 @@ def find_stop(
     total = abs(raised_at - level.index(ts)) or 1
     if not cfg.min_s <= duration <= cfg.max_s or known < max(cfg.min_ref, cfg.min_cover * total):
         return None
-    first_down = None if hidden else level.start(down[0]) if forward else level.start(down[0] + 1)
-    if first_down is None or abs(first_down - stop) > cfg.hidden_gap_s:
+    if hidden:
+        # the minutes right beside the step, on its other side
+        close = beside[-cfg.min_ref :] if forward else beside[: cfg.min_ref]
+        seen = _ends_hidden(level, k, stop, near, close, power_w, forward, cfg)
+        return (stop, OPEN) if seen or cfg.open_end else None
+    first_down = level.start(down[0]) if forward else level.start(down[0] + 1)
+    if abs(first_down - stop) > cfg.hidden_gap_s:
         # the other end is somewhere in minutes that are not known: with
         # ``open_end`` the use is kept as far as it was seen
         return (stop, OPEN) if cfg.open_end else None
@@ -710,6 +848,51 @@ def find_stop(
     if far is None or abs(far - near) > cfg.back * power_w:
         return None
     return stop, LEVEL
+
+
+def _ends_hidden(
+    level: Level,
+    k: int,
+    stop: float,
+    near: float,
+    close: Sequence[float],
+    power_w: float,
+    forward: bool,
+    cfg: SmallConfig,
+) -> bool:
+    """Whether a use followed from a step as far as the blocked bucket
+    ``k`` has its other end in that stretch (#218):
+
+    * it was seen raised up to the stretch: ``stop``, its last raised
+      minute, is within ``hidden_gap_s`` of it;
+    * beyond the stretch the floor is back within ``back`` of the step of
+      ``near``, the floor on the other side of the step: the house is where
+      it was, by about the step, so what raised it started (or stopped)
+      while the load that hides the stretch drew. With a floor that is
+      still raised there, the use goes on past the stretch, and only its
+      other step can say how far (:func:`across_ok`);
+    * the level is at ``near`` right beside the step (``close``, its first
+      known minutes there, when ``near`` was read on them): a floor reached
+      a quarter of an hour after the step is another load stopping, and
+      the step one of a short use that rode on a longer one. Nothing else
+      vouches for this use at its hidden end, so its step must be its own."""
+    if not cfg.hidden_end:
+        return False
+    i, j = level.hidden(level.start(k), level.start(k))[0]
+    if level.bars(i, j):
+        return False
+    edge = level.start(i if forward else j)
+    if forward:
+        far = level.floor(level.start(j), level.start(j) + cfg.ref_s, cfg.floor_q, cfg.min_ref)
+    else:
+        far = level.floor(level.start(i) - cfg.ref_s, level.start(i), cfg.floor_q, cfg.min_ref)
+    lee = cfg.back * power_w
+    return (
+        abs(edge - stop) <= cfg.hidden_gap_s
+        and far is not None
+        and abs(far - near) <= lee
+        and (not close or abs(statistics.median(close) - near) <= lee)
+    )
 
 
 def complete(

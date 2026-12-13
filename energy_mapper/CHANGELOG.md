@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.63.0
+## 0.64.0
 
 - **No use is read on a level under zero any more** (#219). With the
   adaptive threshold, the long small uses are accepted on the level of the
@@ -13,9 +13,9 @@
     to them. A floor is no longer measured on them, and they no longer
     count as the level "back down".
   - **No use is followed or paired across** a stretch with more than a
-    quarter of an hour of such minutes, as across the minutes where an
-    appliance followed by its state draws: what the house did then is not
-    known.
+    quarter of an hour of such minutes, and none is read around it as one
+    is around a connected appliance's cycle (0.63.0): what was taken out
+    there is wrong by an amount nothing gives.
 - **A pair of steps made while a switched load runs must show once that
   load is taken out** (#219): the main source of those minutes. A water
   heater on its relay keeps the curve far above the base for hours, so the
@@ -31,6 +31,31 @@
     starts and ends with a step it explains): a closed relay whose heater
     the thermostat has cut says nothing.
   - Nothing changes without a switched load in step mode.
+
+## 0.63.0
+
+- A small appliance on for hours is **found around a connected appliance's
+  cycle** (#218; adaptive threshold). While an appliance followed by its
+  state (a dishwasher, a dryer) draws for more than a quarter of an hour,
+  the level of the curve is not read, and until now no use was followed
+  nor paired across such a stretch: on a real house, where those
+  appliances run on most days, this is the first cause of the television
+  sessions that are not found (five of twelve).
+  - **The cycle in the middle of the use**: its two steps are one use when
+    they are alike (half the usual tolerance), the level is raised before
+    the cycle and after it, comes out of the cycle where it went in (within
+    40 % of the step) and, that change left out, never comes back down to
+    the floors outside the use. The cycle may hide half of the use at most.
+  - **One end behind the cycle**: a use followed from its step as far as the
+    cycle is kept, as far as it was seen (30 minutes at least) and that end
+    `unknown`, when beyond the cycle the house is back where it is on the
+    other side of the step, and the level is at that floor right beside the
+    step.
+  - Inside the cycle nothing is read: a dishwasher's pump draws what a
+    television does, and a use that lies wholly inside is not found. The
+    energy of the hidden part stays the connected appliance's.
+  - `SmallConfig.across_tol = None` and `hidden_end = False` give the
+    former rule back.
 
 ## 0.62.0
 

@@ -260,6 +260,13 @@ class NegativeLevelTests(unittest.TestCase):
         self.assertFalse(level.crosses(on, T + 85 * MIN))
         self.assertFalse(sm.pair_ok(level, on, off, 100))
         self.assertIsNone(sm.find_stop(level, on, 100, True))
+        # nor is it read around the stretch, as it is around a connected
+        # appliance's cycle (#218): the same stretch hidden by such a load
+        self.assertFalse(sm.pair_ok(level, on, off, 100, across=True))
+        beside = sm.Level(points)
+        beside.block(T + 90 * MIN, T + 130 * MIN)
+        beside.mask(T + 90 * MIN, T + 130 * MIN)
+        self.assertTrue(sm.pair_ok(beside, on, off, 100, across=True))
         # the same level, the stretch only unknown: the use would be made
         open_ = sm.Level(
             points, sm.masks_of([self.wrong_pair(90, 130)], (), 60.0), minus=phantom(90, 130, 600)

@@ -132,7 +132,7 @@ one cycling use too, from its fourth regular burst.
   add-on 0.56.0 a pair whose two steps are far apart in size must also show once the surer
   uses running with it are taken out of the curve; since add-on 0.57.0 a switch-on
   freed from a dropped pair no longer takes a switch-off later than the one it was dropped
-  with; since add-on 0.63.0 a pair made while a switched load runs, a water heater on its
+  with; since add-on 0.64.0 a pair made while a switched load runs, a water heater on its
   relay, must also show once that load is taken out of the curve). Since add-on 0.58.0 a candidate whose "heating" is smaller loads adding up to the
   programme's heating power over a busy hour (the steps found uses of 1.6 kW under a phase
   of 2.2 kW) is no longer counted as a cycle of that programme. A
@@ -763,7 +763,11 @@ on/off states come with real-time detection
   not show them. With the adapted threshold (add-on 0.19.0), a small appliance on for hours
   (a television at about 100 W) is found as one use when the level of the curve shows it from
   start to end, and becomes a signature once it came back on several days; in a busy
-  evening, when another small load stops while it is on, it is cut short or missed.
+  evening, when another small load stops while it is on, it is cut short or missed. While
+  an appliance followed by its state (a dishwasher, a dryer) draws, the level cannot be
+  read: since add-on 0.63.0 the use is still found around such a cycle (whole when the cycle
+  is in its middle, from the end of the cycle when it started during it), not when it lies
+  wholly inside it.
 - **Ovens**: an oven holds its temperature with short full-power pulses at irregular
   intervals, which the analysis reads as a dozen small signatures. With the experimental
   *pulse trains* option (add-on 0.33.0, off by default) a bake is one use of one signature;
@@ -1024,7 +1028,7 @@ quatrième rafale régulière.
   tailles éloignées doit aussi se voir une fois retranchées de la courbe les utilisations
   plus sûres qui tournent en même temps ; depuis l'add-on 0.57.0, un allumage libéré d'une
   paire écartée ne prend plus une extinction postérieure à celle avec laquelle il a été
-  écarté ; depuis l'add-on 0.63.0, une paire faite pendant qu'un appareil piloté tourne, un
+  écarté ; depuis l'add-on 0.64.0, une paire faite pendant qu'un appareil piloté tourne, un
   chauffe-eau sur son relais, doit aussi se voir une fois cet appareil retranché de la
   courbe). Depuis l'add-on 0.58.0, un candidat dont la « chauffe » est une addition de
   charges plus petites qui atteint la puissance de chauffe du programme pendant une heure
@@ -1721,7 +1725,15 @@ La puissance et l'état de marche en direct viendront avec la détection en temp
   réfrigérateur ou congélateur qu'elle y trouve ; pendant les heures chargées elle ne peut pas
   suivre leurs cycles et estime leur énergie d'après le rythme des heures calmes. Deux
   appareils de froid aux mêmes marches de puissance ne sont pas distingués, et la vue en
-  direct ne les montre pas.
+  direct ne les montre pas. Avec le seuil adapté (add-on 0.19.0), un petit appareil allumé
+  des heures (un téléviseur à environ 100 W) est retrouvé comme un seul usage quand le
+  niveau de la courbe le montre du début à la fin, et devient une signature une fois revenu
+  sur plusieurs jours ; lors d'une soirée chargée, quand une autre petite charge s'arrête
+  pendant qu'il est allumé, il est coupé court ou manqué. Tant qu'un appareil suivi par son
+  état (lave-vaisselle, sèche-linge) consomme, le niveau ne peut pas être lu : depuis
+  l'add-on 0.63.0 l'usage est tout de même retrouvé autour d'un tel cycle (entier quand le
+  cycle est en son milieu, à partir de la fin du cycle quand il a commencé pendant), pas
+  quand il est tout entier à l'intérieur.
 - **Fours** : un four tient sa température par de courtes impulsions à pleine puissance, à
   intervalles irréguliers, que l'analyse lit comme une douzaine de petites signatures. Avec
   l'option expérimentale *trains d'impulsions* (add-on 0.33.0, désactivée par défaut), une

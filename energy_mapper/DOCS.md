@@ -239,13 +239,19 @@ measured noise:
   that fails these tests is not reported: missing one is preferred to
   inventing one. While an appliance followed by its state (a dishwasher,
   a dryer) draws, the curve cannot be read for this (add-on 0.20.1+: only
-  while it draws, no longer during its whole state): a small appliance that
-  starts during such a cycle is not found that time. Where more was taken
-  out of the curve than the house drew (add-on 0.63.0+: the level is more
+  while it draws, no longer during its whole state). Since add-on 0.63.0 a
+  small appliance is still found **around** such a cycle, on what the curve
+  shows of it outside: as one use when the cycle is in its middle (its two
+  steps alike, the level raised before the cycle and after it, at the same
+  height), and from the end of the cycle when it started during it (or up
+  to its start when it stopped during it): that end is then `unknown` in
+  the report, and the use is no longer than what was seen. A small
+  appliance on only while such a cycle draws is not found that time. Where more was taken
+  out of the curve than the house drew (add-on 0.64.0+: the level is more
   than 50 W under zero, mostly under a use made of two steps that were not
   one appliance's), the level is unknown too: nothing is compared with
   those minutes, and no use is read across more than a quarter of an hour
-  of them. Such a use is first only listed (`small_uses`, `long`).
+  of them, nor around them as it is around such a cycle. Such a use is first only listed (`small_uses`, `long`).
   When it comes back, 4 uses on 3 different days at the same power, it
   becomes a **signature of kind `small`** (`small-90w`), proposed for review
   like any other: name it, validate it, make it an appliance. From the next
@@ -768,7 +774,7 @@ size (three quarters of what the pairing tolerates, or more) must also show
 once the uses whose steps agree are taken out of the curve while they run
 (40 % of its power): another appliance running no longer makes one use of
 two appliances' steps.
-Since add-on 0.63.0 a pair made while a switched load in step mode runs (a
+Since add-on 0.64.0 a pair made while a switched load in step mode runs (a
 water heater on its relay) must also show once that load is taken out: the
 readings where the relay's load draws, between two steps of its own, and
 the curve holds it are read without it, and their median must stay 40 % of
