@@ -63,6 +63,11 @@ from . import cycles as mp
 from .steps import Step
 
 UNAVAILABLE = {"unavailable", "unknown", ""}
+# the opposite polarity is kept (``auto_polarity``, #214) only when at least
+# this many of the switch's changes are confirmed by the load ...
+FLIP_MIN_MATCHED = 2
+# ... and they are at least this share of all its changes of the day
+FLIP_MIN_SHARE = 0.5
 STEP, RUN, VARIABLE = "step", "run", "variable"
 PROFILED = (RUN, VARIABLE)  # the modes measured from the residual load over their runs
 Segment = tuple[float, float, float]  # [t0, t1) at a constant power (W)
@@ -179,7 +184,7 @@ class KnownLoad:
     entity_id: str
     power_w: float  # measured (median of matched steps) or configured
     intervals: list[tuple[float, float]] = field(default_factory=list)
-    transitions: int = 0  # entity on/off changes seen
+    transitions: int = 0  # entity on/off changes seen (the state the history starts in is none)
     matched: int = 0  # changes that had a matching step in the load
     on_states: tuple[str, ...] = ("on",)  # states in which it consumes
     inverted: bool = False  # True when found opposite to the configuration
@@ -254,13 +259,17 @@ def resolve_switched_load(
     window_s: float = 30.0,
     points: Sequence[tuple[float, float]] | None = None,
     run_config: RunMeasureConfig | None = None,
+    since: float | None = None,
 ) -> KnownLoad:
     """Learn the load's power from the steps at its transitions and keep the
     on-periods during which it actually drew power. Matched steps are marked
     as explained so they are not analysed again.
 
-    With ``auto_polarity``, the opposite states are tried too, and the
-    polarity with more transitions confirmed by the load wins.
+    With ``auto_polarity``, the opposite states are tried too; they win only
+    on real evidence (:func:`_either_polarity`). ``since``: where the
+    history starts. The state it starts in is not a change of the switch
+    (:func:`_initial`): a switch that never changes in the day learns no
+    power and has no on-period (#214).
 
     An operation-state load (``cfg.measure == "run"``) is measured from the
     residual ``points`` over each run instead (:func:`resolve_state_load`)."""
@@ -271,22 +280,50 @@ def resolve_switched_load(
         load = resolve_state_load(cfg, states, points, until, run_config, variable=True)
         mark_inside(load, steps, (run_config or RunMeasureConfig()).variable_margin_s)
         return load
-    load, marked = _either_polarity(cfg, states, steps, until, threshold, window_s)
+    load, marked = _either_polarity(cfg, states, steps, until, threshold, window_s, since)
     for s in marked:
         s.explained_by = cfg.name
     return load
 
 
-def _either_polarity(cfg, states, steps, until, threshold, window_s):
+def _initial(states: Sequence[tuple[float, str]], since: float | None) -> float | None:
+    """The time of the state the history starts in (None when it starts with
+    a change of the switch, or when ``since``, where the history starts, is
+    not known). ``states`` sorted.
+
+    Home Assistant gives the state at the start of the window first: it is
+    where the switch already was, not a change (#214). So is the first state
+    known after an unavailability the history starts in: what the switch was
+    before is not known. A step of the house next to it says nothing of the
+    load."""
+    if since is None:
+        return None
+    for i, (ts, s) in enumerate(states):
+        if s not in UNAVAILABLE:
+            return ts if ts <= since or i > 0 else None
+    return None
+
+
+def _either_polarity(cfg, states, steps, until, threshold, window_s, since=None):
     """:func:`_resolve` with the configured states, or with the opposite
-    ones (``auto_polarity``) when more transitions agree with the load."""
-    load, marked = _resolve(cfg, cfg.on_states, states, steps, until, threshold, window_s)
+    ones (``auto_polarity``) when more transitions agree with the load.
+
+    Turning a load over needs real evidence (#214): at least
+    ``FLIP_MIN_MATCHED`` changes of the switch confirmed by the load, and at
+    least ``FLIP_MIN_SHARE`` of all its changes of the day. One step that
+    happens to fall next to a change is no evidence: the load would be held
+    on for as long as the switch stays in its usual state."""
+    load, marked = _resolve(cfg, cfg.on_states, states, steps, until, threshold, window_s, since=since)
     if cfg.auto_polarity:
         seen = {s for _, s in states if s not in UNAVAILABLE}
         opposite = tuple(sorted(seen - set(cfg.on_states)))
         if opposite:
-            alt, alt_marked = _resolve(cfg, opposite, states, steps, until, threshold, window_s)
-            if alt.matched > load.matched:
+            alt, alt_marked = _resolve(cfg, opposite, states, steps, until, threshold, window_s, since=since)
+            if (
+                alt.matched > load.matched
+                and alt.matched >= FLIP_MIN_MATCHED
+                and alt.matched >= FLIP_MIN_SHARE * alt.transitions
+            ):
                 alt.inverted = True
                 load, marked = alt, alt_marked
     return load, marked
@@ -300,6 +337,7 @@ def explain_low_steps(
     load: KnownLoad | None,
     tol_w: float,
     window_s: float = 30.0,
+    since: float | None = None,
 ) -> list[Step]:
     """The low steps of the adaptive threshold (#88) that a switched load's
     transitions make (#99), marked ``explained_by`` it and returned.
@@ -320,7 +358,8 @@ def explain_low_steps(
     The load itself is left as it is: its power, its on-periods and its
     energy are still those of the steps of the fixed thresholds. A
     run-mode load marks no step (it is transparent to the detection); a
-    variable one (#16) marks every low step inside its runs."""
+    variable one (#16) marks every low step inside its runs. ``since``:
+    where the history starts (:func:`_initial`)."""
     if cfg.measure == RUN:
         return []
     if cfg.measure == VARIABLE:
@@ -328,18 +367,25 @@ def explain_low_steps(
     states = sorted(states, key=lambda x: x[0])
     threshold = 2 * tol_w  # the tolerance of _resolve is half the threshold it is given
     if load is not None and load.matched and load.power_w > 0:
-        _, marked = _resolve(cfg, load.on_states, states, low, until, threshold, window_s, load.power_w)
+        _, marked = _resolve(
+            cfg, load.on_states, states, low, until, threshold, window_s, load.power_w, since
+        )
     else:
-        _, marked = _either_polarity(cfg, states, low, until, threshold, window_s)
+        _, marked = _either_polarity(cfg, states, low, until, threshold, window_s, since)
     for s in marked:
         s.explained_by = cfg.name
     return marked
 
 
-def _resolve(cfg, on_states, states, steps, until, threshold, window_s, power_w=None):
+def _resolve(cfg, on_states, states, steps, until, threshold, window_s, power_w=None, since=None):
     """``power_w``: the load's power when it is already known (else the
-    median of the candidate steps, or the configured power)."""
+    median of the candidate steps, or the configured power).
+
+    The state the history starts in (:func:`_initial`, with ``since``) is
+    not a change of the switch (#214): an on-period that begins there has no
+    start to look a step at, and is kept only when it ends with one."""
     periods = state_intervals(states, on_states, until)
+    first = _initial(states, since)
     step_ts = [s.ts for s in steps]
     free = lambda s: not s.explained_by  # noqa: E731 - steps of other known loads are taken
 
@@ -347,7 +393,9 @@ def _resolve(cfg, on_states, states, steps, until, threshold, window_s, power_w=
     ups: list[tuple[Step, float]] = []
     downs: list[tuple[Step, float]] = []
     for a, b in periods:
-        near_a = [s for s in _near(steps, step_ts, a, window_s) if s.delta > 0 and free(s)]
+        near_a = (
+            [s for s in _near(steps, step_ts, a, window_s) if s.delta > 0 and free(s)] if a != first else []
+        )
         if near_a:
             ups.append((max(near_a, key=lambda s: s.delta), a))
         if b < until:
@@ -358,7 +406,7 @@ def _resolve(cfg, on_states, states, steps, until, threshold, window_s, power_w=
     power = power_w if power_w is not None else statistics.median(sizes) if sizes else cfg.power_w
 
     load = KnownLoad(cfg.name, cfg.entity_id, round(power, 1), on_states=tuple(on_states))
-    load.transitions = len(periods) + sum(1 for _, b in periods if b < until)
+    load.transitions = sum(1 for a, _ in periods if a != first) + sum(1 for _, b in periods if b < until)
     if power <= 0:
         return load, []
 

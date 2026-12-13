@@ -399,6 +399,7 @@ def explain_low_steps_of(
     histories: dict[str, list[tuple[float, str]]] | None = None,
     known: list[KnownLoad] | None = None,
     until: float | None = None,
+    since: float | None = None,
 ) -> None:
     """Mark the low steps something measured explains (#88, #99), before
     anything reads them (the cold appliances, the small uses).
@@ -409,7 +410,7 @@ def explain_low_steps_of(
     transitions make are then marked ``explained_by`` that load (#99,
     :func:`~.known.explain_low_steps`; ``histories``, ``known`` the loads of
     :func:`resolve_known` and ``until`` the end of the analysis: without
-    them nothing is)."""
+    them nothing is; ``since``: where the histories start, #214)."""
     low = sorted((s for s in steps if s.low), key=lambda s: s.ts)
     if not low:
         return
@@ -424,7 +425,7 @@ def explain_low_steps_of(
     if histories is not None and until is not None:
         loads = known or [None] * len(config.switched_loads)
         for c, load in zip(config.switched_loads, loads, strict=True):
-            explain_low_steps(c, histories.get(c.entity_id, []), low, until, load, SMALL_TOL_W)
+            explain_low_steps(c, histories.get(c.entity_id, []), low, until, load, SMALL_TOL_W, since=since)
 
 
 def small_uses(
@@ -582,10 +583,12 @@ def resolve_known(
     steps: list[Step],
     points: list[tuple[float, float]],
     end: float,
+    since: float | None = None,
 ) -> list[KnownLoad]:
     """The switched loads of the day, in the configured order. Relays (step
     mode) first; the operation-state loads (run mode, #79) are then measured
-    on the residual load without the relays' power."""
+    on the residual load without the relays' power. ``since``: where the
+    histories start; the state a relay is in there is not a change (#214)."""
     out: dict[int, KnownLoad] = {}
     runs = []
     for i, c in enumerate(config.switched_loads):
@@ -593,7 +596,7 @@ def resolve_known(
             runs.append(i)
         else:
             out[i] = resolve_switched_load(
-                c, histories.get(c.entity_id, []), steps, end, config.step_threshold_w
+                c, histories.get(c.entity_id, []), steps, end, config.step_threshold_w, since=since
             )
     if runs:
         free = _without_relays(points, out.values())
@@ -675,6 +678,7 @@ def _stepped(
     until: float,
     interval_s: float,
     kept: list[Activation] | None = None,
+    since: float | None = None,
 ):
     """The curve as the cycles read it: the residual points, the uses the
     steps of the fixed thresholds make (sessions and pairs) and the switched
@@ -684,7 +688,7 @@ def _stepped(
     every_step, _, _, read, _ = _detect(samples, config, interval_s=interval_s)
     steps = [s for s in every_step if not s.low]
     points = [(s.ts, s.residual) for s in samples if s.residual is not None]
-    known = resolve_known(histories, config, steps, points, until)
+    known = resolve_known(histories, config, steps, points, until, since)
     sessions = find_cycling_sessions(steps)
     pairs = _paired(steps, kept, read, points, base_w)
     sessions, pairs = group_bursts(sessions, pairs)
@@ -701,6 +705,7 @@ def _ahead_view(
     interval_s: float | None,
     taken: dict[float, float] | None = None,
     kept: list[Activation] | None = None,
+    since: float | None = None,
 ):
     """What the cycles read when the hours after the day are known (#131):
     the same curve going on after ``end``, and its uses. A use the day's own
@@ -719,7 +724,7 @@ def _ahead_view(
     samples = _samples(merged, plain)[0]
     if taken:
         samples = _without(samples, taken)
-    points, found, known, read = _stepped(samples, merged, plain, base_w, until, interval_s, kept)
+    points, found, known, read = _stepped(samples, merged, plain, base_w, until, interval_s, kept, since)
     own = {(a.start, a.end, a.cycling): a for a in uses}
     return points, [own.get((a.start, a.end, a.cycling), a) for a in found], known, read
 
@@ -764,6 +769,8 @@ def analyze(
     analysed as without it."""
     local_hour = local_hour or (lambda ts: time.localtime(ts).tm_hour)
     t0 = time.perf_counter()
+    # where the histories start: the state a switch is in there is not a change of it (#214)
+    since = start - config.context_s
 
     def series(entity, invert=False):
         if not entity:
@@ -792,7 +799,7 @@ def analyze(
         # the low steps of the adaptive threshold (#88) are kept apart: what
         # follows sees the steps of the fixed thresholds, as without the option
         steps = [s for s in every_step if not s.low]
-        known = resolve_known(histories, config, steps, points, end)
+        known = resolve_known(histories, config, steps, points, end, since)
         sessions = find_cycling_sessions(steps)
         in_period = [p for p in points if start <= p[0] < end]
         base_est = base_load(_minute_means(in_period))
@@ -806,7 +813,7 @@ def analyze(
         if ahead and any(ahead.values()):
             interval = meter_interval([t for t, _ in read])
             view, seen, switched, level = _ahead_view(
-                histories, ahead, config, base_est, uses, end, interval, taken, kept
+                histories, ahead, config, base_est, uses, end, interval, taken, kept, since
             )
             if config.keep_ahead:
                 after[:] = _ahead_rows(view, switched, end, config.curve_resolution_s)
@@ -900,7 +907,7 @@ def analyze(
     known_small: list[Activation] = []
     if config.adaptive_threshold:  # only with the option: the report is unchanged without it
         # first, the low steps a sub-meter or a switched load explains are marked
-        explain_low_steps_of(every_step, read, read_from, config, window_s, histories, known, end)
+        explain_low_steps_of(every_step, read, read_from, config, window_s, histories, known, end, since)
         cold_cfg = config.cold_config()
         edges: dict[float, str] = {}
         if cold_cfg is not None:  # cold appliances (#89): only with their own option too
