@@ -2879,6 +2879,54 @@ lasted hours are gone: each one "found" every run it happened to cover (with the
 appliances taking no step at all the score is the same 65 %). Its cold-appliance score, the
 measure made for it, does not move.
 
+**Measured again, two weeks later (#216).** The same television, still on its plug and still
+not declared, over the ten following days with a session: 14 sessions of half an hour or more
+(32 minutes to 4 h 40), analysed by add-on 0.62.0 in the service's conditions (§ 8.11:
+`--from-report`, 150 W night threshold, adaptive threshold, cold appliances, power factor
+read). The benchmark and the service agree on those days: on the day the service analysed
+with 0.62.0 the steps, the small uses and the runs of the cold appliance are the same one by
+one, and so are the long uses of the two days before (analysed by 0.54.0). What a report
+lists as `detections` in its ground truth while the plug teaches is the **rehearsal** of the
+taught template (§ 4.16), not the long uses of the report: its counterpart in the benchmark
+is `--teach`, not `--truth`.
+
+Two sessions of 14 are found whole, both from their off-step and the level. Each of the 12
+others, by the first thing that loses it:
+
+| Sessions | What loses them | What the curve still shows |
+|---|---|---|
+| 5 | A **connected appliance followed by its state** (§ 4.3) draws during the session: three midday sessions lie in a dishwasher's or a dryer's run (in two of them the minutes "where the load draws" are the session itself, 45 to 100 W above the run's baseline); one starts during a dryer's run and the walk back from its off-step stops there; one has a dryer's 45 minutes in its middle, and its two steps (82 and 86 W) are refused as a pair | A clean off-step of the appliance's size in 4 of the 5 |
+| 4 | **Another load switches within seconds of an end**: the on-step 11 s after a water heater's off-step and the stop with 110 W of something else; a stop in two steps of 110 and 140 W; both ends among other steps of 110 to 260 W; a load of the same power that had been on for 74 minutes stops as the session starts, so the level does not rise | An off-step of the right size and reactive power in one |
+| 1 | The on-step is merged with another load's and the stop is under a hob | Nothing |
+| 1 | The level dips by 60 W for ten minutes a quarter of an hour before the stop: followed back from a clean off-step, the use is 15 minutes long | The off-step, its reactive power agreeing |
+| 1 | It runs **through midnight**: on the first day it has not ended, on the second its on-step is before the 3 hours of context (and that night another load started as it stopped) | The on-step, its reactive power agreeing |
+
+Of the two found, one starts almost two and a half hours too early (its on-step is under a
+hob, and the level was already raised before it). So the first cause on this house is the two connected appliances:
+they run on most days, at the hours the television is on, and nothing is followed across
+them. Three ways around it were tried on these days and on the 15 reference days, and left
+out; none is a safe gain:
+
+- **Two alike steps as one use across the hidden stretch**, the level held against the floor
+  before the use up to the stretch and against the floor after it beyond (the house is 55 W
+  lower after the dryer than before it in the one session concerned). It finds that session
+  (ended 21 minutes early, on the free off-step of a placed run of a cold appliance of the
+  same power) and gives back the 82 W use of 5 h 26 that #115 removed on the reference days:
+  the television's energy outside its sessions goes from 59 % to 85 % there. With the usual
+  test (the higher of the two floors) nothing changes on any day.
+- **One step followed as far as the hidden stretch**, the use kept from there. Two more
+  sessions come out, truncated, with some 25 more long uses over the 29 days (43 to 276 W,
+  up to four ending at the same minute): real loads, but half uses, as `open_end`.
+- **The level unknown where more is taken out than the house draws.** The 82 W use above
+  has its "after" floor on minutes where the level is 200 to 300 W under zero (a load of the
+  fixed thresholds subtracted while it is off). Making those minutes unknown lets other pairs
+  through instead (outside energy 92 %).
+
+What is left for later: a small use inside a connected appliance's state that the appliance's
+learned run does not explain (the session hides itself); the minutes under zero, at their
+source; a use still on at midnight; the free steps of a cold appliance's placed runs, of the
+size of the appliance looked for.
+
 Tests (`tests/test_small_long_uses.py`, synthetic): a 100 W use of 2 hours beside a 95 W
 compressor is found whole, with and without the cold appliances, and the cold track is the
 one of the day without it; an on-step, then an off-step, hidden by a 2 kW load is found by
