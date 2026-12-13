@@ -2692,16 +2692,75 @@ where the floor is read, was all unknown). The rule now:
 - **what the house draws above the baseline during the state is the load's** (it is its
   energy in the split, § 4.3). A small appliance that starts during the state raises that
   excess: those minutes are not idle ones, and no use is made from them. It is found when
-  it starts once the state is over;
-- **no use across a stretch where the load draws for more than a quarter of an hour**
-  (`hidden_gap_s`, the tolerance on a hidden end; `Level.block`): a pair with such a stretch
-  between its steps is refused, and a use followed on the level stops being followed there
-  (with `open_end` it is kept as far as it was seen). What the level did for an hour under a
-  dryer is not known, and a use that "spans" it is two steps hours apart with nothing in
-  between. On the reference installation this is what removes the one long use the narrower
-  mask alone added (82 W over 5 h 26, across a dishwasher's cycle and a dryer's).
+  it starts once the state is over, or from the end of the state when it goes on for half
+  an hour beyond it (#218, below);
+- **no use is followed through a stretch where the load draws for more than a quarter of an
+  hour** (`hidden_gap_s`, the tolerance on a hidden end; `Level.block`): what the level did
+  for an hour under a dryer is not known, and a use that "spans" it on its two steps alone is
+  two steps hours apart with nothing in between. On the reference installation this is what
+  removes the one long use the narrower mask alone added (82 W over 5 h 26, across a
+  dishwasher's cycle and a dryer's). What may still be read **around** such a stretch is
+  below (#218).
 
 `idle_w = None` gives the first rule back. Without such a load nothing changes.
+
+**Around a stretch a connected appliance hides** (#218, add-on 0.63.0+). On a real house the
+two connected appliances run on most days at the hours a television is on, and five of
+twelve lost sessions were lost to them (#216, below). The stretch itself stays unread, for a
+reason the curve gives: between its heatings a dishwasher's pump draws 50 to 100 W for a
+quarter of an hour at a time, by steps of the size of a television's, and a heat-pump dryer
+moves by 100 W from one minute to the next. A plateau of 90 W inside a run is the appliance
+as often as it is anything else, and no learned cycle places its pump to the minute (the
+length of a programme changes by an hour from one run to the next). So a use is read on
+what is seen of it **outside** the stretch, in two ways:
+
+- **Two steps, one on each side** (`across_ok`). The pair is tested as any other, with what
+  the stretch may have covered measured and left out:
+  - the two steps are the same size within **half** the usual tolerance (`across_tol`: 10 W
+    or 12.5 %). The level says less, the steps must say more;
+  - one stretch only, lying between the two steps, and the known minutes on its two sides
+    are half of the use, the stretch counted (`min_cover`): a use is not mostly what nobody
+    saw;
+  - raised after the on-step and before the off-step against the outer floors, as for any
+    pair, each floor read on its own side of the stretch;
+  - **the level comes out of the stretch where it went in**: the floor of the half hour
+    after it against the floor of the half hour before it (inside the use), within 40 % of
+    the step (`back`). More than that, and the use itself may have stopped behind the load;
+  - that measured change left out, the level never stays for 3 known minutes under the
+    higher of the two outer floors plus 60 % of the step. It is the rule of any pair: only
+    what the load that hides the stretch may have covered is forgiven.
+
+  The last point is what the trial of #216 lacked. It held each side against the floor on
+  its own side alone; an evening's level is above the night's floor for hours, and the
+  off-step of a television at 23:24 was paired with an unrelated on-step at 17:29, a dryer's
+  35 minutes in between (the 82 W use above, back). With the rule kept on both sides, that
+  pair fails where the level is back at the afternoon's floor for a quarter of an hour at
+  21:20.
+- **One step, the other end behind the stretch** (`find_stop`, `_ends_hidden`). A use
+  followed from one step reaches the stretch still raised. It is kept, **as far as it was
+  seen** and that end `unknown`, when:
+  - it was seen for 30 minutes at least (and half of those minutes are known), raised up
+    to the stretch;
+  - **beyond the stretch the house is back where it is on the other side of the step**: the
+    floor of the half hour there within 40 % of the step of the floor beside the step. What
+    raised the level started (or stopped) while the load drew. This is the check `open_end`
+    never had, and why that option made half uses of anything: tried without it in #216,
+    it added some 25 long uses in 29 days. With a floor that is still raised beyond the
+    stretch, the use goes on past it, and only its other step can say how far (the pair
+    above);
+  - **the level is at that floor right beside the step** (the median of its first 5 known
+    minutes there within 40 % of the step of the floor). The floor is the 20th percentile
+    of half an hour: when a television stops a quarter of an hour after a 45 W load did,
+    the floor "after" that load's off-step is the house without the television, and the
+    walk back from it rides on the television's raised level as far as the stretch. One
+    such use came out on the 29 days measured, with the television's own. Nothing else
+    vouches for a use at its hidden end, so its step must be its own.
+
+  The energy of the hidden part is not the use's: during the state, what the house draws
+  above the run's baseline stays the load's.
+
+`across_tol = None` and `hidden_end = False` give the rule of #115 back. The taught
+appliances (§ 4.16) get the hidden end too (`find_stop` is theirs as well), not the pair.
 
 Between its two sizes a subtracted load follows a **settling curve** (`_Runs.power`,
 `SmallConfig.settle_s`, 25 minutes; a straight line for a run much shorter than that). A
@@ -2922,10 +2981,61 @@ out; none is a safe gain:
   fixed thresholds subtracted while it is off). Making those minutes unknown lets other pairs
   through instead (outside energy 92 %).
 
-What is left for later: a small use inside a connected appliance's state that the appliance's
-learned run does not explain (the session hides itself); the minutes under zero, at their
-source; a use still on at midnight; the free steps of a cold appliance's placed runs, of the
-size of the appliance looked for.
+What was left for later: a small use inside a connected appliance's state (#218, below); the
+minutes under zero, at their source (#219); a use still on at midnight; the free steps of a
+cold appliance's placed runs, of the size of the appliance looked for.
+
+**Around the connected appliances (#218).** The five sessions of the table's first row, and
+the three of the reference days that meet a run, minute by minute (the plug, the curve, the
+level, what each run was measured as drawing):
+
+| Sessions | What the curve shows | Now |
+|---|---|---|
+| 1 (3 h 32) | It starts during a dryer's run, 34 minutes before its end; a clean off-step of 93 W three hours later, and the house back to within 5 W of where it was before the dryer | **Found** from the end of the run (2 h 57 of it), start `unknown` |
+| 1 (2 h 33) | A dryer's 45 minutes in its middle; steps of 82 and 86 W; the level 25 W lower coming out of the run than going in, and 40 W lower after the session than before it | **Found** from its on-step, ended 21 minutes early on the free off-step of a placed run of a cold appliance (that pair is shorter, and taken first) |
+| 2 (39 and 32 min) | Wholly inside a dishwasher's washing: its pump at 50 to 170 W under them, a heating in the middle of one. 13 and 6 minutes of each are the television alone | Lost: nothing to read |
+| 1 (1 h 42) | Inside a dryer's run from its third minute, then a dishwasher's | Lost |
+| 3 (reference days) | One inside a dryer's run at 900 W; one inside a run that moves by 100 W every few minutes; one with a dryer in its middle whose on-step is in a cooking session and whose off is followed in the same minute by a load of its size | Lost, unchanged |
+
+So the idea the issue started from, reading the minutes of a run that the appliance's cycle
+does not explain, finds nothing on these days: where a session lies inside a run, the run
+draws by steps of the session's own size. What could be read is what lies outside the run,
+and that gives two sessions of five. In the service's conditions (`--from-report`, § 8.11):
+
+| | Recent days (29/11 to 12/12, add-on 0.62.0 → 0.63.0) | Reference days (15) |
+|---|---|---|
+| Sessions of the plug, all lengths | 19 | 9 |
+| Found whole | 2 → **4** | 3 → 3 |
+| Half covered by uses of that power | 6 → 8 | 5 → 5 |
+| Long small uses of that power while the plug reported: the appliance's / all | 7 / 20 → 9 / 22 | 3 / 7 → 3 / 7 |
+| Energy of the uses of that power against the plug's: inside its sessions | 46 % → **55 %** | 33 % → 33 % |
+| ... outside them | 266 % → 266 % | 39 % → 39 % |
+| Long small uses a day | 3.4 → 3.6 | 3.1 → 3.1 |
+| Long small uses that are new, all powers | 2, the two sessions | none |
+
+On the reference days every report is the same, use by use, and so are the six
+configurations of the benchmark (plain, first configuration, nothing declared,
+`--adaptive --cold` with the plug and the dishwasher's state as truths, `--variable`,
+`--variable --pulses`). Tried on the way, and left out:
+
+- **each side of the stretch against its own outer floor** (the trial of #216 again): the
+  same two sessions, the 82 W use on the reference days (5 h 55 this time), and a 46 W use
+  of 2 h 35 made of two unrelated steps;
+- **a step that shows on the level of the five minutes around it**, asked of every step of
+  the two rules: the second session is lost (another load of 120 W started five minutes
+  before the television, and its on-step is one of four in three minutes), and the 44 W
+  use that rode on the first one is kept (a cold appliance stopped two minutes later).
+
+Limits. The margins are those of a 90 W appliance in a house that moves by 40 W: the
+session with the dryer in its middle passes the last test by 6 W (the level 256 W at its
+lowest for a bar at 250 W), and the 82 W pair is refused on minutes 8 to 29 W under its bar,
+after passing the test of the stretch by 1 W (32.5 W for 33). A use is found from where the load stops hiding it, never from its real start, and
+its energy before that stays in the connected appliance's. A use wholly inside a run is not
+found. One load that stops behind the stretch while another of its power starts there are
+one use for the level, and are reported as one. A television that starts in the drying of
+a dishwasher (the state lasts, the appliance draws nothing) makes the "stretch" itself: it
+is found from the end of the state; reading its plateau from its on-step, when the run
+drew nothing before it, was not tried, for want of a real session of that kind.
 
 Tests (`tests/test_small_long_uses.py`, synthetic): a 100 W use of 2 hours beside a 95 W
 compressor is found whole, with and without the cold appliances, and the cold track is the
@@ -2941,7 +3051,13 @@ from 2060 to 1940 W leaves the level flat under a use that crosses its start (cu
 power or along a straight line); two loads of the same power overlapping give the long use
 and the hour both were on; an on-step lost in a 40-minute cooking session gives nothing by
 default, the use from the end of the session with `open_end`, and an 8-minute session hides
-nothing.
+nothing. Around a connected appliance (#218): a use with a dryer's 45 minutes in its middle
+is one use, on two steps, and the dryer keeps its energy; not with steps of 100 and 80 W,
+nor when the house is 50 W higher after the run; an off-step hours after the run is not the
+end of what started before it once the level has been back down in between; a use that
+starts (or stops) behind the run is kept from (up to) the run, that end `unknown`, not when
+it was seen for 20 minutes only; a 45 W load of four minutes does not ride on it; a use
+with a dishwasher's whole cycle inside it is not made of what the cycle hides.
 
 ### 4.15 The reactive power (`reactive.py`, #112)
 

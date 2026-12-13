@@ -762,7 +762,11 @@ on/off states come with real-time detection
   not show them. With the adapted threshold (add-on 0.19.0), a small appliance on for hours
   (a television at about 100 W) is found as one use when the level of the curve shows it from
   start to end, and becomes a signature once it came back on several days; in a busy
-  evening, when another small load stops while it is on, it is cut short or missed.
+  evening, when another small load stops while it is on, it is cut short or missed. While
+  an appliance followed by its state (a dishwasher, a dryer) draws, the level cannot be
+  read: since add-on 0.63.0 the use is still found around such a cycle (whole when the cycle
+  is in its middle, from the end of the cycle when it started during it), not when it lies
+  wholly inside it.
 - **Ovens**: an oven holds its temperature with short full-power pulses at irregular
   intervals, which the analysis reads as a dozen small signatures. With the experimental
   *pulse trains* option (add-on 0.33.0, off by default) a bake is one use of one signature;
@@ -1718,7 +1722,15 @@ La puissance et l'état de marche en direct viendront avec la détection en temp
   réfrigérateur ou congélateur qu'elle y trouve ; pendant les heures chargées elle ne peut pas
   suivre leurs cycles et estime leur énergie d'après le rythme des heures calmes. Deux
   appareils de froid aux mêmes marches de puissance ne sont pas distingués, et la vue en
-  direct ne les montre pas.
+  direct ne les montre pas. Avec le seuil adapté (add-on 0.19.0), un petit appareil allumé
+  des heures (un téléviseur à environ 100 W) est retrouvé comme un seul usage quand le
+  niveau de la courbe le montre du début à la fin, et devient une signature une fois revenu
+  sur plusieurs jours ; lors d'une soirée chargée, quand une autre petite charge s'arrête
+  pendant qu'il est allumé, il est coupé court ou manqué. Tant qu'un appareil suivi par son
+  état (lave-vaisselle, sèche-linge) consomme, le niveau ne peut pas être lu : depuis
+  l'add-on 0.63.0 l'usage est tout de même retrouvé autour d'un tel cycle (entier quand le
+  cycle est en son milieu, à partir de la fin du cycle quand il a commencé pendant), pas
+  quand il est tout entier à l'intérieur.
 - **Fours** : un four tient sa température par de courtes impulsions à pleine puissance, à
   intervalles irréguliers, que l'analyse lit comme une douzaine de petites signatures. Avec
   l'option expérimentale *trains d'impulsions* (add-on 0.33.0, désactivée par défaut), une

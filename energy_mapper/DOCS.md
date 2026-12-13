@@ -239,8 +239,14 @@ measured noise:
   that fails these tests is not reported: missing one is preferred to
   inventing one. While an appliance followed by its state (a dishwasher,
   a dryer) draws, the curve cannot be read for this (add-on 0.20.1+: only
-  while it draws, no longer during its whole state): a small appliance that
-  starts during such a cycle is not found that time. Such a use is first only listed (`small_uses`, `long`).
+  while it draws, no longer during its whole state). Since add-on 0.63.0 a
+  small appliance is still found **around** such a cycle, on what the curve
+  shows of it outside: as one use when the cycle is in its middle (its two
+  steps alike, the level raised before the cycle and after it, at the same
+  height), and from the end of the cycle when it started during it (or up
+  to its start when it stopped during it): that end is then `unknown` in
+  the report, and the use is no longer than what was seen. A small
+  appliance on only while such a cycle draws is not found that time. Such a use is first only listed (`small_uses`, `long`).
   When it comes back, 4 uses on 3 different days at the same power, it
   becomes a **signature of kind `small`** (`small-90w`), proposed for review
   like any other: name it, validate it, make it an appliance. From the next

@@ -356,21 +356,36 @@ class BesideAStateFollowedLoadTest(unittest.TestCase):
         self.assertEqual(use["how"], "detected")
         self.assertEqual(long_uses(beside_dishwasher([tv(at=11.55)], self.WHOLE_RUN)), [])
 
-    def test_a_use_that_starts_during_the_state_is_the_loads(self):
+    def test_a_use_that_starts_during_the_state_is_found_from_its_end(self):
         """The television starts at 11:00, in the drying, and stops at
         13:00. While the state lasts, what the house draws above the run's
         baseline is measured as the load's (its energy in the split): those
-        minutes are not idle ones, and no use is made from them."""
+        minutes are not idle ones. Before #218 nothing was made of it. The
+        level is raised from the end of the state to a clean off-step, and
+        the house is back where it was before the load drew: the use began
+        behind the load, and is reported as far as it was seen."""
         report = beside_dishwasher([tv(at=11.0)])
-        self.assertEqual(long_uses(report), [])
-        self.assertEqual([a for a in report["activations"] if a.get("small")], [])
+        (use,) = long_uses(report)
+        self.assertAlmostEqual(use["start"], DAY0 + 11.5 * HOUR, delta=180)
+        self.assertAlmostEqual(use["end"], DAY0 + 13 * HOUR, delta=60)
+        self.assertEqual((use["how"], use["on"], use["off"]), ("completed", "unknown", "detected"))
+        self.assertAlmostEqual(use["power_w"], 100, delta=10)
+        off = dataclasses.replace(sm.SMALL, hidden_end=False)
+        self.assertEqual(long_uses(beside_dishwasher([tv(at=11.0)], off)), [])
 
-    def test_no_use_is_made_across_the_part_where_the_load_runs(self):
-        """From 07:00 to 12:00, with the whole cycle inside: the level says
-        nothing of the 2 h 35 the cycle draws, so nothing is reported. Nor
-        for a use that starts while it draws."""
+    def test_a_use_is_not_made_mostly_of_what_the_load_hides(self):
+        """From 07:00 to 12:00, with the whole cycle inside: the two steps
+        are alike, but the level says nothing of the 2 h 35 the cycle
+        draws, more than half of the use. Nothing is reported."""
         self.assertEqual(long_uses(beside_dishwasher([tv(at=7.0, hours=5.0)])), [])
-        self.assertEqual(long_uses(beside_dishwasher([tv(at=9.0, hours=3.5)])), [])
+
+    def test_a_use_that_starts_while_the_load_draws(self):
+        """From 09:00 to 12:30: its on-step is among the cycle's. It is
+        found from where the load stops hiding it, its start unknown."""
+        (use,) = long_uses(beside_dishwasher([tv(at=9.0, hours=3.5)]))
+        self.assertAlmostEqual(use["start"], DAY0 + 11.5 * HOUR, delta=180)
+        self.assertAlmostEqual(use["end"], DAY0 + 12.5 * HOUR, delta=60)
+        self.assertEqual((use["on"], use["off"]), ("unknown", "detected"))
 
     def test_the_load_itself_is_never_a_long_small_use(self):
         """Its 70 W motor runs for 2 h 35: that is the load's, measured by
@@ -433,6 +448,147 @@ class AcrossABurstSeriesTest(unittest.TestCase):
 
 # ---------------------------------------------------------------------------
 # what is not a long small use
+DRYER = "sensor.dryer_state"
+
+
+def beside_dryer(loads, at=19.0, minutes=45.0, cfg_small=None) -> dict:
+    """A day with a dryer followed by its state: 400 W from ``at`` for
+    ``minutes``, nothing else of its own."""
+    a = DAY0 + at * HOUR
+    b = a + minutes * 60
+    hist = cold_day([Steady(a + 60, b - 60, 400), *loads], seed=11)
+    hist[DRYER] = [(DAY0 - 3 * HOUR, "ready"), (a, "run"), (b, "ready")]
+    cfg = config(cold=False, switched_loads=[SwitchedLoadConfig(DRYER, "Dryer", ("run",))])
+    if cfg_small is not None:
+        cfg.small = cfg_small
+    return analyze(hist, cfg, START, END, local_hour=HOUR_OF)
+
+
+def spans_of(uses) -> list[tuple[float, float]]:
+    return sorted((round((u["start"] - DAY0) / HOUR, 1), round((u["end"] - DAY0) / HOUR, 1)) for u in uses)
+
+
+class AcrossAStateFollowedLoadTest(unittest.TestCase):
+    """#218: a connected appliance draws for three quarters of an hour in
+    the middle of a small use, or over one of its ends."""
+
+    NEVER = dataclasses.replace(sm.SMALL, across_tol=None, hidden_end=False)  # the rule of #115
+
+    def test_a_use_seen_on_both_sides_of_the_run_is_one_use(self):
+        """The television from 18:20 to 21:00, the dryer from 19:00 to
+        19:45: the level is raised by the step before the dryer and after
+        it, at the same height, and the two steps are alike."""
+        (use,) = long_uses(beside_dryer([tv(at=18.33, hours=2.67)]))
+        self.assertAlmostEqual(use["start"], DAY0 + 18.33 * HOUR, delta=60)
+        self.assertAlmostEqual(use["end"], DAY0 + 21 * HOUR, delta=60)
+        self.assertEqual((use["how"], use["on"], use["off"]), ("detected", "detected", "detected"))
+        self.assertEqual(long_uses(beside_dryer([tv(at=18.33, hours=2.67)], cfg_small=self.NEVER)), [])
+
+    def test_the_dryer_keeps_its_energy(self):
+        """The run is measured above a baseline that holds the television:
+        what the dryer drew is the dryer's, with or without the use."""
+        with_tv = beside_dryer([tv(at=18.33, hours=2.67)])
+        alone = beside_dryer([])
+        (a,), (b,) = with_tv["known_loads"], alone["known_loads"]
+        self.assertAlmostEqual(a["power_w"], b["power_w"], delta=15)
+
+    def test_two_steps_that_are_not_alike_enough(self):
+        """Across what nobody saw the steps must say more: an on-step of
+        100 W and an off-step of 80 W (something of 20 W stopped behind the
+        dryer) are a pair anywhere else, not here."""
+        loads = [
+            Steady(DAY0 + 18.33 * HOUR, DAY0 + 21 * HOUR, 80),
+            Steady(DAY0 + 18.33 * HOUR, DAY0 + 19.4 * HOUR, 20),
+        ]
+        self.assertEqual(long_uses(beside_dryer(loads)), [])
+        loose = dataclasses.replace(sm.SMALL, across_tol=1.0)
+        self.assertEqual(spans_of(long_uses(beside_dryer(loads, cfg_small=loose))), [(18.3, 21.0)])
+
+    def test_the_house_changed_behind_the_run(self):
+        """The television stops at 19:20, behind the dryer, and a lamp of
+        50 W is on from 19:30 to 21:00: an on-step of 100 W before the
+        run, the house 50 W higher after it. Not one use across it."""
+        loads = [tv(at=18.33, hours=1.0), Steady(DAY0 + 19.5 * HOUR, DAY0 + 21 * HOUR, 50)]
+        self.assertEqual(long_uses(beside_dryer(loads)), [])
+
+    def test_an_off_step_hours_after_the_run_is_not_the_use_seen_before_it(self):
+        """One load of 100 W from 18:20 stops behind the dryer while
+        another starts there and runs to 20:30: for the level they are one
+        use, and are reported so. A third one runs from 21:00 to 23:30:
+        its off-step is not the end of what started at 18:20, the level
+        was back down for half an hour in between. Each side of the run
+        held against its own outer floor alone, it would be."""
+        loads = [
+            Steady(DAY0 + 18.33 * HOUR, DAY0 + 19.3 * HOUR, 100),
+            Steady(DAY0 + 19.4 * HOUR, DAY0 + 20.5 * HOUR, 100),
+            Steady(DAY0 + 21 * HOUR, DAY0 + 23.5 * HOUR, 100),
+        ]
+        self.assertEqual(spans_of(long_uses(beside_dryer(loads))), [(18.3, 20.5), (21.0, 23.5)])
+
+    def test_a_use_that_stops_behind_the_run(self):
+        """From 18:00 to 19:30: the on-step, the level raised up to the
+        dryer, and the house back where it was after it. Kept as far as it
+        was seen, its end unknown."""
+        (use,) = long_uses(beside_dryer([tv(at=18.0, hours=1.5)]))
+        self.assertAlmostEqual(use["start"], DAY0 + 18 * HOUR, delta=60)
+        self.assertAlmostEqual(use["end"], DAY0 + 19 * HOUR, delta=180)
+        self.assertEqual((use["how"], use["on"], use["off"]), ("completed", "detected", "unknown"))
+
+    def test_seen_for_less_than_half_an_hour_it_is_not_kept(self):
+        """From 19:20 to 20:05: twenty minutes after the dryer."""
+        self.assertEqual(long_uses(beside_dryer([tv(at=19.33, hours=0.75)])), [])
+
+    def test_a_short_use_does_not_ride_on_a_longer_one(self):
+        """The television from 19:20 (behind the dryer) to 21:30, and a
+        45 W load for four minutes a quarter of an hour before it stops.
+        Followed back from the off-step of the short one, the level is
+        raised as far as the dryer, and the floor of the half hour after it
+        is the house without the television; but right after that step the
+        level is still the television's. One use, the television's."""
+        blip = Steady(DAY0 + 21.2 * HOUR, DAY0 + 21.2 * HOUR + 240, 45)
+        (use,) = long_uses(beside_dryer([tv(at=19.33, hours=2.17), blip]))
+        self.assertAlmostEqual(use["power_w"], 100, delta=10)
+        self.assertAlmostEqual(use["end"], DAY0 + 21.5 * HOUR, delta=60)
+
+    def test_the_rule_of_the_level_across_a_stretch(self):
+        base, k0, k1 = 300.0, 360, 1080  # a use of 100 W from 01:00 to 03:00, a reading every 10 s
+
+        def level_of(extra=lambda k: 0.0):
+            use = lambda k: 100.0 if k0 <= k < k1 else 0.0  # noqa: E731
+            points = [(DAY0 + 10 * k, base + use(k) + extra(k)) for k in range(1440)]
+            level = sm.Level(points, masks=[(DAY0 + 6000, DAY0 + 8400)])
+            level.block(DAY0 + 6000, DAY0 + 8400)  # 01:40 to 02:20
+            return level
+
+        on, off = DAY0 + 3600, DAY0 + 10800
+        level = level_of()
+        self.assertEqual(level.hidden(on, off), [(100, 141)])
+        self.assertEqual(level.hidden(on, DAY0 + 5000), [])
+        self.assertFalse(sm.pair_ok(level, on, off, 100))
+        self.assertTrue(sm.pair_ok(level, on, off, 100, across=True))
+        self.assertTrue(sm.across_ok(level, on, off, 100))
+        # a step in the stretch, or no stretch at all
+        self.assertFalse(sm.across_ok(level, on, DAY0 + 7200, 100))
+        self.assertFalse(sm.across_ok(level, on, DAY0 + 5000, 100))
+        # the house 30 W lower after the stretch: forgiven; 60 W lower: the use may have stopped there
+        self.assertTrue(sm.across_ok(level_of(lambda k: -30.0 if k >= 720 else 0.0), on, off, 100))
+        self.assertFalse(sm.across_ok(level_of(lambda k: -60.0 if k >= 720 else 0.0), on, off, 100))
+        # back down for ten minutes after the stretch
+        self.assertFalse(sm.across_ok(level_of(lambda k: -100.0 if 900 <= k < 960 else 0.0), on, off, 100))
+        # two stretches
+        level.block(DAY0 + 9000, DAY0 + 10000)
+        self.assertFalse(sm.across_ok(level, on, off, 100))
+        # one step: the use that started in the stretch, from the stretch on
+        late = level_of(lambda k: -100.0 if k < 720 else 0.0)
+        stop, how = sm.find_stop(late, off, 100, False)
+        self.assertEqual(how, "unknown")
+        self.assertAlmostEqual(stop, DAY0 + 8400, delta=120)
+        never = dataclasses.replace(sm.SMALL, hidden_end=False)
+        self.assertIsNone(sm.find_stop(late, off, 100, False, never))
+        # ... not when the house was 60 W higher before the stretch
+        self.assertIsNone(sm.find_stop(level_of(lambda k: -40.0 if k < 720 else 0.0), off, 100, False))
+
+
 # ---------------------------------------------------------------------------
 class UnrelatedStepsTest(unittest.TestCase):
     def test_two_unrelated_low_steps_hours_apart_are_not_paired(self):
