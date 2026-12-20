@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.66.0
+
+- **A short small use is no longer lost to an older switch-on of the same
+  size** (#231). With the adaptive threshold, a switch-off is paired with
+  the open switch-on closest in size. At about 100 W many are that close,
+  and one whose switch-off was never seen stays open for six hours: a
+  switch-off went to a switch-on of five hours before rather than to its
+  own, 97 seconds before. That pair was refused (the curve had been back
+  down in between), its two steps were left alone, and the use of two
+  minutes was not reported at all.
+  - The steps of a small pair that is dropped are now **paired again**, as
+    those of the fixed thresholds are since 0.55.0 and 0.57.0: the
+    switch-off only with a switch-on more recent than the one it was
+    dropped with, the switch-on only with an earlier switch-off. No pair
+    is made longer than one that was refused.
+  - Only the small uses listed apart in the daily report change, and only
+    by additions: about 6 more a day on the reference installation (15 to
+    21, and 12 to 17 on more recent days), all under half an hour. The
+    uses of the fixed thresholds, the cold appliances, the long small
+    uses, the cycles, the signatures and the breakdown are the same.
+  - Asking the level when the pair is chosen instead (as the fixed
+    thresholds do) was measured and not kept: it unmakes pairs of before
+    and accepts pairs of hours (design § 4.14).
+
 ## 0.65.0
 
 - **The pairs of steps are judged together** (#226). A switch-on and a

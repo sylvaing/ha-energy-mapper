@@ -226,7 +226,11 @@ measured noise:
   They are not signatures: they are not proposed for review, not tracked as
   appliances and not counted in the breakdown of the curve. A real curve has
   tens of them a day; those that come back regularly (a fridge, a freezer)
-  are grouped and proposed by the [cold appliances](#cold-appliances) option;
+  are grouped and proposed by the [cold appliances](#cold-appliances) option.
+  Since add-on 0.66.0 the two steps of a small pair the curve refuses are
+  paired again (a switch-off given to an older switch-on of the same size
+  finds its own, a minute or two before): a short small use is no longer
+  lost that way;
 - a **small appliance on for hours** (add-on 0.19.0+: a television, a
   set-top box, a computer at about 100 W for half an hour to eight hours) is
   looked for as one use. Two steps of the same size are not enough at that
