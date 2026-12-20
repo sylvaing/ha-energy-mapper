@@ -12,6 +12,7 @@ from itertools import pairwise
 from typing import NamedTuple
 
 from .activations import (
+    HELD_SHARE,
     Activation,
     LoadLevel,
     find_cycling_sessions,
@@ -376,17 +377,20 @@ def _paired(
     load off. ``known``: the switched loads; what the relays among them
     draw is taken out of the readings a pair is judged on
     (:func:`drawn_by_relays`, #219)."""
+    level = LoadLevel(read, base_w)
     return paired_uses(
         steps,
         points,
         base_w,
-        LoadLevel(read, base_w),
+        level,
         same_pairs(kept, steps) if kept else (),
-        taken=drawn_by_relays(known, steps),
+        taken=drawn_by_relays(known, steps, level=level),
     )
 
 
-def drawn_by_relays(known, steps: list[Step], window_s: float = 30.0) -> Callable[[float], float] | None:
+def drawn_by_relays(
+    known, steps: list[Step], window_s: float = 30.0, level: LoadLevel | None = None
+) -> Callable[[float], float] | None:
     """``ts -> watts`` of the relays (step-mode switched loads) among
     ``known`` that **draw** at a time, or None without one: the on-periods
     that begin with a step the relay explains and end with one. A relay
@@ -394,17 +398,29 @@ def drawn_by_relays(known, steps: list[Step], window_s: float = 30.0) -> Callabl
     thermostat cuts before the off-peak hours end has no step when its
     relay opens, and what ran under the closed relay after the cut was
     not on top of it. Between two steps of its own the load was there at
-    both ends."""
+    both ends.
+
+    With a step at **one end only** (#226: the other one fell in the same
+    reading as another load's, or the thermostat cut first), the load was
+    there at that end, and with ``level`` (the curve by the minute) it is
+    followed from there for as long as the curve holds it without a break
+    (:meth:`~.activations.LoadLevel.held`, ``HELD_SHARE`` of its power):
+    up to the first whole minute that does not, where it may have cut."""
     spans: list[tuple[float, float, float]] = []
     for k in known:
         if k.mode in PROFILED or k.power_w <= 0:
             continue
         mine = sorted(s.ts for s in steps if s.explained_by in (k.name, k.entity_id))
         for a, b in k.intervals:
-            if all(
+            ends = [
                 (i := bisect.bisect_left(mine, t - window_s)) < len(mine) and mine[i] <= t + window_s
                 for t in (a, b)
-            ):
+            ]
+            if not all(ends):
+                if level is None or not any(ends):
+                    continue
+                a, b = level.held(a, b, HELD_SHARE * k.power_w, forward=ends[0])
+            if b > a:
                 spans.append((a, b, k.power_w))
     if not spans:
         return None
@@ -551,7 +567,8 @@ def small_uses(
     # two steps of the fixed thresholds were already refused as a use
     pairs = [a for a in pairs if any(s.low for s in a.steps)]
     kept = []
-    for a in validate_activations(pairs, points, base_w):
+    # the small pairs have their own test of the level (``pair_ok``): not judged together
+    for a in validate_activations(pairs, points, base_w, mutual_share=None):
         if a.duration_s >= cfg.min_s and not pair_ok(level, a.start, a.end, a.power_w, cfg):
             for s in a.steps:
                 s.used = False

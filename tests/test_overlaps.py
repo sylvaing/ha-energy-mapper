@@ -60,14 +60,16 @@ class JointValidationTests(unittest.TestCase):
         acts = [use(0, 30, 2000), use(10, 40, 1500)]
         self.assertEqual(validate_activations(acts, points(load), base_w=300), acts)
 
-    def test_uses_of_different_powers_are_left_to_the_totals(self):
+    def test_uses_of_different_powers_are_not_one_appliance_twice(self):
         # a 2 kW and a 1 kW use the load does not carry together: not the
-        # same appliance, so not judged together (the curve caps them)
+        # same appliance, so this check says nothing ...
         def load(t):
             return 300 + (2000 if T <= t < T + 30 * MIN else 0)
 
         acts = [use(0, 30, 2000), use(10, 20, 1000)]
-        self.assertEqual(validate_activations(acts, points(load), base_w=300), acts)
+        self.assertEqual(validate_activations(acts, points(load), base_w=300, mutual_share=None), acts)
+        # ... and the pairs judged together drop the one nothing is left for (#226)
+        self.assertEqual(validate_activations(acts, points(load), base_w=300), acts[:1])
 
     def test_the_better_supported_use_wins(self):
         # a real 2 kW use (10:00-10:30) and a phantom 1.9 kW pairing spanning

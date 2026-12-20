@@ -96,13 +96,16 @@ class NetOfSurerUsesTests(unittest.TestCase):
         self.assertEqual(spans(kept), [(-8.0, 26.0), (0.0, 17.0)])
 
     def test_a_pair_whose_steps_agree_is_not_doubted(self):
-        # the validation's limit, as before: two steps of the same size are
-        # taken as one load's, whatever else runs
+        # the limit of this test: two steps of the same size are taken as
+        # one load's, whatever else runs ...
+        points = curve(LAMP, UNSEEN, (0, 1, 540), (10, 17, 530))
         steps = sorted([*self.lamp(), up(0, 540), down(17, 530)], key=lambda s: s.ts)
         acts = pair_steps(steps)
         self.assertLess(_mismatch(acts[1]), NET_MISMATCH)
-        kept = validate_activations(acts, curve(LAMP, UNSEEN, (0, 1, 540), (10, 17, 530)), BASE)
+        kept = validate_activations(acts, points, BASE, mutual_share=None)
         self.assertEqual(spans(kept), [(-8.0, 26.0), (0.0, 17.0)])
+        # ... which the pairs judged together catch (#226)
+        self.assertEqual(spans(validate_activations(acts, points, BASE)), [(-8.0, 26.0)])
 
     def test_only_a_use_whose_steps_agree_is_taken_out(self):
         # the use around it is itself two steps far apart (+350 / -264 W):
@@ -111,8 +114,10 @@ class NetOfSurerUsesTests(unittest.TestCase):
         steps = sorted([up(-8, 350), down(26, 264), up(0, 606), down(17, 464)], key=lambda s: s.ts)
         acts = pair_steps(steps)
         self.assertGreaterEqual(min(_mismatch(a) for a in acts), NET_MISMATCH)
-        kept = validate_activations(acts, curve(*BUSY), BASE)
+        kept = validate_activations(acts, curve(*BUSY), BASE, mutual_share=None)
         self.assertEqual(spans(kept), [(-8.0, 26.0), (0.0, 17.0)])
+        # judged together (#226), the one the curve does not hold goes
+        self.assertEqual(spans(validate_activations(acts, curve(*BUSY), BASE)), [(-8.0, 26.0)])
 
     def test_short_bursts_are_taken_out_where_they_run(self):
         # a use of 500 W paired from +560 to -440 W across a heater's bursts

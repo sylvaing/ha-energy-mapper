@@ -781,6 +781,14 @@ the curve holds it are read without it, and their median must stay 40 % of
 the pair's power above the base. Under a water heater every switch-on of
 its three hours passed with any switch-off of its size (a half-minute dip
 of the heater itself closed by a hob's switch-off two hours later).
+Since add-on 0.65.0 the pairs are also judged together: each one must show
+(the median of the curve over it, 40 % of its power) once the switched
+loads and every other pair are taken out, and where one does not, the pair
+the curve holds least on its own is dropped first. Several pairs over the
+same hours that the curve only holds one of, or a pair under a water
+heater that is itself found as a pair, no longer pass. A relay whose
+on-period has a step at one end only counts from that step for as long as
+the curve holds its load.
 Since add-on 0.55.0 the two steps of a pair the curve does not support are
 paired again instead of being left alone (a switch-off only with a
 switch-on more recent than the one it was dropped with): short uses whose
