@@ -42,6 +42,10 @@ NET_SHARE = 0.4
 # a switched load is taken out of a reading a pair is judged on (#219) when
 # the reading holds it: this share of its power above the base, at least
 HELD_SHARE = 0.8
+# the pairs are last judged together (#226): the load, the switched loads
+# and every other pair taken out, holds at least this share of a pair's
+# power in half its readings
+MUTUAL_SHARE = NET_SHARE
 
 
 @dataclass
@@ -484,6 +488,20 @@ class LoadLevel:
                 return True
         return False
 
+    def held(self, start: float, end: float, least_w: float, forward: bool = True) -> tuple[float, float]:
+        """The part of ``[start, end]`` over which the curve holds
+        ``least_w`` above the base without a break, from ``start`` on
+        (``forward``) or back from ``end``: up to the first whole bucket
+        under it. A bucket without a reading holds the last one."""
+        first = max(int(math.ceil((start - self.t0) / self.res)), 0)
+        last = min(int((end - self.t0) // self.res), len(self.above))
+        for i in range(first, last) if forward else range(last - 1, first - 1, -1):
+            v = self.above[i]
+            if v is not None and v < least_w:
+                cut = self.t0 + (i if forward else i + 1) * self.res
+                return (start, max(cut, start)) if forward else (min(cut, end), end)
+        return start, end
+
 
 def pair_steps(
     steps: list[Step],
@@ -592,6 +610,7 @@ def validate_activations(
     net_share: float = NET_SHARE,
     taken: Callable[[float], float] | None = None,
     held_share: float = HELD_SHARE,
+    mutual_share: float | None = MUTUAL_SHARE,
 ) -> list[Activation]:
     """Drop pairings the load does not support.
 
@@ -653,6 +672,27 @@ def validate_activations(
     the readings that hold the switched load count (``held_share`` of it
     above the base). Not judged when they are fewer than
     ``low_percentile`` of the readings of the pair.
+
+    The pairs left are last judged **together** (#226; ``mutual_share``,
+    None: not at all). Each test above takes one pair, or the pairs of one
+    power, or the surer ones: a wrong pair still passes under a load that
+    is itself a pair (a water heater whose relay is not declared), and
+    four wrong pairs over the same two hours pass one by one where the
+    curve holds one of them. So the **support** of a pair is the median of
+    the load over it, the switched loads (as above) and every other pair
+    taken out, as a share of its power, and no pair stays under
+    ``mutual_share``: the pairs under it are dropped one at a time, the
+    others judged again after each (:func:`_together`). Which one goes
+    first is what the pump runs depend on (the pairs under a relay judged
+    the shortest first cost one, #219): the pair the curve holds least
+    **alone** (the same median, the others left in; all it asks or more
+    counts the same), then the one with the least support. A long load
+    that is there holds its power alone whatever was paired over it, and
+    two unrelated steps over it, which it carries alone too, are the ones
+    with the least left; a pair the curve holds half of goes before a
+    short one it holds whole. The median again: a pair shorter than the
+    one it runs under says nothing against it. A pair dropped only on the
+    word of others that went after it is taken back.
     """
     drawn = [taken(t) for t, _ in points] if taken is not None else None
     ts = [p[0] for p in points]
@@ -742,7 +782,82 @@ def validate_activations(
             drop(a)
         else:
             out_ids.add(id(a))
-    return [a for a in acts if id(a) in out_ids]
+    kept = [a for a in acts if id(a) in out_ids]
+    if mutual_share is not None and len(kept) > 1:
+        free = [
+            v - base_w - (w if w > 0 and v - base_w >= held_share * w else 0.0)
+            for (_, v), w in zip(points, drawn or [0.0] * len(points), strict=True)
+        ]
+        gone = {id(a) for a in _together(kept, ts, free, mutual_share)}
+        for a in kept:
+            if id(a) in gone:
+                drop(a)
+        kept = [a for a in kept if id(a) not in gone]
+    return kept
+
+
+def _together(acts: list[Activation], ts: list[float], free: list[float], share: float) -> list[Activation]:
+    """The pairs among ``acts`` that the load does not hold once the others
+    are taken out (#226, :func:`validate_activations`). ``free``: the load
+    above the base at the times ``ts``, the switched loads taken out.
+
+    The support of a pair is the median of ``free`` over it (the margins
+    of the other tests left out), the power of every other pair taken out
+    of the readings it runs at, as a share of its power; a pair of fewer
+    than three readings is not judged (and is taken out of the others all
+    the same). While a pair is under ``share``, one is dropped: the one
+    the curve holds least alone, then the least supported, then the
+    longest; and the pairs it ran with are judged again. Last, from the
+    last dropped to the first, a pair that the pairs left do not accuse
+    after all, and that accuses none of them, is taken back."""
+    total = [0.0] * len(ts)  # the power of the pairs in, by reading
+
+    def put(a: Activation, sign: float) -> None:
+        for k in range(bisect.bisect_left(ts, a.start), bisect.bisect_right(ts, a.end)):
+            total[k] += sign * a.power_w
+
+    def support(a: Activation, own: float) -> float | None:
+        margin = min(15.0, (a.end - a.start) / 4)
+        i = bisect.bisect_left(ts, a.start + margin)
+        j = bisect.bisect_right(ts, a.end - margin)
+        if j - i < 3 or a.power_w <= 0:
+            return None  # too short to judge
+        return statistics.median(free[k] - total[k] + own for k in range(i, j)) / a.power_w
+
+    def short(a: Activation) -> bool:
+        s = support(a, a.power_w)
+        return s is not None and s < share
+
+    alone = {id(a): min(s, 1.0) if (s := support(a, 0.0)) is not None else 1.0 for a in acts}
+    for a in acts:
+        put(a, 1.0)
+    live = {id(a): a for a in acts}
+    scores = {id(a): support(a, a.power_w) for a in acts}
+    gone: list[Activation] = []
+    while True:
+        worst = min(
+            (a for a in live.values() if scores[id(a)] is not None and scores[id(a)] < share),
+            key=lambda a: (alone[id(a)], scores[id(a)], -a.duration_s, a.start),
+            default=None,
+        )
+        if worst is None:
+            break
+        del live[id(worst)]
+        put(worst, -1.0)
+        gone.append(worst)
+        for b in live.values():
+            if b.start < worst.end and b.end > worst.start:
+                scores[id(b)] = support(b, b.power_w)
+    for a in reversed(gone):
+        s = support(a, 0.0)
+        if s is None or s < share:
+            continue
+        put(a, 1.0)
+        if any(short(b) for b in live.values() if b.start < a.end and b.end > a.start):
+            put(a, -1.0)
+        else:
+            live[id(a)] = a
+    return [a for a in gone if id(a) not in live]
 
 
 # the pairing passes of :func:`paired_uses`: the first, and those on the

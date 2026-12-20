@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.65.0
+
+- **The pairs of steps are judged together** (#226). A switch-on and a
+  switch-off of two different appliances still passed as one use where
+  something else held the curve up and each test looked at one pair at a
+  time: under a water heater that is itself found as a pair (no relay
+  declared, or its state missing that day), or several such pairs over the
+  same two hours of a lunch, each one within what the curve holds, their
+  sum far above it. Those uses were never there; they counted in the
+  signatures and the breakdown.
+  - Each pair must now show once the switched loads **and every other
+    pair** are taken out of the curve: the median of what is left over it
+    stays above 40 % of its power, or a pair is dropped and its steps are
+    paired again. The pair the curve holds least on its own goes first,
+    then the one with the least left; a pair dropped only because of
+    others that went after it is kept after all. A long load that is there
+    (a pump running four hours) keeps its run: the wrong pairs made over
+    it go before it.
+  - **A relay whose on-period has a step at one end only** (the other one
+    fell in the same reading as another appliance's) now counts too, from
+    that step for as long as the curve holds its load without a break, up
+    to the first whole minute that does not (where a thermostat may have
+    cut). Between two steps of its own it counts as before.
+  - The small uses of the adaptive threshold are not concerned.
+  - With fewer wrong uses taken out of the curve, the level the long small
+    uses are read on is known in more minutes, and a long small use that a
+    wrong pair hid can be found.
+
 ## 0.64.0
 
 - **No use is read on a level under zero any more** (#219). With the

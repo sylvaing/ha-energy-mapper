@@ -133,7 +133,8 @@ one cycling use too, from its fourth regular burst.
   uses running with it are taken out of the curve; since add-on 0.57.0 a switch-on
   freed from a dropped pair no longer takes a switch-off later than the one it was dropped
   with; since add-on 0.64.0 a pair made while a switched load runs, a water heater on its
-  relay, must also show once that load is taken out of the curve). Since add-on 0.58.0 a candidate whose "heating" is smaller loads adding up to the
+  relay, must also show once that load is taken out of the curve; since add-on 0.65.0 each
+  pair must show once every other pair is taken out too). Since add-on 0.58.0 a candidate whose "heating" is smaller loads adding up to the
   programme's heating power over a busy hour (the steps found uses of 1.6 kW under a phase
   of 2.2 kW) is no longer counted as a cycle of that programme. A
   heating mixed with
@@ -1030,7 +1031,8 @@ quatrième rafale régulière.
   paire écartée ne prend plus une extinction postérieure à celle avec laquelle il a été
   écarté ; depuis l'add-on 0.64.0, une paire faite pendant qu'un appareil piloté tourne, un
   chauffe-eau sur son relais, doit aussi se voir une fois cet appareil retranché de la
-  courbe). Depuis l'add-on 0.58.0, un candidat dont la « chauffe » est une addition de
+  courbe ; depuis l'add-on 0.65.0, chaque paire doit se voir une fois toutes les autres
+  paires retranchées elles aussi). Depuis l'add-on 0.58.0, un candidat dont la « chauffe » est une addition de
   charges plus petites qui atteint la puissance de chauffe du programme pendant une heure
   chargée (les marches ont trouvé des utilisations de 1,6 kW sous une phase de 2,2 kW)
   n'est plus compté comme un cycle de ce programme.

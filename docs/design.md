@@ -1070,8 +1070,9 @@ that can be paired with the other appliance.
   must carry `base + 0.8 × the sum of the powers of every use running there` (`JOINT_SHARE`).
   The uses the load supports best alone (`(low − base) / power`) are kept first, then the
   shorter ones; a use that breaks the rule is dropped and its steps are free again. Uses of
-  different powers are not judged together: in a busy hour (a hob modulating next to a long
-  load) the first kept may be the wrong ones, and the totals already cap what they explain.
+  different powers are not judged together by this check: in a busy hour (a hob modulating
+  next to a long load) the first kept may be the wrong ones (since add-on 0.65.0 all the
+  pairs are judged together last, in another order: #226, below).
   On the reference installation (15 days, its sub-meters and switched loads), the negative
   peaks disappear and 0 to 6 uses a day go, 0 to 1.3 kWh a day of stacked signatures going
   back to `other` (the busiest evenings and lunches); the quiet days are unchanged.
@@ -1099,7 +1100,7 @@ that can be paired with the other appliance.
   - **Only sure uses are taken out**, and only doubtful pairs are judged: a pair is never
     doubted on the word of another doubtful pair (the result does not depend on an order),
     and a pair whose steps agree is never dropped by this test. That is its limit: two
-    unrelated steps of the same size over another load still pass.
+    unrelated steps of the same size over another load still pass it (#219 and #226, below).
   - Tried and not kept, on the reference days: judging **every** pair net of the uses kept
     before it (349 pairs dropped in 15 days; the long pairs of small powers, which the
     load always "supports", are kept first and accuse the real uses above them; a pump's
@@ -1154,7 +1155,8 @@ that can be paired with the other appliance.
     again, one pump run fewer by its signature (11 → 10, energy 65 % → 61 %): the short
     pair kept first is not always the right one. Left out; what stays wrong (several pairs
     over the same hours that the curve holds one at a time, a wrong pair under a load that
-    is itself a pair and not a relay) is caught where it does harm, by the level (§ 4.14).
+    is itself a pair and not a relay) is caught where it does harm, by the level (§ 4.14),
+    and since add-on 0.65.0 at the source, in another order (#226, next point).
   - Measured on the reference installation (15 days, every flag set of the benchmark,
     against add-on 0.63.0, together with the rule of § 4.14): the pump hidden from the
     analysis, the plugs, the cold appliances and the dishwasher's cycles are the same on
@@ -1162,6 +1164,96 @@ that can be paired with the other appliance.
     electrolyser 3 of 11 detections right for 3 of 13); nothing moves with nothing
     declared; 43 → 40 signatures on the plain thresholds. The television on its plug:
     § 4.14.
+- **The pairs are last judged together** (#226, add-on 0.65.0+; `_together`,
+  `MUTUAL_SHARE`, `LoadLevel.held`). After #219, 406 of the 622 minutes were still
+  over-subtracted at the source (the level of § 4.14 computed without its own hiding of
+  the minutes under zero; 12 of the 15 reference days), each test above taking one pair,
+  or the pairs of one power, or the surer ones. Three kinds: four pairs of 370 to 720 W
+  made of the steps of the start and the end of a lunch, over the same two hours, where
+  the curve holds 300 to 500 W besides the water heater (each one passes); a pair of
+  1121 W (+1042 W, whose load is gone in ten minutes, and −1199 W an hour later) under a
+  water heater **found as a pair** on a day the history has no on-period of its relay;
+  and the same under a relay whose on-period has a step at one end only (the heater's
+  on-step is not found, other loads switching in the same readings, and #219 only counts
+  a relay between two steps of its own).
+  - **The support of a pair** is the median of the load over it, the switched loads that
+    draw (as #219: where the reading holds them) and **every other pair** taken out, as a
+    share of its power. No pair stays under `MUTUAL_SHARE` (0.4, as `NET_SHARE`): while
+    one is, one pair is dropped and those it ran with are judged again. A pair of fewer
+    than three readings is not judged. The median, as for #219, and for one more reason:
+    a pair shorter than half of the one it runs under says nothing against it, so the
+    long load (a heater found as a pair, a pump) holds while the pairs on top of it are
+    sorted out.
+  - **Which one goes first** decides everything; it is what the two attempts before lost
+    the pump on (every pair net of those kept before it, #198; the shortest first under
+    the relay, #219). Here: the pair the curve **holds least alone** (the same median,
+    the others left in; all its power or more counts the same), then the one with the
+    **least support**, then the longest. A load that is there holds its power alone
+    whatever was paired over it. Two unrelated steps over a long load are held alone too
+    (that is why they passed), and of the two the support is the lower for them: the
+    pump under two wrong pairs of 400 and 350 W is left 150 W of its 900, the pairs
+    nothing of theirs. And a pair the curve only holds half of (720 W where it holds
+    400 W) goes before a small one it holds whole.
+  - **A pair dropped on the word of pairs that went after it is taken back**: from the
+    last dropped to the first, when the pairs left give it its share and it takes none of
+    theirs away. A lamp under a wrong pair goes first (it has the least left of the
+    three), and is back once the wrong pair is out.
+  - **A relay with a step at one end** (`drawn_by_relays(level=…)`) is followed from that
+    step for as long as the curve holds it without a break, minute by minute
+    (`LoadLevel.held`, 80 % of its power as `HELD_SHARE`), up to the first whole minute
+    that does not: where the thermostat may have cut. Between two steps of its own it
+    counts all along as before. With no step at either end it still says nothing.
+  - Not applied to the small pairs of the adaptive threshold (`small_uses`: their own
+    test of the level, `pair_ok`), nor to the cycling sessions and the burst series,
+    which are not pairs: a hob modulating is not taken out, and what was paired among
+    its steps is judged against a curve it holds up (the limit of every test here).
+  - Tried and not kept, on the reference days (minutes still under zero of the 406; the
+    pump hidden from the analysis, runs found by its signature of 15, add-on
+    configuration):
+
+    | Variant | Minutes | Pump | |
+    |---|---|---|---|
+    | **Kept**: least held alone, then least support; taken back; relay with one step | 97 | 11 | 26 → 30 right detections by the uses of its power |
+    | The least support first (no "held alone") | 111 | 11 | 26 → 28 |
+    | The same, nothing taken back | 111 | 11 | one right detection fewer with `--variable --pulses` |
+    | The longest first | 104 | **9** | energy 65 % → 58 %: the pump's run is the long pair |
+    | Only the pairs of five minutes or more may be dropped | 103 | 11 | nothing gained |
+    | Together alone, without the relay with one step | 206 | | |
+    | The relay with one step alone | 402 | | |
+    | And no pair across a minute the curve does not hold it in, the relay taken out (`LoadLevel.absent` on the level without the relays) | **19** | **10** | one run fewer on every flag set (6 → 5 of 8 on the plain thresholds): the heater no longer covers the minutes of the pump's run that fall under half its power, as with the low percentile of #219 |
+    | Threshold 0.3 / 0.5 / 0.6 instead of 0.4 | 111 / 111 / 104 (least support first) | | |
+
+  - Measured on the reference installation (15 days, every flag set of the benchmark,
+    against add-on 0.64.0). In the 15 days 38 pairs go (14 of half an hour or more,
+    11.9 kWh) and 17 are made of their steps (none of half an hour, 1.8 kWh); on the 14
+    following days 6 and 3 (0.2 kWh). Minutes of the level under −50 W without its own
+    hiding: 406 → 97 (12 → 8 days), and 13 → 12 on the following days (those are a relay
+    closed on a load that draws nothing for a minute, not pairs). The pump hidden from
+    the analysis: the same runs found by its signature on every flag set (11 of 15, 6 of
+    8, 14 of 15 with `--variable`; energy 65 %), and up to 6 more right detections by the
+    uses of its power (26 → 30, all right; none more on the plain thresholds). The 676 W plugs, the cold appliances, the
+    freezer of the following days: the same. The dishwasher's cycles: the same runs found
+    and the same right (8 of 10 and 8 of 9; 9 of 10 and 9 of 10 with `--variable
+    --pulses`; 9 of 11 on the following days); their energy against the run mode's moves
+    with the template (95 % → 100 %; 99 % → 92 % with `--variable --pulses`, where the
+    second heating learned goes from 16 minutes to the 12 the other flag sets have, and
+    one more cycle is read on a day the state was not recorded). Signatures: 47 → 44
+    (40 → 40 on the plain thresholds, 42 → 43 with nothing declared, where one more
+    candidate cycle is made).
+  - **One figure goes the wrong way**: the television on its test plug (never declared).
+    Its sessions found (4 whole of 9), its energy found inside them (48 %) and every
+    figure of the following days are the same; the energy of the uses of its power
+    **outside** its sessions goes from 60 % to 93 % of its own (77 % → 118 % with
+    `--variable --pulses`). It is one long small use (72 W from 12:10 to 19:54) on a day
+    the television is off, the very one § 4.14 names: it was refused only because the
+    wrong pair of 1121 W above made 38 minutes of its span read under zero. With the
+    pair gone the level is known there (280 to 500 W, for 200 W before 12:10 and after
+    19:50), and the use passes the rules of § 4.14 on it. Nothing says what it is.
+  - Limits. A wrong pair the curve holds for another reason than a pair or a relay (an
+    unseen load, a hob's session) still passes, as does one that leaves the curve no
+    more than its 60 % short (551 W where the curve holds 300 to 400 W: 46 of the 97
+    minutes). In a lunch where a hob modulates, the median of the curve net of the water
+    heater is high whatever is paired (33 of the 97).
 - **A combined step is not split by the pairing** (#201: tried, not kept). Two loads
   switching within one reading of the meter give one step of their sum, which pairs with
   nothing and leaves the other steps of the two loads alone (the cycling sessions split
