@@ -3086,7 +3086,7 @@ with 0.62.0 the steps, the small uses and the runs of the cold appliance are the
 one, and so are the long uses of the two days before (analysed by 0.54.0). What a report
 lists as `detections` in its ground truth while the plug teaches is the **rehearsal** of the
 taught template (§ 4.16), not the long uses of the report: its counterpart in the benchmark
-is `--teach`, not `--truth`.
+is `--rehearse` (§ 8.11, #222; `--teach` for the first days only), not `--truth`.
 
 Two sessions of 14 are found whole, both from their off-step and the level. Each of the 12
 others, by the first thing that loses it:
@@ -6229,6 +6229,34 @@ after.
   (`false_uses`). The hidden analyses of the measured devices are made with the taught
   signature too, so what it takes from them shows. Give the same plug to `--truth` for every
   use of its power (`truths[]` now lists `sessions` and `per_day`, to sum over some days).
+- **A plug that teaches on every day, as in the service** (`--rehearse ENTITY[=NAME]`, with
+  `--adaptive`; #222). `--teach` stops teaching after `N` days; in the service a plug teaches
+  until the user finishes, and what a report lists as the `detections` of the plug's
+  `ground_truth` is each day's **rehearsal** of the template the days before taught (§ 4.16).
+  With `--rehearse` the plug teaches on every day and never finishes: `rehearsed[]` gives per
+  day the plug's runs, the template of that day and its rehearsal, its score
+  (`teaching.evaluate_small`) and the learning status the add-on would show at the end
+  (`teaching.small_status`). As in the service (`_taught_watch`), a day without a run of the
+  plug under the smallest step is not rehearsed (`--teach` now does the same; it rehearsed
+  those days and counted their detections as false). The template of a day comes from the
+  days before it, and in the service those are the **stored** days: what the house curve
+  showed of each run was observed by the add-on of that night, whatever its version.
+  `--service-reports DIR` (the add-on's daily reports, `GET /api/report/<day>`) learns each
+  day's template from the days they store, as the service does, and compares each day with
+  the service's own rehearsal (`service`, `service_same`: the same uses, their ends within a
+  minute).
+
+  On the reference installation (23 days, 27/11 to 18/12, the test plug on a television,
+  the configuration of § 4.14's measure, with the engine of add-on 0.64.0): the same
+  rehearsal as the service on **17 of 20** days, among them the eight days 05/12 to 12/12
+  that add-ons 0.54.0 and 0.62.0 analysed. Of the three others, two were analysed by older
+  add-ons (0.31.0, 0.41.0), and on 13/12 the input differs (the service's analysis read 670
+  fewer readings of the power factor and found one more low step). With the templates
+  learned from its own days instead, 11 of 20: the stored observations of the early days
+  were made by older add-ons. Read day by day, it also showed a use of the television of two
+  minutes on 11/12, both steps clean (+102 / −99 W, the reactive steps agreeing), that no
+  report has: its off-step goes to an older on-step of its size, that pair is dropped, and
+  its steps are not paired again (#231).
 - **Blocks of variable power** (`--variable`; #109, § 4.17): the analysis makes them, the
   result gains their share of the house energy (`variable`, apart from the other
   signatures, whose count leaves them out) and their signatures (`variable`).

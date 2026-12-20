@@ -10,6 +10,7 @@ import contextlib
 import copy
 import datetime as dt
 import io
+import json
 import pathlib
 import sys
 import tempfile
@@ -1120,6 +1121,105 @@ class BenchmarkTest(unittest.TestCase):
         (t,) = result["taught"]
         self.assertEqual((t["signature"], t["error"]), (None, "not_learned"))
         self.assertIn("no signature (not_learned)", benchmark.table(result))
+
+
+# ---------------------------------------------------------------------------
+# the benchmark: a plug that teaches on every day, as in the service (#222)
+# ---------------------------------------------------------------------------
+class RehearseTest(unittest.TestCase):
+    """``--rehearse``: each day the rehearsal of the template the days before
+    taught, which is what the service's report stores as the detections of
+    the plug's ground truth."""
+
+    @classmethod
+    def setUpClass(cls):
+        first = midnight(TODAY) - 6 * DAY
+        cls.hist, _ = export(days=6, pf=False, first_day=first)
+        options = {"backfill_days": 30, "adaptive_threshold": True, "cold_appliances": True}
+        cls.reports = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            analyzer, _ = make_analyzer(tmp, HouseHA(cls.hist), options)
+            analyzer.set_appliances(validate({"appliances": [TV]}))
+            for i in range(6, 0, -1):
+                day = TODAY - dt.timedelta(days=i)
+                cls.reports[day.isoformat()] = analyzer.analyze_day(day)
+        cls.plug = [(PLUG, TV["key"])]
+        cls.result = benchmark.run(cls.hist, config(pf=False), dt.UTC, devices=[], rehearse=cls.plug)
+
+    def service_detections(self, day: str):
+        (gt,) = [g for g in self.reports[day]["ground_truth"] if g["key"] == TV["key"]]
+        return gt.get("detections")
+
+    def test_every_day_the_service_s_rehearsal(self):
+        (r,) = self.result["rehearsed"]
+        self.assertEqual(r["days"], sorted(self.reports))
+        self.assertNotIn("taught", self.result)  # it never finishes
+        rehearsed = 0
+        for p in r["per_day"]:
+            theirs = self.service_detections(p["day"])
+            self.assertTrue(benchmark._same_spans(p["detections"], theirs), p["day"])
+            rehearsed += p["detections"] is not None
+            self.assertEqual(p["template"] is None, p["detections"] is None)
+        # the first days teach a template, then every day rehearses it
+        self.assertEqual(rehearsed, 4)
+        scored = [p["score"] for p in r["per_day"] if "score" in p]
+        self.assertEqual(r["evaluation"]["uses"], sum(s["uses"] for s in scored))
+
+    def test_compared_with_the_stored_reports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            hist, rep = pathlib.Path(tmp, "hist"), pathlib.Path(tmp, "reports")
+            hist.mkdir()
+            rep.mkdir()
+            pathlib.Path(hist, "h.json").write_text(json.dumps(self.hist))
+            for day, report in self.reports.items():
+                pathlib.Path(rep, f"report-{day}.json").write_text(json.dumps(report))
+            # one day the service rehearsed otherwise
+            last = max(self.reports)
+            other = copy.deepcopy(self.reports[last])
+            for g in other["ground_truth"]:
+                g["detections"] = g["detections"][:1]
+            pathlib.Path(rep, f"report-{last}.json").write_text(json.dumps(other))
+            pathlib.Path(rep, "notes.json").write_text("[]")  # not a report: ignored
+            out = pathlib.Path(tmp, "out.json")
+            args = [str(hist), "--grid", GRID, "--adaptive", "--cold", "--tz", "UTC", "--device", "none"]
+            args += ["--rehearse", f"{PLUG}={TV['key']}", "--service-reports", str(rep), "--json", str(out)]
+            text = io.StringIO()
+            with contextlib.redirect_stdout(text), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(benchmark.main(args), 0)
+            (r,) = json.loads(out.read_text())["rehearsed"]
+        self.assertEqual(r["service_same"], [5, 6])
+        (p,) = [p for p in r["per_day"] if p["day"] == last]
+        self.assertFalse(p["service"]["same"])
+        self.assertEqual(len(p["service"]["detections"]), 1)
+        self.assertIn("the same rehearsal as the service's on 5 of 6 day(s)", text.getvalue())
+        self.assertIn(f"{last}: template", text.getvalue())
+        self.assertIn("the service's differs", text.getvalue())
+        self.assertIn("rehearsed appliance appliance:tv: its plug taught on 6 day(s)", text.getvalue())
+
+    def test_the_template_comes_from_the_stored_days(self):
+        """A day the service stored is learned from as the service has it:
+        a stored day without what the house curve showed teaches nothing."""
+        blind = copy.deepcopy(self.reports)
+        for report in blind.values():
+            for g in report["ground_truth"]:
+                for run in g.get("runs") or []:
+                    run.pop("house", None)
+        result = benchmark.run(
+            self.hist, config(pf=False), dt.UTC, devices=[], rehearse=self.plug, service_reports=blind
+        )
+        (r,) = result["rehearsed"]
+        self.assertTrue(all(p["template"] is None and p["detections"] is None for p in r["per_day"]))
+        # the analysed days still observed: those are not what the template is learned from
+        self.assertGreater(r["observed"], 0)
+
+    def test_command_line(self):
+        for args in (
+            ["--rehearse", PLUG],  # needs --adaptive
+            ["--adaptive", "--rehearse", PLUG, "--teach", PLUG],  # one or the other
+            ["--adaptive", "--service-reports", "x"],  # needs --rehearse
+        ):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                benchmark.main(["x.csv", "--grid", GRID, *args])
 
 
 if __name__ == "__main__":

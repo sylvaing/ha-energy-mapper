@@ -840,7 +840,9 @@ sub-meters as ground truth: run it before and after a change of the engine. It s
 measured device through the signature registry and, without it, by the uses of similar power
 that cover its runs. `--cycle-truth ENTITY=STATE` scores the multi-phase cycles against a
 connected appliance's operation state, the appliance left in the curve; `--learn-state
-ENTITY=STATE` replays what an appliance tracked by its state learns from it.
+ENTITY=STATE` replays what an appliance tracked by its state learns from it; `--rehearse
+ENTITY` replays a plug that teaches on every day, as in the add-on, and with
+`--service-reports DIR` compares each day's rehearsal with the add-on's reports.
 
 Layout: `energy_mapper/` is the add-on (with the engine library `app/nilm_core/`, standard
 library only), `custom_components/energy_mapper/` the integration, `frontend/` the panel
@@ -1814,7 +1816,9 @@ sous-compteurs comme vérité : à lancer avant et après un changement du moteu
 appareil mesuré à travers le registre des signatures et, sans lui, par les usages de puissance
 voisine qui recouvrent ses utilisations. `--cycle-truth ENTITÉ=ÉTAT` note les cycles à
 plusieurs phases contre l'état de fonctionnement d'un appareil connecté, laissé dans la
-courbe ; `--learn-state ENTITÉ=ÉTAT` rejoue ce qu'un appareil suivi par son état en apprend.
+courbe ; `--learn-state ENTITÉ=ÉTAT` rejoue ce qu'un appareil suivi par son état en apprend ;
+`--rehearse ENTITÉ` rejoue une prise qui apprend tous les jours, comme dans l'add-on, et avec
+`--service-reports DOSSIER` compare la répétition de chaque jour aux rapports de l'add-on.
 Les commandes de
 test (unittest pour le moteur, pytest pour l'intégration, npm pour le panneau, ruff) et le
 fonctionnement des *pull requests* sont décrits dans la section
