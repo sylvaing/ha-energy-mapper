@@ -13,6 +13,7 @@ from typing import NamedTuple
 
 from .activations import (
     HELD_SHARE,
+    PAIR_PASSES,
     Activation,
     LoadLevel,
     find_cycling_sessions,
@@ -52,7 +53,7 @@ from .reactive import of_use as reactive_of_use
 from .signal import build_samples, parse_numeric, scaled, sum_series
 from .signatures import Signature, cluster
 from .small import GROUP as SMALL_GROUP
-from .small import SMALL, SmallConfig, long_uses, model_of, pair_ok
+from .small import SMALL, Level, SmallConfig, long_uses, model_of, pair_ok
 from .small import daily_id as small_id
 from .small import how as small_how
 from .steps import (
@@ -477,6 +478,71 @@ def explain_low_steps_of(
             explain_low_steps(c, histories.get(c.entity_id, []), low, until, load, SMALL_TOL_W, since=since)
 
 
+def other_small_pairs(
+    free: list[Step],
+    points: list[tuple[float, float]],
+    base_w: float,
+    level: Level,
+    cfg: SmallConfig = SMALL,
+    rcfg: ReactiveConfig | None = None,
+    passes: int = PAIR_PASSES,
+) -> list[Activation]:
+    """The small pairs of the ``free`` steps (the second part of
+    :func:`small_uses`): :func:`~.activations.pair_steps` with a tolerance
+    fit for small powers, each pair validated on the load as any use and,
+    when it lasts as long as a long small use, on the ``level``
+    (:func:`~.small.pair_ok`).
+
+    The steps of a pair that is dropped, by either test, are **paired
+    again** (#231), as those of the fixed thresholds are
+    (:func:`~.activations.paired_uses`, #189, #200). The closest size wins,
+    and at that power an on-step whose off-step was never seen is closest
+    to many: an off-step went to an on-step of five hours before, closer
+    to its size, rather than to its own, 97 seconds before; that pair was
+    refused by the level, and the use of two minutes was lost with it.
+    In the later passes a step of a dropped pair only takes a partner
+    inside the span it was dropped with (``refused`` and ``ended`` of
+    :func:`~.activations.pair_steps`): no pair longer than the one the
+    curve refused. All the pairs, those kept before and the new ones, are
+    validated together each time, until a pass makes nothing new, at most
+    ``passes`` times.
+    """
+
+    def same(on: Step, off: Step) -> bool:
+        # two steps whose reactive steps disagree are not one load's (#112)
+        return same_load([on], [off], rcfg)
+
+    refused: dict[int, float] = {}
+    ended: dict[int, float] = {}
+    kept: list[Activation] = []
+    for _ in range(passes):
+        more = pair_steps(free, tol_w=SMALL_TOL_W, same=same, refused=refused, ended=ended)
+        # two steps of the fixed thresholds were already refused as a use
+        more = [a for a in more if any(s.low for s in a.steps)]
+        if not more:
+            break
+        pairs = sorted([*kept, *more], key=lambda a: a.start)
+        kept = []
+        # the small pairs have their own test of the level (``pair_ok``): not judged together
+        for a in validate_activations(pairs, points, base_w, mutual_share=None):
+            if a.duration_s >= cfg.min_s and not pair_ok(level, a.start, a.end, a.power_w, cfg):
+                for s in a.steps:
+                    s.used = False
+                continue
+            kept.append(a)
+        ids = {id(a) for a in kept}
+        dropped = [a for a in pairs if id(a) not in ids]
+        if not dropped:
+            break
+        for a in dropped:
+            on, off = a.steps
+            refused[id(off)] = max(on.ts, refused.get(id(off), on.ts))
+            ended[id(on)] = min(off.ts, ended.get(id(on), off.ts))
+    for a in kept:
+        a.reactive = reactive_of_use(a.steps[:1], a.steps[-1:])
+    return kept
+
+
 def small_uses(
     steps: list[Step],
     points: list[tuple[float, float]],
@@ -514,7 +580,8 @@ def small_uses(
        what is left, with a tolerance fit for small powers, validated on
        the load as any use; one that lasts as long as a long small use
        must pass the same test of the level, or it is dropped (two
-       unrelated steps hours apart).
+       unrelated steps hours apart). The steps of a dropped pair are
+       paired again (:func:`other_small_pairs`, #231).
 
     The appliances a plug taught (#80: the ``small_models`` with a
     template) are searched first, on the same edges and level
@@ -562,19 +629,7 @@ def small_uses(
         for s in steps
         if (s.low and s.ts not in taken and not s.used) or not (s.low or s.used or s.explained_by)
     ]
-    # two steps whose reactive steps disagree are not one load's (#112)
-    pairs = pair_steps(free, tol_w=SMALL_TOL_W, same=lambda on, off: same_load([on], [off], rcfg))
-    # two steps of the fixed thresholds were already refused as a use
-    pairs = [a for a in pairs if any(s.low for s in a.steps)]
-    kept = []
-    # the small pairs have their own test of the level (``pair_ok``): not judged together
-    for a in validate_activations(pairs, points, base_w, mutual_share=None):
-        if a.duration_s >= cfg.min_s and not pair_ok(level, a.start, a.end, a.power_w, cfg):
-            for s in a.steps:
-                s.used = False
-            continue
-        a.reactive = reactive_of_use(a.steps[:1], a.steps[-1:])
-        kept.append(a)
+    kept = other_small_pairs(free, points, base_w, level, cfg, rcfg)
     return sorted([*long, *kept], key=lambda a: a.start)
 
 

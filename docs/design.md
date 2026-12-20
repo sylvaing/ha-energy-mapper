@@ -952,8 +952,9 @@ that can be paired with the other appliance.
     never refuse a load that is there. An absence is final for an on-step (every later
     off-step spans the same minute): it stays unpaired, as any step without its match.
   - Not applied to the small uses of the adaptive threshold (`small_uses` has its own test
-    of the level, `pair_ok`; half of 60 W is within what the base estimate is off by). The
-    live view's pairing applies it since add-on 0.55.0 (§ 5.1, #189).
+    of the level, `pair_ok`; half of 60 W is within what the base estimate is off by:
+    measured again in #231, § 4.14). The live view's pairing applies it since add-on
+    0.55.0 (§ 5.1, #189).
 - **The steps of a dropped pair are paired again** (#189, add-on 0.55.0+; `paired_uses`).
   The validation (below) frees the two steps of a pair it drops; until 0.55.0 nothing
   paired them again, and a short use was lost with a wrong pair: its off-step had gone to
@@ -2954,6 +2955,82 @@ is the mean of its two steps, or the size of the one that was seen.
 **The other small uses.** `pair_steps` then pairs what is left as before (§ 4.2), and a pair
 of 30 minutes or more must pass the same test of the level or it is dropped.
 
+**The steps of a dropped small pair are paired again** (#231, add-on 0.66.0+;
+`other_small_pairs`). The closest size wins (§ 4.5), and at that power an on-step whose
+off-step was never seen is the closest to many: the low steps are all about the same
+size, and one stays open for six hours. The case, on the reference installation: a television on its
+test plug for 97 seconds (+102 W and −99 W, their reactive steps agreeing, neither taken by
+anything else). An on-step of about 100 W of 16:23 was still open; the off-step went to it,
+that pair of 5 h 06 failed the test of the level above and was dropped, which frees its
+steps and pairs nothing again: the use was not reported at all. The analysis of the next
+day, whose three hours of context start after 16:23, made the right pair. The pairing of
+the fixed thresholds had lost uses the same way, and pairs again since #189 and #200
+(§ 4.5); the small pairing now does the same, at most `PAIR_PASSES` (4) times, until a pass
+makes nothing new:
+
+- a pair is dropped by the validation on the load (§ 4.5, as any use) or, from 30 minutes,
+  by the level (`pair_ok`): in both cases its off-step then only takes an on-step **more
+  recent** than the one it was dropped with, and its on-step an off-step **earlier**
+  (`refused` and `ended` of `pair_steps`). No pair is made longer than one that was
+  refused; the steps that were in no dropped pair pair as in the first pass;
+- all the pairs, those kept before and the new ones, are validated together each time.
+
+Measured against add-on 0.65.0, on the 15 reference days and on 22 more recent days
+(27/11 to 18/12), every flag set of § 4.5. It only adds: every small pair of before is
+still made, none of the new ones lasts 30 minutes, and nothing else of the reports moves
+(the uses of the fixed thresholds, the cold appliances' runs, the long small uses and
+their signatures, the cycles, the breakdown; the plain thresholds, the first configuration
+and nothing declared have no small use and are identical).
+
+| | 15 reference days, before | after | 22 recent days, before | after |
+|---|---|---|---|---|
+| Small uses a day | 15.1 | 20.9 | 11.5 | 17.3 |
+| Pairs added (under 1 min / 1 to 5 / 5 to 15 / 15 to 30) | | 95 (27 / 20 / 26 / 22), 1.8 kWh | | 154 (28 / 36 / 39 / 51), 3.1 kWh |
+| Long small uses a day, their signatures | 4.1 | the same | 3.5 | the same |
+| Television (never declared): sessions found / whole | 5 / 4 of 9 | **6** / 4 | 11 / 7 of 30 | **13 / 8** |
+| Uses of its power: the television's / all | 5 / 24 | 6 / 26 | 154 / 1462 | 163 / 1515 |
+| Its energy found inside its sessions | 48 % | 51 % | 49 % | 51 % |
+| Energy of the uses of its power outside its sessions | 93 % | 96 % | 319 % | **340 %** |
+| ... with `--variable --pulses` (inside / outside) | 65 % / 118 % | 67 % / 121 % | | |
+| Of its reactive power too: the television's / all (inside / outside) | | | 10 / 57 (31 % / 81 %) | 15 / 94 (32 % / 95 %) |
+| Freezer, its meter hidden: detections right, without the registry | | | 432 of 507 (85 %) | 434 of 500 (87 %) |
+| Electrolyser (57 W), its meter hidden: detections right | 3 of 11 | 3 of 10 | | |
+| Pump, plugs, dishwasher's cycles, cold appliances, signatures | | identical | | identical |
+| The template a plug teaches, rehearsed every day (`--rehearse`, § 8.11) | | | 4 of 24 uses, 7 of 15 right, the service's on 17 of 20 days | identical |
+
+The use of 97 seconds is found (21:27:37 to 21:29:14, 101 W) and its session counts as
+found whole. **One figure goes the wrong way**: the energy of the uses of the television's
+power outside its sessions (+0.05 kWh on the reference days, +1.04 kWh on the recent
+ones, for +0.05 and +0.09 kWh inside). The new pairs are small uses as the others are:
+among those of the television's power on the recent days, 9 of 53 are the television, for
+154 of 1462 before,
+and the house has other loads of that power (§ *The others at that power*). Against the
+curve they are neither better nor worse than the pairs of before: the median of the
+readings between the two steps is above the minutes before the on-step **and** after the
+off-step by half the pair's power for 45 % of them on the reference days and 57 % on the
+recent ones (48 % and 67 % of the pairs of before). The rehearsal of a taught template
+reads the edges and the level before these pairs are made: it does not change.
+
+Tried and not kept:
+
+- **The level asked when the pair is chosen** (an on-step is not a candidate when the pair
+  would last 30 minutes and fails `pair_ok`; the #184 way), alone or with the passes above.
+  Alone, the same figures against the truths, to a point. But the off-step then tries
+  every open on-step of its size against the level, and the pairs of before are no longer
+  all made: 16 of them go on the reference days and 9 on the recent ones, and two new
+  pairs last more than half an hour (65 W and −85 W 4 h 30 apart; 145 W and −119 W 55 minutes apart).
+  A pair of hours accepted on the level for want of a closer one is what § 4.14 avoids.
+- **`LoadLevel.absent`** (no pair across a whole minute under half its power above the
+  base, § 4.5) on top of the passes: 6 more pairs and 7 fewer on the reference days, the
+  about the same share of them held by the curve. Half of 100 W is within what the base is off by,
+  as noted in § 4.5.
+
+Limits. A pair under 30 minutes is only validated on the load (§ 4.5: the low readings
+above the base plus 60 % of its power), which says little by day: about half of the small
+pairs, new or not, do not show as a rise and a fall on the curve around them. They are
+listed apart and count in nothing (§ 4.2). An off-step whose wrong pair passes both tests
+keeps it, as before.
+
 **What the level cannot tell.** It is one number per minute for the whole house: when another
 load of about the same power **stops** while the use is on, the raised level ends there, and
 the use is cut short (or missed, when what is left is under 30 minutes). A load that starts
@@ -3353,6 +3430,14 @@ two hours. The minutes clearly under zero and those under zero beside them are u
 pair that only a floor under zero supported is refused; a hole of ten minutes no longer
 cuts a use; no use across forty minutes under zero, which the minutes merely unknown would
 let through.
+
+Tests (`tests/test_small_repairing.py`, synthetic, #231): a use of two minutes whose
+off-step is closest in size to an on-step of five hours before (its load faded out, no
+off-step) is lost with a single pass and found with the passes, on its own two steps, with
+or without the cold appliances, beside a compressor of that power, and next to a long small
+use that stays the same; the same with the older on-step 25 minutes before (the pair
+dropped by the validation); an on-step and an off-step five hours apart, each alone, make
+nothing in any pass, nor with a second on-step in between.
 
 Tests (`tests/test_small_long_uses.py`, synthetic): a 100 W use of 2 hours beside a 95 W
 compressor is found whole, with and without the cold appliances, and the cold track is the
