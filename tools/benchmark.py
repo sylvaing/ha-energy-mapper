@@ -107,6 +107,20 @@ every use of its power the analysis has. The hidden analyses of the
 measured devices are made with the taught signature too, so that what it
 takes from the others shows.
 
+``--rehearse ENTITY[=NAME]`` (with ``--adaptive``) is the plug as it
+teaches in the service (#222): on **every** day, never finished, never
+removed. Each day the template learned from the days before is rehearsed
+on the edges and the level of the day, and the result lists, per day, the
+plug's runs, that template and its rehearsal: what the service's report
+stores as the ``detections`` of the plug's ``ground_truth``. As in the
+service, a day without a run of the plug under the smallest step is not
+rehearsed. ``--service-reports DIR`` (a folder of the add-on's daily
+reports, ``GET /api/report/<day>``) learns each day's template from the
+days those reports store, as the service has them (what the house curve
+showed of each run, observed by the add-on of that night), and compares
+each day with the service's own rehearsal: the same uses, their ends
+within a minute.
+
 ``--learn-state ENTITY[=STATE]`` replays what the add-on does for an
 appliance followed by its operation state (#142; default state ``run``):
 the appliance stays declared as the installation has it (keep it in
@@ -159,6 +173,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "energy_map
 import selftest  # noqa: E402
 import teaching  # noqa: E402
 from nilm_core import AnalysisConfig, SubmeterConfig, SwitchedLoadConfig, analyze  # noqa: E402
+from nilm_core import taught as tg  # noqa: E402
 from nilm_core.cold import GROUP as COLD  # noqa: E402
 from nilm_core.cold import alike  # noqa: E402
 from nilm_core.groundtruth import Run, merge_evaluations, runs_of  # noqa: E402
@@ -388,12 +403,25 @@ def _solar_hours(report: Mapping):
 @dataclasses.dataclass
 class Teach:
     """A plug that teaches a small appliance for its first ``days`` days,
-    then goes away (#80)."""
+    then goes away (#80); ``days`` None: it teaches on every day and never
+    finishes (``--rehearse``, #222)."""
 
     entity: str
     name: str
-    days: int
+    days: int | None
     points: list  # its readings, W
+    # day -> the plug's ground truth in a stored report of the service
+    # (``--service-reports``): what the house curve showed of its runs that day
+    stored: dict = dataclasses.field(default_factory=dict)
+
+    def known(self, summaries: Mapping[str, Mapping], day: str) -> Mapping[str, Mapping]:
+        """The days a template is learned from on ``day``: those analysed
+        here; with stored reports of the service, the days they store
+        before it instead, as the service has them (what the house curve
+        showed of each run, observed by the add-on of that night)."""
+        if not self.stored:
+            return summaries
+        return {d: {teaching.GROUND_TRUTH_KEY: [g]} for d, g in self.stored.items() if d < day}
 
     @property
     def appliance(self) -> dict:
@@ -456,14 +484,15 @@ def _in_order(
         truths = []
         watch = []
         for t in teach:
-            if len(seen[t.entity]) >= t.days:
+            if t.days is not None and len(seen[t.entity]) >= t.days:
                 continue  # the plug is gone
             gt = teaching.day_truth(t.name, t.entity, t.points, start, end)
             if not gt["covered_s"]:
                 continue
             runs = [Run.from_dict(r) for r in gt["runs"]]
             small = [r for r in runs if r.power_w < config.smallest_step_w()]
-            watch.append(teaching.watch_of(t.appliance, small, summaries, day, t.points))
+            if small:  # as the service (``_taught_watch``): no small run, no rehearsal (#222)
+                watch.append(teaching.watch_of(t.appliance, small, t.known(summaries, day), day, t.points))
             truths.append(gt)
             seen[t.entity].append(day)
         cfg = dataclasses.replace(
@@ -569,6 +598,106 @@ def taught_score(t: Teach, info: Mapping | None, days, reports: Mapping[str, Map
         "false_uses": false,
         "template_power_w": usual,
     }
+    return out
+
+
+TEMPLATE_KEYS = ("on_w", "off_w", "tol_w", "min_s", "max_s", "reactive_var")
+
+
+def rehearsal_score(t: Teach, days, reports: Mapping[str, Mapping]) -> dict:
+    """A plug that teaches on every day and never finishes (``--rehearse``,
+    #222), as a plug teaches in the service: per day its runs, the template
+    learned from the days before (what the house curve showed of the runs)
+    and the rehearsal of that template, which is what the service's report
+    stores as ``ground_truth[].detections`` (None: not rehearsed, no small
+    run that day or no template yet); its score against the runs
+    (:func:`teaching.evaluate_small`, the add-on's), and the learning
+    status the add-on would show after the last day
+    (:func:`teaching.small_status`)."""
+    taught: dict[str, Mapping] = {}
+    for day, _, _ in days:
+        for gt in reports[day].get(teaching.GROUND_TRUTH_KEY) or []:
+            if gt.get("key") == t.name and gt.get("entity_id") == t.entity and gt.get("covered_s"):
+                taught[day] = gt
+    status = teaching.small_status(taught)
+    scores = {p["day"]: p for p in status["per_day"]}
+    analysed = {d: {teaching.GROUND_TRUTH_KEY: [g]} for d, g in taught.items()}
+    per_day = []
+    for day, gt in taught.items():
+        earlier = teaching.truth_days(t.known(analysed, day), t.name, t.entity)
+        template = tg.learn(teaching.observations({d: g for d, g in earlier.items() if d < day}))
+        part = {
+            "day": day,
+            "runs": [{k: r.get(k) for k in ("start", "end", "power_w")} for r in gt.get("runs") or []],
+            "template": None if template is None else {k: template.get(k) for k in TEMPLATE_KEYS},
+            "detections": _rehearsal(gt.get("detections")),
+            **({"score": {k: v for k, v in scores[day].items() if k != "day"}} if day in scores else {}),
+        }
+        if day in t.stored:  # the service's own rehearsal of that day, to compare
+            theirs = _rehearsal(t.stored[day].get("detections"))
+            part["service"] = {"detections": theirs, "same": _same_spans(part["detections"], theirs)}
+        per_day.append(part)
+    compared = [p["service"]["same"] for p in per_day if "service" in p]
+    return {
+        "entity_id": t.entity,
+        "name": t.name,
+        "days": list(taught),
+        "state": status["state"],
+        "template": status["template"],
+        "observed": status["observed"],
+        "seen": status["seen"],
+        "evaluation": status["evaluation"],
+        **({"service_same": [sum(compared), len(compared)]} if compared else {}),
+        "per_day": per_day,
+    }
+
+
+def _rehearsal(dets: Sequence[Mapping] | None) -> list[dict] | None:
+    """The rehearsed detections of a ground truth, as listed (None: not
+    rehearsed)."""
+    if dets is None:
+        return None
+    return [{k: d.get(k) for k in ("start", "end", "power_w", "how", "on", "off")} for d in dets]
+
+
+SAME_SPAN_S = 60.0  # two rehearsals are the same when their uses start and end within a minute
+
+
+def _same_spans(ours: Sequence[Mapping] | None, theirs: Sequence[Mapping] | None) -> bool:
+    """Whether two rehearsals of a day are the same: both absent, or the
+    same uses one by one, their ends within :data:`SAME_SPAN_S`."""
+    if ours is None or theirs is None:
+        return ours is None and theirs is None
+    a = sorted((float(d["start"]), float(d["end"])) for d in ours)
+    b = sorted((float(d["start"]), float(d["end"])) for d in theirs)
+    return len(a) == len(b) and all(
+        abs(x0 - y0) <= SAME_SPAN_S and abs(x1 - y1) <= SAME_SPAN_S
+        for (x0, x1), (y0, y1) in zip(a, b, strict=True)
+    )
+
+
+def stored_truths(reports: Mapping[str, Mapping], entity: str, key: str) -> dict[str, dict]:
+    """``{day: ground truth}`` of a plug that teaches, in stored reports of
+    the service, the key made the benchmark's (``key``)."""
+    out = {}
+    for day, report in reports.items():
+        for gt in report.get(teaching.GROUND_TRUTH_KEY) or []:
+            if gt.get("entity_id") == entity and gt.get("mode") != teaching.STATE and gt.get("covered_s"):
+                out[day] = {**gt, "key": key}
+    return dict(sorted(out.items()))
+
+
+def load_reports(path: str) -> dict[str, dict]:
+    """``{day: report}`` of a folder of daily reports of the service
+    (``GET /api/report/<day>`` of the add-on, one JSON file each)."""
+    out = {}
+    for f in sorted(pathlib.Path(path).glob("*.json")):
+        try:
+            report = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(report, dict) and isinstance(report.get("day"), str):
+            out[report["day"]] = report
     return out
 
 
@@ -1167,6 +1296,8 @@ def run(
     teach_days: int = 4,
     cycles: Sequence[tuple[str, str]] = (),
     learners: Sequence[tuple[str, str]] = (),
+    rehearse: Sequence[tuple[str, str]] = (),
+    service_reports: Mapping[str, Mapping] | None = None,
 ) -> dict:
     """Analyse every whole day of ``hist``, then hide each measured device
     of ``config`` (``devices``: only those) on each day and score it.
@@ -1178,7 +1309,12 @@ def run(
     operation state is only the truth (#26, :func:`cycle_score`); leave them
     out of ``config``'s switched loads. ``learners``: ``(entity, state)`` of
     the appliances followed by their operation state that learn from it
-    (#142, :func:`state_learning`)."""
+    (#142, :func:`state_learning`). ``rehearse``: ``(entity, name)`` of the
+    plugs that teach a small appliance on every day and never finish, as in
+    the service (#222, :func:`rehearsal_score`); with ``service_reports``
+    (``{day: report}`` of the service) their templates are learned from the
+    days the service stored, and each day is compared with the service's
+    own rehearsal."""
     log = log or (lambda *_: None)
 
     def hour(ts: float) -> int:
@@ -1204,13 +1340,15 @@ def run(
         Teach(
             entity,
             name,
-            teach_days,
+            n,
             [
                 (t, None if v is None else v * config.scales.get(entity, 1.0))
                 for t, v in parse_numeric(hist.get(entity, ()))
             ],
+            stored_truths(service_reports or {}, entity, name) if n is None else {},
         )
-        for entity, name in (teach if config.adaptive_threshold else ())
+        for plugs, n in ((teach, teach_days), (rehearse, None))
+        for entity, name in (plugs if config.adaptive_threshold else ())
     ]
     taught: dict[str, dict] = {}
     if ordered:  # in order: each day with what the days before it taught
@@ -1398,7 +1536,16 @@ def run(
             if cycles
             else {}
         ),
-        **({"taught": [taught_score(t, taught.get(t.entity), days, reports) for t in plan]} if plan else {}),
+        **(
+            {"taught": [taught_score(t, taught.get(t.entity), days, reports) for t in plan if t.days]}
+            if teach and plan
+            else {}
+        ),
+        **(
+            {"rehearsed": [rehearsal_score(t, days, reports) for t in plan if t.days is None]}
+            if rehearse and plan
+            else {}
+        ),
         **(
             {
                 "state_learning": [
@@ -1618,6 +1765,8 @@ def table(result: Mapping) -> str:
                 )
     for t in result.get("taught") or []:
         lines += ["", *_taught_lines(t)]
+    for t in result.get("rehearsed") or []:
+        lines += ["", *_rehearsed_lines(t)]
     for g in result.get("state_learning") or []:
         lines += ["", *_state_learning_lines(g)]
     for c in result.get("cycles") or []:
@@ -1747,6 +1896,52 @@ def _taught_lines(t: Mapping) -> list[str]:
             f"    not the appliance: {_clock(f['start'])} - {_clock(f['end'])} {f['power_w']:g} W"
             + (f", {f['reactive_var']:g} var" if f.get("reactive_var") is not None else "")
         )
+    return lines
+
+
+def _rehearsed_lines(t: Mapping) -> list[str]:
+    """A plug that teaches on every day (#222) as text: per day its runs and
+    the rehearsal the service's report stores as its detections."""
+    days = t.get("days") or []
+    lines = [
+        f"rehearsed appliance {t['name']}: its plug taught on {len(days)} day(s)"
+        + (f" ({days[0]} .. {days[-1]})" if days else "")
+        + f", state at the end: {t.get('state')}"
+    ]
+    if t.get("service_same"):
+        same, compared = t["service_same"]
+        lines.append(f"  the same rehearsal as the service's on {same} of {compared} day(s)")
+    ev = t.get("evaluation")
+    if ev:
+        lines.append(
+            f"  rehearsals: {ev['found']} of {ev['uses']} use(s) found, "
+            f"{ev['correct']} of {ev['detections']} detection(s) right, energy inside "
+            f"{_pct(ev['inside_ratio']).strip()} / outside {_pct(ev['outside_ratio']).strip()}"
+        )
+
+    def span(x: Mapping) -> str:
+        return f"{_clock(x['start'])} - {_clock(x['end'])} {x['power_w']:g} W"
+
+    for p in t.get("per_day") or []:
+        tpl, dets = p.get("template"), p.get("detections")
+        head = f"  {p['day']}: " + (
+            f"template +{tpl['on_w']:g} / -{tpl['off_w']:g} W" if tpl else "no template yet"
+        )
+        if dets is None:
+            head += ", not rehearsed"
+        svc = p.get("service")
+        if svc is not None:
+            head += "; the service's: the same" if svc["same"] else "; the service's differs"
+        lines.append(head)
+        lines += [f"    run {span(r)}" for r in p.get("runs") or []]
+        for d in dets or ():
+            how = "/".join(str(d[k]) for k in ("how", "on", "off") if d.get(k))
+            lines.append(f"    rehearsal {span(d)}" + (f" ({how})" if how else ""))
+        if svc is not None and not svc["same"]:
+            theirs = svc["detections"]
+            if theirs is None:
+                lines.append("    the service did not rehearse")
+            lines += [f"    the service's {span(d)}" for d in theirs or ()]
     return lines
 
 
@@ -1965,6 +2160,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     ap.add_argument("--teach-days", type=int, default=4, help="days the --teach plugs teach (default 4)")
     ap.add_argument(
+        "--rehearse",
+        action="append",
+        default=[],
+        metavar="ENTITY[=NAME]",
+        help="plug that teaches a small appliance on every day and never finishes, as in the service: "
+        "per day the rehearsal its report stores as ground_truth detections (#222; needs --adaptive)",
+    )
+    ap.add_argument(
+        "--service-reports",
+        metavar="DIR",
+        help="daily reports of the service (GET /api/report/<day>, one JSON file each): the --rehearse "
+        "templates are learned from the days they store, and each day is compared with their rehearsal",
+    )
+    ap.add_argument(
         "--power-factor",
         metavar="ENTITY",
         help="power factor of the grid meter: the reactive power is derived from it (#112; needs --adaptive)",
@@ -1999,10 +2208,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.cold and not args.adaptive:
         ap.error("--cold needs --adaptive")
-    if (args.truth or args.teach) and not args.adaptive:
-        ap.error("--truth and --teach need --adaptive")
+    if (args.truth or args.teach or args.rehearse) and not args.adaptive:
+        ap.error("--truth, --teach and --rehearse need --adaptive")
     if args.teach_days < 1:
         ap.error("--teach-days: at least 1")
+    if {s.partition("=")[0] for s in args.teach} & {s.partition("=")[0] for s in args.rehearse}:
+        ap.error("a plug either teaches for --teach-days (--teach) or on every day (--rehearse)")
+    if args.service_reports and not args.rehearse:
+        ap.error("--service-reports needs --rehearse")
     if (args.power_factor or args.reactive) and not args.adaptive:
         ap.error("--power-factor and --reactive need --adaptive")
 
@@ -2022,6 +2235,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     tz = zoneinfo.ZoneInfo(args.tz) if args.tz else None
     truths = [_pair(s, s.partition("=")[0]) for s in args.truth]
     teach = [_pair(s, s.partition("=")[0]) for s in args.teach]
+    rehearse = [_pair(s, s.partition("=")[0]) for s in args.rehearse]
     result = run(
         hist,
         config,
@@ -2033,6 +2247,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         teach_days=args.teach_days,
         cycles=cycles,
         learners=[_pair(s, "run") for s in args.learn_state],
+        rehearse=rehearse,
+        service_reports=load_reports(args.service_reports) if args.service_reports else None,
     )
     print(table(result))
     if args.compare:
