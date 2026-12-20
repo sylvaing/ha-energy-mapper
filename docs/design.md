@@ -1249,6 +1249,7 @@ that can be paired with the other appliance.
     wrong pair of 1121 W above made 38 minutes of its span read under zero. With the
     pair gone the level is known there (280 to 500 W, for 200 W before 12:10 and after
     19:50), and the use passes the rules of § 4.14 on it. Nothing says what it is.
+    What was tried against it, and why nothing was kept, is in § 4.14 (#230).
   - Limits. A wrong pair the curve holds for another reason than a pair or a relay (an
     unseen load, a hob's session) still passes, as does one that leaves the curve no
     more than its 60 % short (551 W where the curve holds 300 to 400 W: 46 of the 97
@@ -3253,6 +3254,94 @@ the two uses on a floor under zero become one of 96 W over 4 h 33 on sound floor
 television was off that day, it is another load of that power. With `--variable --pulses`:
 2 → 3 sessions whole of 9, inside 49 % → 65 %, outside 76 % → 77 %. The other truths
 (pump, plugs, cold appliances, dishwasher's cycles) are in § 4.5.
+
+**A level that other loads hold up (#230: tried, not kept).** A use made of one step and the
+level is followed for as long as the level stays above the floor beside the step plus 60 %
+of it, and anything keeps a level there. The case: with the dishwasher left in the curve
+(the benchmark's `--cycle-truth`), an on-step of 71 W at 12:10 on a day the television is
+off, beside a floor of 194 W. The level is at 255 to 300 W for half an hour, then at 390 W
+or more under a lunch and the water heater, at 263 to 292 W for ten minutes at 14:40, at
+300 to 550 W under the dishwasher, a bathroom heater and the evening's loads until 19:45,
+at about 275 W for eight minutes, and at 186 W from 19:56. Every rule above holds: raised all
+along, a stop known to the minute, the house back within 8 W of where it was. The use is
+72 W from 12:10 to 19:54, 0.56 kWh, and what says it went on between 12:40 and 19:45 is
+only that other loads were on. Until #226 a wrong pair put 38 minutes of that span under
+zero and hid it (§ 4.5). With the add-on's own configuration the use is not made: the
+dishwasher is followed by its state, the walk reaches its stretch and the house is not
+back beyond it.
+
+What was tried is to ask that the level **tell** of the use. A minute tells of it when the
+level there is under the floor beside the step plus two steps: above, a load of the use's
+size or more is on besides it, and the level would be as raised without the use. A use
+followed from one step is refused when fewer than a quarter of its known minutes tell of
+it (18 % for this one; the uses that are the television's have 36 % to 100 %, on the two
+day sets). Measured against add-on 0.65.0, every flag set of § 4.5:
+
+| | 15 reference days, before | with the rule | 14 following days, before | with the rule |
+|---|---|---|---|---|
+| Long uses refused (of which replaced by another from a step beside) | | 8 (2) | | 4 |
+| ... on the days the plug reports: the television's | | 0 of 4 | | 0 of 4 |
+| Television: energy of the uses of its power outside its sessions | 93 % | **58 %** | 280 % | 276 % |
+| ... with `--variable --pulses` | 118 % | 83 % | | |
+| Its energy found inside its sessions | 48 % | 48 % | 58 % | 58 % |
+| Long uses of its power: the television's / all | 4 / 12 | 4 / 10 | 11 / 29 | 11 / 27 |
+| **Sessions found whole** | 4 of 9 | **3 of 9** | 6 of 19 | 6 of 19 |
+| Long small uses a day | 4.1 | 3.7 | 3.9 | 3.6 |
+| **Pump with `--variable`, its meter hidden: runs found** (the same with `--pulses`, and one wrong detection more) | 14 of 15 | **13 of 15** | | |
+| Electrolyser (57 W), its meter hidden: runs covered by uses of its power | 3 of 13 | 2 of 13 | | |
+| Freezer, its meter hidden: runs covered by uses of its power | | | 345 of 426 | 342 of 426 |
+| Pump by signature, dishwasher's runs and cycles, plugs, cold appliances, number of signatures; plain thresholds, first configuration, nothing declared | | identical | | identical |
+
+The eight uses of the reference days that go are 45 to 123 W over 31 minutes to 7 h 45,
+their level 2.6 to 7.5 steps above the floor at the median. On the days the plug reports
+(four of them, and the four of the following days), none is the television: three ride on
+a session of its own, found beside them at its power and kept. Two figures of the table
+are losses, and both come from uses of the same kind as the one looked for:
+
+- **The session no longer "found whole"** ran at half the usual power (50 W, 17:22 to
+  20:08). What covered it is a use of 45 W from 16:39 to 20:59: a step among those of
+  other loads 43 minutes before the television started, a level held 60 to 480 W above
+  the floor by a bathroom heater's hour and the evening, and a stop 51 minutes after the
+  television's. 10 % of its minutes tell of it. Nothing of the television's own is
+  seen in it, and its energy was never in the "inside" figure (it is not of the usual
+  power); but no rule of this kind refuses the 72 W use and keeps this one.
+- **The pump's run** is lost by the blocks of variable power (§ 4.17), with the pump's
+  meter hidden. A use of 112 W from 09:30 to 15:06 was read across the pump's run (10:21
+  to 15:02), on the level the pump itself raised. It is of a known signature, so it was
+  taken out of what the blocks read, and the block was the pump's, to the minute (888 W
+  for 940 W). Without it the block starts at 09:31, on the small loads that were on before
+  the pump, and reads 1 294 W. The use refused is wrong; the block was right because of
+  it.
+
+The two other rows are runs "found" because a use of hours of about their power lay over
+them (a 29-minute run of the electrolyser under a 55 W use of 4 h 37).
+
+Variants, none of which changes the outcome:
+
+- **Other thresholds.** Under the floor plus 1.6 steps (where the level would exactly be
+  raised without the use) for half of the minutes: four of the television's eleven uses go
+  on the following days (inside 58 % → 46 %, sessions whole 6 → 4). Two steps and a fifth,
+  or a third, or three steps and a half: the same two losses. Two steps and a half for a
+  quarter: the 72 W use stays (27 %) and the session is lost all the same: of the uses the
+  rule concerns, the one looked for is the best told.
+- **The use kept as far as the level tells of it** (up to the first quarter of an hour
+  that says nothing, that end `unknown`) instead of refused: no use is kept that way on
+  either day set, and the pump's block is not given back.
+- **No use across a stretch that says nothing**, as across a connected appliance's
+  (#218): the longest such stretch of the 72 W use is 53 known minutes (the others are
+  cut by unknown ones), that of one of the television's own uses 55.
+- **The fall at the stop** (the level of the last minutes against the floor beyond, in
+  steps): 1.25 for the 72 W use, since another load stopped ten minutes before it; 0.4
+  to 5.8 for the television's.
+
+So by the level alone this use is not told from those the benchmark counts for something:
+each rule that refuses it refuses them first. What sets it apart is only its length. What
+would vouch for such a use is not in the level: its second step (it is then a pair), its
+reactive power at both ends (§ 4.15, read on the following days only), or the loads that
+hold the level up being known (the dishwasher declared, here). Left as it is; the figure
+to keep in mind is that 93 % of "outside" energy on the reference days holds 0.56 kWh of
+this one use. Apart from it, the blocks of variable power start where what is left first
+exceeds the threshold, whatever makes it (the 09:31 above): that is theirs to fix (§ 4.17).
 
 Tests (`tests/test_negative_level.py`, synthetic): two unrelated steps two hours apart
 under a water heater pass alone and are dropped with the heater taken out, their steps
@@ -6567,7 +6656,9 @@ cannot be read).
   other loads is not) and the long ones that came back (§ 4.14: a small appliance on for hours is
   found when the level of the curve shows it from start to end; it is cut short or missed
   when another load of its power stops while it is on, when both its steps are hidden, or
-  when its off comes in several steps; two appliances of the same power are one signature). Its
+  when its off comes in several steps; a step followed on a level that other loads hold up for
+  hours is one use as far as where they stop, #230; two appliances of the same power are one
+  signature). Its
   noise is that of the last 30 minutes: when the curve gets noisy at once, the threshold
   takes a quarter of an hour to follow. A changeover (§ 4.2) is only split where both levels are
 steady and a reading falls in the dip: under a load that modulates (a car charging, a heat
