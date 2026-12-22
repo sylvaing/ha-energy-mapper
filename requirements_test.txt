@@ -1,2 +1,4 @@
 # Integration tests: a local Home Assistant test environment (no real instance)
 pytest-homeassistant-custom-component==0.13.375
+# habluetooth 10 dropped util.recover_adapter, which the plugin above patches in every test
+habluetooth<10
