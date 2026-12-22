@@ -92,6 +92,19 @@ Each end of a use says how it was found, as the runs of the cold appliances
 do: ``detected`` (a step, or two) or ``level``; the use is ``detected`` (two steps)
 or ``completed`` (one step and the level).
 
+**The end of the day** (#220). A day is analysed on its curve up to
+midnight, with three hours of context before it: a use still on at
+midnight has no off-step there, and its level never comes back down. The
+day of its start now finds it whole, on the hours read after the day (the
+look-ahead of the multi-phase cycles, #131): the search above is made a
+second time on the level of the curve going on through those hours
+(:func:`late_uses`), for the uses still on at the end of the day only,
+from their on-step. What the day found on its own curve stays as it is. The next day finds the use
+again in its context: there it is ``carried`` (:func:`carried`), its
+energy and no use. A use whose on-step was not seen, followed back from
+an off-step after midnight, is the use of the day of that step, as
+before; so is one that ends after the hours read (:func:`ends_by`).
+
 **Signatures.** A long small use is first only listed (``small_uses`` of
 the report, ``long``). Those of the stored days that come back at the same
 power on several days become a signature of kind ``small`` in the registry
@@ -729,6 +742,7 @@ def pair_long(
     cfg: SmallConfig = SMALL,
     rcfg: rx.ReactiveConfig = rx.REACTIVE,
     taken: Sequence[Activation] = (),
+    window: tuple[float, float, float] | None = None,
 ) -> list[Activation]:
     """The long small uses two of ``edges`` make: every pair of an on-edge
     and a later off-edge of the same size, ``min_s`` to ``max_s`` apart,
@@ -738,9 +752,13 @@ def pair_long(
     follows, just before the on-step and just after the off-step, are a
     pair too), the shorter one is the one that says the least beyond what
     the level shows. Their steps are ``used``. Not those that are one of
-    ``taken`` (the uses of the taught appliances, found first)."""
-    ups = [e for e in edges if e.delta > 0]
-    downs = sorted((e for e in edges if e.delta < 0), key=lambda e: e.first)
+    ``taken`` (the uses of the taught appliances, found first).
+    ``window``: only the uses :func:`_within` it."""
+    ups = [e for e in edges if e.delta > 0 and (window is None or e.first < window[1])]
+    downs = sorted(
+        (e for e in edges if e.delta < 0 and (window is None or window[0] < e.last <= window[2])),
+        key=lambda e: e.first,
+    )
     down_ts = [e.first for e in downs]
     found: list[tuple[bool, float, float, int, Edge, Edge]] = []
     for u in ups:
@@ -900,10 +918,12 @@ def complete(
     level: Level,
     taken: Sequence[Activation] = (),
     cfg: SmallConfig = SMALL,
+    keep=None,
 ) -> list[Activation]:
     """The long small uses one of ``edges`` and the level make, the longest
     first; not those that are one of ``taken`` (the pairs) or of the ones
-    already kept. Their steps are ``used``."""
+    already kept. Their steps are ``used``. ``keep(use)``: only the uses
+    it accepts."""
     found = []
     for e in edges:
         if e.used:
@@ -914,9 +934,11 @@ def complete(
         if stop is None:
             continue
         if up:
-            found.append((_use(e.first, stop[0], e.size, e, None, (DETECTED, stop[1])), e))
+            use = _use(e.first, stop[0], e.size, e, None, (DETECTED, stop[1]))
         else:
-            found.append((_use(stop[0], e.last, e.size, None, e, (stop[1], DETECTED)), e))
+            use = _use(stop[0], e.last, e.size, None, e, (stop[1], DETECTED))
+        if keep is None or keep(use):
+            found.append((use, e))
     out: list[Activation] = []
     # an end the level gave before one it did not, a single step before two, then the longest
     for a, e in sorted(found, key=lambda f: (OPEN in f[0].ends, len(f[1].steps), -f[0].duration_s)):
@@ -926,6 +948,12 @@ def complete(
         out.append(a)
     out.sort(key=lambda a: a.start)
     return out
+
+
+def _within(use: Activation, window: tuple[float, float, float] | None) -> bool:
+    """Whether ``use`` ends after the first time of ``window``, starts
+    before the second and ends by the third (None: any use)."""
+    return window is None or (window[0] < use.end <= window[2] and use.start < window[1])
 
 
 def long_uses(
@@ -952,6 +980,81 @@ def long_uses(
     pairs = pair_long(edges, level, cfg, rcfg, taken)
     single = complete(edges, level, [*taken, *pairs], cfg)
     return sorted([*taken, *pairs, *single], key=lambda a: a.start), level
+
+
+def late_uses(
+    steps: Sequence[Step],
+    level: Level,
+    end: float,
+    until: float,
+    taken: Sequence[Activation] = (),
+    cfg: SmallConfig = SMALL,
+    rcfg: rx.ReactiveConfig = rx.REACTIVE,
+    first=None,
+    blind: bool = True,
+) -> list[Activation]:
+    """The long small uses still on at ``end``, the end of a day, which
+    its curve cannot show: it stops there (#220).
+
+    ``steps``: the low steps the day's own search left free and those of
+    the hours after it, in time order; ``level``: the level of the curve
+    going on after ``end`` (:func:`level_of` on the same curve read
+    further). The search is the day's (:func:`long_uses`): the taught
+    appliances (``first``), the pairs, then one step and the level, but
+    only the uses that start before ``end`` and end after it are looked
+    for, and none that is one of ``taken`` (the day's own). What the day
+    found is not searched again: its uses and their steps stay.
+    ``blind`` false: only what ``first`` finds.
+
+    Two rules, which the next day applies too (:func:`carried`), so that
+    a use is the use of one day:
+
+    * **its on-step was seen** (:func:`from_on`). A use followed back
+      from an off-step after ``end`` is the use of the day of that step,
+      which finds it as it always did;
+    * **the half hour after it was read**: it ends by :func:`ends_by` of
+      ``until``, how far the curve was read. One that ends later is left
+      to the next day, which has those minutes."""
+    window = (end, end, ends_by(until, cfg))
+
+    def keep(use: Activation) -> bool:
+        return _within(use, window) and from_on(use)
+
+    edges = edges_of(steps, cfg)
+    found: list[Activation] = []
+    for a in first(edges, level) if first else ():
+        if keep(a) and not any(_same(a, b, cfg) for b in taken):
+            found.append(a)
+        else:  # another day's, or one the day has: its steps stay free
+            for s in a.steps:
+                s.used = False
+    if not blind:
+        return sorted(found, key=lambda a: a.start)
+    pairs = pair_long(edges, level, cfg, rcfg, [*taken, *found], window)
+    single = complete(edges, level, [*taken, *found, *pairs], cfg, keep)
+    return sorted([*found, *pairs, *single], key=lambda a: a.start)
+
+
+def ends_by(until: float, cfg: SmallConfig = SMALL) -> float:
+    """The latest end of a use a curve read up to ``until`` can show: the
+    half hour after it, where the level must be seen back down, and the
+    minute left out around its off-step are read."""
+    return until - cfg.ref_s - cfg.guard_s
+
+
+def carried(a: Activation, start: float, lookahead_s: float, cfg: SmallConfig = SMALL) -> bool:
+    """Whether a long small use found by the day that starts at ``start``
+    is the use of the day before (#220): it began before ``start``, its
+    on-step was seen, and it ends where that day, which reads
+    ``lookahead_s`` after its own end, can show it (:func:`late_uses`).
+    It is then only energy here. Any other is this day's use, as it was
+    before the days read the hours after them."""
+    return a.small and a.start < start and a.end <= ends_by(start + lookahead_s, cfg) and from_on(a)
+
+
+def from_on(a: Activation) -> bool:
+    """Whether the on-step of a long small use was seen."""
+    return a.ends is not None and a.ends[0] == DETECTED
 
 
 def how(a: Activation) -> str:

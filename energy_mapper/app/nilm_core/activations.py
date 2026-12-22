@@ -69,6 +69,8 @@ class Activation:
     small: bool = False
     ends: tuple[str, str] | None = None
     sizes: tuple[float, float] | None = None  # ... and the size of its on-edge and of its off-edge
+    # ... one that began before the day (#220): that day's use, here its energy only
+    carried: bool = False
     # the reactive power of the load (var, #112): from the reactive steps of
     # its edges that were measured; None when none was
     reactive: float | None = None

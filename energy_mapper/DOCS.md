@@ -45,9 +45,10 @@ sub-meters are measured.
 Days run from midnight to midnight in the time zone of Home Assistant. The
 analysis of a day reads the 3 hours before it (the appliances already on)
 and, since add-on 0.32.0, the 4 h 20 after it for the multi-phase cycles
-(a dishwasher started late in the evening) and, since add-on 0.46.0, for
-the blocks of variable power (a heat pump running at midnight), and for
-nothing else: this is why the default
+(a dishwasher started late in the evening), since add-on 0.46.0 for
+the blocks of variable power (a heat pump running at midnight) and, since
+add-on 0.67.0, for a small appliance still on at midnight (a television),
+and for nothing else: this is why the default
 `analysis_time` is 04:30. A day analysed earlier (the add-on restarted just
 after midnight, an earlier `analysis_time`) is analysed with what is
 recorded, and again at a later pass.
@@ -255,7 +256,12 @@ measured noise:
   than 50 W under zero, mostly under a use made of two steps that were not
   one appliance's), the level is unknown too: nothing is compared with
   those minutes, and no use is read across more than a quarter of an hour
-  of them, nor around them as it is around such a cycle. Such a use is first only listed (`small_uses`, `long`).
+  of them, nor around them as it is around such a cycle. A use **still on
+  at midnight** (add-on 0.67.0+) is one use, of the day it started: that
+  day reads it whole in the hours after it (up to 4 h 20), from its
+  switch-on; the next day finds it again and gives it the energy of its own
+  hours without counting a second use (`carried: true` in the report). One
+  that started before 21:00 is not seen again by the next day. Such a use is first only listed (`small_uses`, `long`).
   When it comes back, 4 uses on 3 different days at the same power, it
   becomes a **signature of kind `small`** (`small-90w`), proposed for review
   like any other: name it, validate it, make it an appliance. From the next

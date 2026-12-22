@@ -143,7 +143,8 @@ sequenceDiagram
   0.32.0+, #131) up to 4 h 20 after the end of the day, as far as the recorder has them
   (`CycleConfig.lookahead_s`): those hours are read **for the multi-phase cycles only** (§ 4.9,
   point 7; add-on 0.46.0+, also for the blocks of variable power running at midnight,
-  § 4.17; and, add-on 0.39.0+, to measure whole the runs of an appliance that learns from its
+  § 4.17; add-on 0.67.0+, for the long small uses on at midnight, § 4.14; and, add-on
+  0.39.0+, to measure whole the runs of an appliance that learns from its
   operation state, § 8.6), split from the day's history before anything else reads it (`split_histories`).
   The report keeps how long was read (`ahead_s`). A day analysed before those hours exist (a
   restart just after midnight, an `analysis_time` before 04:20) is analysed with what there
@@ -1656,7 +1657,9 @@ light version (standard library, deterministic, a few ms per day) groups them:
    view pairs differently, or after midnight, never becomes a use of the day; without a
    recognised cycle the day's activations are exactly those of before, and with one they
    only lose what the cycle absorbs. Day by day on the synthetic houses and on the reference
-   installation, a report with and without `ahead` differs by its `cycles` only.
+   installation, a report with and without `ahead` differs by its `cycles` only (and, since
+   add-on 0.67.0 with the adaptive threshold, by the long small uses on at midnight, read
+   the same way: § 4.14).
 
    The same change fixes a failure: with a validated template, a cycle recognised from its
    heatings whose template ended after the last reading of the day (two heatings late in the
@@ -3550,6 +3553,173 @@ starts (or stops) behind the run is kept from (up to) the run, that end `unknown
 it was seen for 20 minutes only; a 45 W load of four minutes does not ride on it; a use
 with a dishwasher's whole cycle inside it is not made of what the cycle hides.
 
+**A long small use and midnight** (#220, add-on 0.67.0+; `late_uses`, `carried`). What a
+day reads around its edges: 3 hours before it, and the 4 h 20 after it for the cycles and
+the blocks of variable power only (§ 3). For a long small use that means:
+
+- **on the day of its start** the curve stops at midnight. Its on-step has no off-step to
+  pair with, and followed on the level it is still raised at the end of the curve: "not a
+  use that ended", nothing is reported;
+- **on the next day** it is found when its on-step is in the 3 hours of context (after
+  about 21:06: the floor before it needs five known minutes), as a use of **that** day
+  that starts before it. Its hours before midnight are then *other* on the day they were
+  drawn. When it started earlier, the walk back from its off-step reaches the start of the
+  curve still raised: nothing on that day either. A use from 19:00 to 01:00 was found by
+  no day.
+
+The rules are those of the cycles (§ 4.9, point 7) and of the blocks (§ 4.17), on the same
+look-ahead:
+
+- **The day of its start finds it whole.** With the hours after the day, `analyze` reads
+  the curve going on through them as it reads the day (`_late_view`, on the view of the
+  cycles, `_ahead_view`, whose detection now keeps the low steps): the reactive step of
+  each step, the low steps a sub-meter or a switched load explains, the cold appliances
+  followed up to the end of those hours, and the level of § *The level* above with what
+  that view explains taken out. The search of the long small uses is then made a second
+  time on that level (`late_uses`: the taught appliances, the pairs, one step and the
+  level), among the low steps the day's own search left free and those of the hours after
+  it, **for the uses that start before midnight and end after it only**. What the day
+  found on its own curve is not searched again: its uses and their steps stay, and the
+  short small pairs are made afterwards from the day's steps that are still free.
+- **From its on-step.** A use on at midnight is the day's only when its on-step was seen
+  (a pair, or an on-step followed forwards). One followed **back** from an off-step after
+  midnight is the use of the day of that step, as before.
+- **Its end must be within what was read**: by `ends_by`, the end of the hours read less
+  the half hour in which the level must be seen back down and the minute left out around
+  the off-step (03:49 with the whole look-ahead). A use that ends later is left to the
+  next day.
+- **The next day carries it.** A long small use that began before the day, whose on-step
+  was seen and which ends by 03:49 is `carried` there (`small.carried`, `carried: true` in
+  `small_uses` or in `activations`): the same two rules read from the other side, so that
+  a use is the use of one day. The registry does not cluster it nor list its occurrence,
+  and the hourly statistics do not count it in `uses` (both already skipped a `carried`
+  block, § 4.17).
+- **The energy is split at midnight, not moved**: a use of a known signature is an
+  activation of both days, and each day's curve takes what it drew during its own hours
+  (`overlap_energy_wh`). A use that is only listed has no energy in the curve, on either
+  day.
+
+Limits. A use that started before 21:00 is not found again by the next day (its start is
+not in the context), so its hours after midnight stay *other* there, as for a cycle or a
+block. The two days read the level with their own base, their own cold-appliance track and
+their own pairs: when they disagree on a use around midnight it is a use of both or of
+none. A day analysed before the hours after it are recorded does not find the use and is
+analysed again (§ 3, `ahead_s`); if those hours are never recorded, the next day still
+marks the use `carried`. A use still on at 03:49 is the next day's as before (found there
+when it started after 21:00). A use that stops in the last minutes of the day (from about
+23:54: fewer than five known minutes after its off-step) is still found by neither day;
+reading those on the hours after the day was tried, below. The short small pairs are as
+before: one that runs through midnight is the next day's.
+
+Measured on the reference installation against add-on 0.66.0: the 15 reference days (14
+to 28/11), the 14 following days (29/11 to 12/12) and 9 later days (13 to 21/12; the hours
+after the last one end at 02:19, where the house's sensors went unavailable), every flag
+set of § 4.5 and § 8.11.
+
+*The real cases.* The television's plug has 45 sessions on those 38 days. **Two are on at
+midnight** (20:10 to 00:50 on the following days, 21:14 to 01:25 on the later ones), and
+**neither is found, before or after**, for reasons that are not midnight:
+
+| Session | What loses it |
+|---|---|
+| 20:10 → 00:50 | Both steps are seen (83 and 82 W, the off-step 24 s after another load's on-step, their reactive steps disagreeing). Under the session the house goes down by 100 W: 320 W before it, 210 to 280 W two hours later with the television still on. The level is never "raised" from one step to the other |
+| 21:14 → 01:25 | The on-step is under a cooking session (no step of its size is seen). Followed back from its off-step, the use reaches a connected appliance's 40 minutes (23:04 to 23:44) with the level still raised beyond them: it did not start there, and only its other step could say where (#218) |
+
+So the gain on the truth this was looked for is nil. What changes in the reports, all
+flag sets alike but the last line:
+
+| Use | Before | After |
+|---|---|---|
+| 103 W, 21:37 → 00:12 (on-step and the level; the television's session of 22:17 to 23:34 is inside it) | A use of the next day only | A use of the day of its start; `carried` on the next |
+| 52 W, 22:40 → 02:03 (on-step and the level) | A use of the next day only; on the day of its start its on-step made a small pair of two minutes | A use of the day of its start; `carried` on the next; the small pair is gone |
+| 97 W, 16:15 → 00:03 (two steps, +92 and −102 W; not the television, which ran from 21:07 to 23:39 that evening) | Found by no day: it started before the next day's context | **New**: a use of the day of its start |
+| 143 W, 20:01 → 00:35 (two steps), without the reactive power only: with it the two steps are not one load's | Found by no day | New |
+
+| Add-on configuration (`--adaptive --cold`, the television and the dishwasher as truths) | 15 reference days | 14 following days | 9 later days |
+|---|---|---|---|
+| Daily reports that are the same | 15 of 15 | 11 of 14 | 5 of 9 (7 with the reactive power) |
+| Long small uses, the carried ones left out | 61 → 61 | 52 → 52 (one moves to the day before) | 30 → 32 (31 with the reactive power) |
+| ... carried | 0 | 1 | 1 |
+| Television: sessions found / whole | 6 / 4 of 9 | 11 / 7 of 19 | 6 → **7** / 5 of 16 |
+| Uses of its power: the television's / all | 6 / 26 | 120 / 924 → 120 / 925 | 7 / 15 → 7 / 16 |
+| Its energy found inside its sessions | 51 % | 60 % → 61 % | 36 % → 44 % |
+| **Energy of the uses of its power outside its sessions** | 96 % | 302 % → **305 %** | 44 % → **62 %** |
+| ... with `--variable --pulses` (inside / outside) | 67 / 120 % | 64 / 306 % → 66 / 309 % | 31 / 40 % → 40 / 58 % |
+| Of its reactive power too: the television's / all (inside / outside) | 4 / 12 (44 / 72 %) | 13 / 66 → 13 / 67 (39 / 108 % → 41 / 111 %) | 5 / 11 (35 / 33 %) |
+| Freezer, its meter hidden, without the registry: runs found, detections right | | 349, 302 / 355 | 164, 137 / 175 → 137 / **176** |
+| ... with the reactive power | | 345, 307 / 357 | 168, 144 / 176 → 144 / **177** |
+| Pump, its meter hidden, without the registry, `--variable --pulses` | 14 of 15, 33 / 33 | 13 of 14, 19 / 20 → 19 / **21** | 9 of 9, 18 / 22 |
+| Signatures of kind `small` | the same | `small-100w`: on 10 days for 9 | the same (without the reactive power, `small-140w`: 5 uses for 4) |
+| Energy of the small signatures | 3.25 kWh | 3.86 → 4.13 kWh | 0.46 → 0.86 kWh |
+
+The same on every flag set: the pump through the registry, the plugs, the electrolyser
+(57 W, reference days: 3 right detections of 10 or 11), the dishwasher's cycles (8 of 10, 9 of
+11 and 4 of 8 runs found), the cold appliances (runs and energy), the number of
+signatures, and the template a plug teaches, rehearsed every day (`--rehearse`: the
+detections of the rehearsal are the same one by one). The plain thresholds, the first
+configuration and nothing declared have no small use: each of their reports is the same,
+as every report of the 15 reference days in every flag set. Each day's split adds up to
+the house's energy as before (within 0.03 kWh, the rounding of its lines), and analysing
+the days twice gives the same reports.
+
+**Three figures go the wrong way**, by one use each (and a block of variable power is
+lost with `--variable --pulses`, below):
+
+- the energy of the uses of the television's power **outside** its sessions. On the
+  following days (+0.11 kWh, for +0.05 kWh inside) nothing new is found: the 103 W use
+  was reported by the next day, where the benchmark does not count a use that starts
+  before the day; it is now counted on the day of its start. On the later days
+  (+0.51 kWh, for +0.25 kWh inside) it is the 97 W use, which covers the television's
+  session of that evening (the session counts as found, not as found whole) and nearly
+  five hours before it. Two steps of the same size 7 h 48 apart with the level raised all
+  along: another load of that power, or the evening's loads holding the level up between
+  two unrelated steps (#230). Nothing says which, and the same use is reported today when
+  it ends before midnight;
+- the same use is one more detection of the freezer's power that is not the freezer's
+  (its meter hidden, without the registry), and the 103 W use one more of the pump's
+  power with `--variable --pulses`. No right detection is lost anywhere.
+
+The other reports that differ do so through the registry: a signature of kind `small`
+that comes back a day earlier makes the uses of its power activations from that day on
+(one day on the following days, 0.27 kWh from *other* to the signature; one on the later
+days without the reactive power, 0.40 kWh). With `--variable --pulses` on the later
+days, two short small pairs under the new 97 W use are paired otherwise, a signature of
+120 W is known three days later, and its use of 39 minutes there (0.08 kWh) stands where
+a block of variable power of 49 minutes was (470 W, 0.33 kWh, back to *other*; the
+signature `var-450w` of two blocks is then `var-550w` of one). No truth covers either.
+
+Tried and not kept:
+
+- **A use followed back from an off-step after midnight** (no rule on the on-step). One
+  more use on the later days: 102 W from 16:07 to 00:03, the same evening, from the last
+  of five off-steps of a bedtime and the level of the whole evening; and on the reference
+  days, without the reactive power, the signatures of 90 and 100 W exchange uses. The
+  energy outside the television's sessions goes to 76 % on the later days. An off-step
+  after midnight is the next day's to read, and a walk back from a bedtime's steps
+  follows whatever the evening had on.
+- **The uses that stop in the last half hour of the day too** (their half hour "after" is
+  not all in the day), with the rule on the on-step. Two more uses on the later days (58 W
+  for 39 minutes; 71 W from 16:15 to 23:59 instead of the 97 W one, the same raised
+  level), none on the others; 57 % outside. The day already judges those on the minutes
+  it has (five are enough), so this reopened what it had decided; what it truly cannot
+  judge is a stop in its last six minutes, which no session of these days shows being
+  lost for that reason alone.
+- **Both together**: three more uses, 76 % outside.
+
+Tests (`tests/test_small_midnight.py`, synthetic): a 100 W use from 22:30 to 01:30 beside
+a compressor of 95 W is found whole by the day of its start, on two steps, and carried by
+the next; not without the hours after the day, nor with one hour of them; its steps make
+nothing else and the cold appliance is followed as without it. Once its signature is
+known it is an activation of both days, each with its own hours (0.15 kWh each, the
+split still the house's energy), one use in the registry and in the hourly statistics. A
+use that stops before midnight, one that starts after it and a day without any are the
+same with and without those hours; a use from 19:00 to 01:00 is found by the day of its
+start and not by the next; one that ends at 04:30 is the next day's, not carried; for
+ends from 03:24 to 04:12 exactly one of the two days counts the use; an off-step hidden
+by a heater after midnight is given by the level; a use whose on-step is hidden is the
+next day's, from its off-step; without the adaptive threshold the report is the same with
+and without those hours.
+
 ### 4.15 The reactive power (`reactive.py`, #112)
 
 The engine reads one number, the active power of the whole house, and two small loads of the
@@ -4672,8 +4842,8 @@ powers that do not compress, is 37 KB a day (3.3 MB over 90 days). A summary kee
 | `submeters` | The measured and estimated devices one by one (add-on 0.28.0+, § 4.7): `[{entity_id, name, estimated, energy_kwh, power: [[bucket, W]], running_w, on_s}]`, in the order of the configuration, without those that drew nothing; `power` are the changes of the per-minute power, the bucket counted from `start` in `curve_step_s`; a summary has no `power` but keeps `running_w` (power while it runs, null when it drew nothing) and `on_s` (time above standby), the compact profile of add-on 0.44.0+ (§ 4.7, #162). `energy_kwh.submetered` and `.estimated` stay their sums |
 | `peaks` | `{start, end, max_ts, house_w, grid_w, pv_w, parts: [{kind: submetered\|estimated\|known\|signature, name, power_w, scaled_from_w?, since?, registry_id?, devices?}], unexplained_w, notable}`; a `submetered` or `estimated` part has `devices` (add-on 0.28.0+): `[{entity_id, name, power_w}]`, its devices drawing 5 % of it or more, the 5 largest; the parts are capped like the curve (#107: sub-meters as measured, then known loads, then signatures, scaled to what is left; `scaled_from_w` the power before; a part with nothing left is not listed), so `unexplained_w` ≥ 0 |
 | `known_loads` | Switched loads: `{name, entity_id, power_w, transitions, matched, on_states, inverted, on_s}`; an operation-state load (add-on 0.14.0+) adds `mode: "run"` and `runs`, a variable load (add-on 0.26.0+, § 4.3) `mode: "variable"` and `runs`; both add `intervals` (add-on 0.60.0+, #210: `[[start, end]]` of the runs, what tells later whether a signature of its power is its own) |
-| `activations` | `{start, end, power_w, cycling, duty, on_s, period_s, signature, registry_id}`; a burst series (add-on 0.16.0+, § 4.5) is `cycling` and adds `blocks` (`[[start, end]]`: when it was on, bursts less than 2 minutes apart as one); a recognised multi-phase cycle (add-on 0.10.0+) adds `multiphase: true` and `phases`, its `power_w` is its mean power and its `signature` the registry id of its template; a block of variable power (add-on 0.25.0+, § 4.17) adds `variable: true`, `level_w` and `max_w`, its `power_w` is its high level and `duty` its mean over it, and (add-on 0.46.0+) `carried: true` when it began the day before, which reports it: here it is the energy of its hours after midnight, not a use; a long small use of a known signature (add-on 0.19.0+, § 4.14) adds `small: true`, `how`, `on`, `off` A long small use found by the template of a taught appliance (add-on 0.22.0+, § 4.16) also has `taught`, the registry id of that signature. |
-| `small_uses` | Only with the noise-adaptive threshold (add-on 0.17.0+, § 4.2): the uses under the fixed thresholds, `{start, end, power_w, on_w, off_w}` (`on_w` / `off_w`: the size of its two steps). Kept apart: never in `activations`, `signatures`, the curve's breakdown nor the registry. A long one (add-on 0.19.0+, § 4.14) adds `long: true`, `how: detected\|completed`, `on` and `off` (`detected\|level`); the registry reads those, and once they are a signature of kind `small` its uses are activations instead |
+| `activations` | `{start, end, power_w, cycling, duty, on_s, period_s, signature, registry_id}`; a burst series (add-on 0.16.0+, § 4.5) is `cycling` and adds `blocks` (`[[start, end]]`: when it was on, bursts less than 2 minutes apart as one); a recognised multi-phase cycle (add-on 0.10.0+) adds `multiphase: true` and `phases`, its `power_w` is its mean power and its `signature` the registry id of its template; a block of variable power (add-on 0.25.0+, § 4.17) adds `variable: true`, `level_w` and `max_w`, its `power_w` is its high level and `duty` its mean over it, and (add-on 0.46.0+) `carried: true` when it began the day before, which reports it: here it is the energy of its hours after midnight, not a use; a long small use of a known signature (add-on 0.19.0+, § 4.14) adds `small: true`, `how`, `on`, `off` A long small use found by the template of a taught appliance (add-on 0.22.0+, § 4.16) also has `taught`, the registry id of that signature; (add-on 0.67.0+, § 4.14) `carried: true` when it began the day before, which reports it: here it is the energy of its hours after midnight, not a use. |
+| `small_uses` | Only with the noise-adaptive threshold (add-on 0.17.0+, § 4.2): the uses under the fixed thresholds, `{start, end, power_w, on_w, off_w}` (`on_w` / `off_w`: the size of its two steps). Kept apart: never in `activations`, `signatures`, the curve's breakdown nor the registry. A long one (add-on 0.19.0+, § 4.14) adds `long: true`, `how: detected\|completed`, `on` and `off` (`detected\|level`); the registry reads those, and once they are a signature of kind `small` its uses are activations instead; (add-on 0.67.0+) a long one that began the day before, which lists it, has `carried: true` and the registry does not read it again |
 | `cold` | Only with the cold appliances (add-on 0.18.0+, § 4.13): per appliance `{id, on_w, off_w, power_w, on_s, on_modes_s, run_s, pause_s, period_s, duty, learned_cycles, cycles: [{start, end, how: detected\|completed\|placed\|filled}], counts, estimated: [{start, end, power_w}], energy_kwh, estimated_kwh, model?, registry_id}`; `estimated_kwh` is the part of `energy_kwh` estimated from the duty where the appliance was not followed |
 | `reactive_var` | Only with the reactive power (add-on 0.20.0+, § 4.15), on a small use, an activation made of two steps, a cold appliance, where it was measured: the reactive power of the load, var. `quality.reactive`: `{source: power_factor\|reactive_power, usable, reason?, resolution, sign_readings?, sign_against?, steps, low_steps}` |
 | `cycles` | Candidate multi-phase cycles (add-on 0.10.0+): `{start, end, power_w (heating), energy_kwh, phases: [{kind: heat\|motor, offset_s, duration_s, power_w}], members, template, distance}`; a cycle a validated template found from its heatings alone (add-on 0.27.0+, § 4.9) adds `skeleton: true` |
@@ -6872,7 +7042,9 @@ cannot be read).
   when another load of its power stops while it is on, when both its steps are hidden, or
   when its off comes in several steps; a step followed on a level that other loads hold up for
   hours is one use as far as where they stop, #230; two appliances of the same power are one
-  signature). A short small use is two steps of the same size, whatever switched: the
+  signature; one still on at midnight is the use of the day it started when its on-step was
+  seen and it ends in the hours read after that day, and the next day only gives it its
+  hours after midnight when it started after 21:00, #220). A short small use is two steps of the same size, whatever switched: the
   curve around it does not tell a wrong pair from a right one (§ 4.14, #235). Its
   noise is that of the last 30 minutes: when the curve gets noisy at once, the threshold
   takes a quarter of an hour to follow. A changeover (§ 4.2) is only split where both levels are

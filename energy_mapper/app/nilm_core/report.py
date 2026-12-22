@@ -53,7 +53,8 @@ from .reactive import of_use as reactive_of_use
 from .signal import build_samples, parse_numeric, scaled, sum_series
 from .signatures import Signature, cluster
 from .small import GROUP as SMALL_GROUP
-from .small import SMALL, Level, SmallConfig, long_uses, model_of, pair_ok
+from .small import SMALL, Level, SmallConfig, late_uses, level_of, long_uses, model_of, pair_ok
+from .small import carried as small_carried
 from .small import daily_id as small_id
 from .small import how as small_how
 from .steps import (
@@ -345,6 +346,9 @@ class _Stepwise(NamedTuple):
     # the curve going on after the day, the uses only it has there and its
     # switched loads (#163); None without the hours after the day
     beyond: tuple | None = None
+    # the same curve as the small uses read it (#220): what the detector made
+    # of it (:func:`_stepped`) and all its uses; None without those hours
+    tail: tuple | None = None
 
 
 def same_pairs(kept: list[Activation], steps: list[Step]) -> list[Activation]:
@@ -558,6 +562,7 @@ def small_uses(
     taken: set[float] | None = None,
     explained: bool = False,
     watched: list[dict] | None = None,
+    late: tuple[list[Step], Level, float, float] | None = None,
 ) -> list[Activation]:
     """The small uses (#88, #110): what the low steps make, among
     themselves or with a step of the fixed thresholds that nothing else
@@ -589,6 +594,14 @@ def small_uses(
     a plug is teaching (``config.taught_watch``) are observed, and their
     template rehearsed, into ``watched``.
 
+    ``late`` (#220, :func:`_late_view`): the free low steps of the hours
+    after the day, the level of the curve going on through them, how far
+    it was read and the end of the day. The long small uses still on at
+    the end of the day, which its curve cannot show, are then looked for
+    on that level, among the low steps the search above left free and
+    those (:func:`~.small.late_uses`), before the other small uses are
+    paired.
+
     They exist only because of the adaptive threshold. All are reported
     apart, but the long ones of a signature the registry knows
     (:func:`analyze`).
@@ -615,6 +628,18 @@ def small_uses(
 
     first = taught_first if templates or watch else None
     long, level = long_uses(low, points, acts or (), known or (), tracks or (), cfg, steps, rcfg, first)
+    if late is not None:
+        after, beyond, until, day_end = late
+        still = sorted([*(s for s in low if not s.used), *after], key=lambda s: s.ts)
+        for key, found in rehearsed.items():  # the rehearsal reads those hours too
+            t = Template.from_dict(key, next(w.get("template") or {} for w in watch if w["key"] == key))
+            only = lambda e, lv, t=t: find_taught(e, lv, [t], cfg, rcfg)
+            more = late_uses(still, beyond, day_end, until, found, cfg, rcfg, only, False)
+            release(more)
+            rehearsed[key] = sorted([*found, *more], key=lambda a: a.start)
+        again = (lambda e, lv: find_taught(e, lv, templates, cfg, rcfg)) if templates else None
+        long += late_uses(still, beyond, day_end, until, long, cfg, rcfg, again)
+        long.sort(key=lambda a: a.start)
     for w in watch:
         watched.append(
             {
@@ -739,10 +764,42 @@ def settle_known(
     return [u for u in uses if id(u) not in mine], own
 
 
+def _late_view(
+    tail: tuple, config: AnalysisConfig, start: float, since: float, last: float
+) -> tuple[list[Step], Level, float]:
+    """What the long small uses read of the hours after the day (#220):
+    ``(low steps, level, how far the curve was read)``. ``tail``: the curve
+    going on after the day as the step engine read it (:func:`_ahead_view`),
+    its uses and its switched loads. It is read as the day is: the reactive step of each
+    step, the low steps a sub-meter or a switched load explains, the cold
+    appliances followed through those hours, then the level
+    (:func:`~.small.level_of`), on which a use that is on at midnight can
+    be followed to its end. The low steps returned are the free ones after
+    ``last``, the day's last step: up to there the day has its own."""
+    every_step, window_s, read, read_from, samples, histories, until, uses, known = tail
+    reactive = reactive_of(histories, config, samples)
+    if reactive is not None:
+        reactive.measure(every_step, window_s, _reactive_hours(samples, config))
+    explain_low_steps_of(every_step, read, read_from, config, window_s, histories, known, until, since)
+    cold_cfg = config.cold_config()
+    tracks: list[Track] = []
+    edges: dict[float, str] = {}
+    if cold_cfg is not None:
+        calm = PvQuiet([(s.ts, s.pv) for s in samples if s.pv is not None]) if config.pv_entity else None
+        quiet = Quiet([s.ts for s in every_step if not s.low], calm, cold_cfg.quiet_margin_s)
+        tracks = detect_cold(
+            every_step, read, quiet, start, until, config.cold_models, cold_cfg, edges, config.reactive
+        )
+    taken = {t for t, how in edges.items() if how in config.small.cold_steps}
+    level = level_of(read, uses, known, tracks, config.small, every_step)
+    low = [s for s in every_step if s.low and not s.explained_by and s.ts not in taken and s.ts > last]
+    return low, level, read[-1][0] if read else until
+
+
 def split_histories(histories: dict[str, list[tuple[float, str]]], end: float) -> tuple[dict, dict]:
     """``histories`` up to ``end`` (what a day's analysis reads) and after it
-    (``ahead``, read for the cycles, #131, and the blocks of variable power,
-    #163, only)."""
+    (``ahead``, read for the cycles, #131, the blocks of variable power,
+    #163, and the long small uses on at ``end``, #220, only)."""
     upto = {e: [x for x in rows if x[0] <= end] for e, rows in histories.items()}
     ahead = {e: [x for x in rows if x[0] > end] for e, rows in histories.items()}
     return upto, ahead
@@ -789,15 +846,24 @@ def _stepped(
     steps of the fixed thresholds make (sessions and pairs) and the switched
     loads; the steps found with the meter's reporting interval ``interval_s``.
     ``kept``: the pairs that stay as a first reading made them (#134). Also
-    returns the points the detector read (a late solar reading set aside)."""
-    every_step, _, _, read, _ = _detect(samples, config, interval_s=interval_s)
+    returns the points the detector read (a late solar reading set aside)
+    and, for the small uses (#220), what it made of them: every step (the
+    low ones too, with the adaptive threshold), its window and the samples
+    those points come from."""
+    every_step, _, window_s, read, read_from = _detect(samples, config, interval_s=interval_s)
     steps = [s for s in every_step if not s.low]
     points = [(s.ts, s.residual) for s in samples if s.residual is not None]
     known = resolve_known(histories, config, steps, points, until, since)
     sessions = find_cycling_sessions(steps)
     pairs = _paired(steps, kept, read, points, base_w, known)
     sessions, pairs = group_bursts(sessions, pairs)
-    return points, sessions + pairs, known, read
+    return (
+        points,
+        sessions + pairs,
+        known,
+        read,
+        (every_step, window_s, read, read_from, samples, histories, until),
+    )
 
 
 def _ahead_view(
@@ -819,19 +885,22 @@ def _ahead_view(
     (:func:`~.cycles.own_uses`): the day's analysis is not changed by what
     follows it. The steps are found with the day's own reporting interval
     (``interval_s``), so that they are the day's up to midnight. Returns
-    ``(points, uses, switched loads, the points the detector read)``. ``taken``, ``kept``: the pulse trains
+    ``(points, uses, switched loads, the points the detector read, what
+    the small uses read of it)``. ``taken``, ``kept``: the pulse trains
     taken off the day's curve and the pairs kept from its first reading
     (#134), so that the cycles read the curve the day's analysis read."""
     until = max((rows[-1][0] for rows in ahead.values() if rows), default=end)
     merged = {e: [*histories.get(e, ()), *ahead.get(e, ())] for e in {*histories, *ahead}}
-    # the steps of the fixed thresholds are the same with and without the option (#88)
-    plain = _copy(config, adaptive_threshold=False)
-    samples = _samples(merged, plain)[0]
+    # the steps of the fixed thresholds are the same with and without the option (#88);
+    # with it, the low steps of the hours after the day are kept for the small uses (#220)
+    samples = _samples(merged, config)[0]
     if taken:
         samples = _without(samples, taken)
-    points, found, known, read = _stepped(samples, merged, plain, base_w, until, interval_s, kept, since)
+    points, found, known, read, low = _stepped(
+        samples, merged, config, base_w, until, interval_s, kept, since
+    )
     own = {(a.start, a.end, a.cycling): a for a in uses}
-    return points, [own.get((a.start, a.end, a.cycling), a) for a in found], known, read
+    return points, [own.get((a.start, a.end, a.cycling), a) for a in found], known, read, low
 
 
 def _ahead_rows(points, known: list[KnownLoad], end: float, res: float) -> list[dict]:
@@ -869,8 +938,9 @@ def analyze(
 
     ``ahead``: the same entities after ``end`` (:func:`split_histories`), for
     ``config.cycles.lookahead_s``. It is read for the multi-phase cycles
-    (#131) and for the blocks of variable power (#163) only: a cycle or a
-    block that starts before ``end`` is found whole, and everything else is
+    (#131), for the blocks of variable power (#163) and for the long small
+    uses on at the end of the day (#220) only: a cycle, a block or such a
+    use that starts before ``end`` is found whole, and everything else is
     analysed as without it."""
     local_hour = local_hour or (lambda ts: time.localtime(ts).tm_hour)
     t0 = time.perf_counter()
@@ -914,10 +984,10 @@ def analyze(
         uses = sessions + pairs
         # the cycles' view: the day's curve and uses, going on after midnight
         # when the hours after it are given (#131)
-        view, seen, switched, level = points, uses, known, read
+        view, seen, switched, level, low = points, uses, known, read, None
         if ahead and any(ahead.values()):
             interval = meter_interval([t for t, _ in read])
-            view, seen, switched, level = _ahead_view(
+            view, seen, switched, level, low = _ahead_view(
                 histories, ahead, config, base_est, uses, end, interval, taken, kept, since
             )
             if config.keep_ahead:
@@ -931,8 +1001,9 @@ def analyze(
             view, base_est, every, templates, switched, start, end, config.cycles, carried=True, read=level
         )
         every = absorb_cycles(skeletons, every)
-        beyond = None
+        beyond = tail = None
         if seen is not uses:
+            tail = (*low, list(every), switched)
             # what explains the hours after the day for the blocks of variable
             # power (#163): the uses that end there, a recognised cycle apart
             mine = {id(a) for a in uses}
@@ -945,7 +1016,7 @@ def analyze(
         candidates = sorted((c for c in [*candidates, *skeletons] if not c.carried), key=lambda c: c.start)
         return _Stepwise(
             points, held, every_step, echoes, window_s, read, read_from, steps, known, base_est, every,
-            candidates, paired, beyond,
+            candidates, paired, beyond, tail,
         )  # fmt: skip
 
     result = stepwise()
@@ -985,6 +1056,7 @@ def analyze(
         candidates,
         _,
         beyond,
+        tail,
     ) = result
     # the uses found during the runs of an operation-state load (#130): its
     # own are in it, the others are taken out of it
@@ -1024,11 +1096,19 @@ def analyze(
         # then the small uses, from the low steps the cold appliances left (#110)
         taken = {t for t, how in edges.items() if how in config.small.cold_steps}
         watched: list[dict] = []
+        late = None
+        if tail is not None:
+            # the hours after the day, for the long small uses on at its end (#220)
+            last = max((s.ts for s in every_step), default=since)
+            late = (*_late_view(tail, config, start, since, last), end)
         small = small_uses(
             every_step, read, read_from, config, base_est, window_s, acts=every, known=known,
-            tracks=tracks, taken=taken, explained=True, watched=watched,
+            tracks=tracks, taken=taken, explained=True, watched=watched, late=late,
         )  # fmt: skip
         small = [a for a in small if a.end > start and a.start < end]
+        for a in small:
+            # a long one that began the day before is that day's use (#220): here, its energy only
+            a.carried = small_carried(a, start, config.cycles.lookahead_s, config.small)
         # the long ones of a signature the registry knows are activations
         known_small = [a for a in small if a.small and _small_model(a, config)]
         small_sigs = _small_signatures(known_small, config, local_hour)
@@ -1356,6 +1436,8 @@ def _small_use(a: Activation) -> dict:
     }
     if a.small:
         out.update({"long": True, "how": small_how(a), "on": a.ends[0], "off": a.ends[1]})
+        if a.carried:  # it began the day before, which lists it (#220)
+            out["carried"] = True
     if a.reactive is not None:
         out["reactive_var"] = round(a.reactive, 1)  # #112: only when measured
     return out
@@ -1379,6 +1461,8 @@ def _activation(a) -> dict:
         out.update({"small": True, "how": small_how(a), "on": a.ends[0], "off": a.ends[1]})
         if a.taught:  # ... by the template of a taught appliance (#80): its registry id
             out["taught"] = a.taught
+        if a.carried:  # it began the day before, which reports it (#220): here, its energy only
+            out["carried"] = True
     if getattr(a, "pulses", False):
         # a pulse train (#134): read on the readings, not from steps
         out["pulses"] = True

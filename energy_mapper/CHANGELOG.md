@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.67.0
+
+- **A small appliance still on at midnight is found by the day it started**
+  (#220). With the adaptive threshold, a small appliance on for hours (a
+  television at about 100 W) is found on the level of the curve: it goes up
+  at the start, stays up, comes down at the end. A day was read up to
+  midnight, so a use still on then had no end on the day it started; the
+  next day found it only when it had started after 21:00, counted it as its
+  own use, and the hours before midnight stayed unexplained.
+  - The day of its start now reads it **whole** in the hours after the day
+    (up to 4 h 20, the hours already read for a dishwasher's cycle and a
+    heat pump's block), from its switch-on. What that day finds on its own
+    curve does not change.
+  - The next day finds it again and gives it the energy of its own hours,
+    without counting a second use (`carried: true` in the report): one use,
+    of the day it started, and each day's breakdown has its own hours.
+  - Not found that way: a use whose switch-on was not seen (it is still
+    the use of the day of its switch-off, as before), one that ends less
+    than 31 minutes before the end of the hours read (it stays the next
+    day's), and one that started before 21:00 is not seen again by the
+    next day (its hours after midnight stay unexplained).
+  - On the reference installation (38 days) it changes three uses: two
+    that the next day alone reported are now uses of the day they started,
+    and one evening use that stopped four minutes after midnight is new.
+    The two sessions of the television that run through midnight on those
+    days are still missed, for other reasons (another appliance's cycle,
+    another load stopping with it). Nothing else of the reports moves
+    (design § 4.14).
+
 ## 0.66.0
 
 - **A short small use is no longer lost to an older switch-on of the same
