@@ -795,6 +795,93 @@ def export() -> dict:
     return hist
 
 
+class OutsideByKindTest(unittest.TestCase):
+    """The energy outside the plug's runs, by kind (#236)."""
+
+    REPORT = {
+        "start": 0.0,
+        "end": 86400.0,
+        "activations": [
+            {"start": 10000.0, "end": 13600.0, "power_w": 100},  # fixed thresholds
+            {"start": 20000.0, "end": 23600.0, "power_w": 100, "small": True},  # of a small signature
+            # a burst series: on for 1200 s of its hour
+            {
+                "start": 24000.0,
+                "end": 27600.0,
+                "power_w": 100,
+                "blocks": [[24000.0, 24600.0], [27000.0, 27600.0]],
+            },
+        ],
+        "small_uses": [
+            {"start": 30000.0, "end": 37200.0, "power_w": 100, "long": True},
+            {"start": 40000.0, "end": 40090.0, "power_w": 100},  # 90 s
+            {"start": 50900.0, "end": 51800.0, "power_w": 100},  # the plug's own, but its last 100 s
+            {"start": 60000.0, "end": 63600.0, "power_w": 200},  # another power
+        ],
+        "cold": [
+            {"power_w": 96, "cycles": [{"start": s, "end": s + 300.0} for s in (1000.0, 3000.0, 5000.0)]}
+        ],
+    }
+
+    def score(self, runs, days=1, reactive_var=None, report=REPORT, span=None):
+        every = [benchmark.Run(a, b, 100.0 * (b - a) / 3.6e6, 100.0, 100.0, "steady") for a, b in runs]
+        shortest = min(r.end - r.start for r in every)
+        part = benchmark.truth_score(every, 100.0, shortest, span, report, reactive_var=reactive_var)
+        return benchmark._truth_merge([part] * days, None)
+
+    def test_each_kind(self):
+        t = self.score([(50000.0, 51700.0), (70000.0, 77200.0)])
+        kinds = t["outside"]["kinds"]
+        self.assertEqual({k: (v["uses"], v["true"]) for k, v in kinds.items()}, {
+            "long": (2, 0), "short": (2, 1), "fixed": (2, 0), "cold": (3, 0),
+        })  # fmt: skip
+        kwh = {"long": 100 * 10800, "short": 100 * 190, "fixed": 100 * 4800, "cold": 96 * 900}
+        for k, ws in kwh.items():
+            self.assertAlmostEqual(kinds[k]["kwh"], ws / 3.6e6, delta=0.001)
+        total = (kwh["long"] + kwh["short"] + kwh["fixed"]) / 3.6e6  # without the cold appliance
+        self.assertAlmostEqual(t["outside"]["kwh"], total, delta=0.001)
+        self.assertAlmostEqual(t["outside"]["ratio"], total / t["truth_kwh"], delta=0.01)
+
+    def test_a_short_run_of_the_plug_changes_nothing(self):
+        """One run of two minutes brings the cold runs and the short pairs
+        into ``outside_ratio``; the figure by kind does not move."""
+        long = [(50000.0, 53600.0), (70000.0, 77200.0)]
+        before, after = self.score(long), self.score([*long, (80000.0, 80120.0)])
+        self.assertGreater(after["detections"], before["detections"])
+        self.assertGreater(after["outside_kwh"], before["outside_kwh"])
+        self.assertEqual(after["outside"]["kinds"]["cold"]["uses"], 3)
+        for k, v in before["outside"]["kinds"].items():
+            self.assertEqual(
+                (v["uses"], v["true"], v["kwh"]),
+                tuple(after["outside"]["kinds"][k][w] for w in ("uses", "true", "kwh")),
+            )
+        self.assertEqual(before["outside"]["kwh"], after["outside"]["kwh"])
+
+    def test_a_day_the_plug_reported(self):
+        """Twice the days, the same figures; half a day reported, twice the
+        energy a day of what starts in it, cut where the plug stops."""
+        runs = [(1000.0, 4000.0)]
+        one, two = self.score(runs), self.score(runs, days=2)
+        self.assertEqual((one["reported_days"], two["reported_days"]), (1.0, 2.0))
+        self.assertAlmostEqual(two["outside"]["kwh"], 2 * one["outside"]["kwh"], delta=0.002)
+        self.assertEqual(two["outside"]["ratio"], one["outside"]["ratio"])
+        self.assertAlmostEqual(two["outside"]["kwh_per_day"], one["outside"]["kwh_per_day"], delta=0.001)
+        half = self.score(runs, span=(0.0, 21600.0))
+        self.assertEqual(half["outside"]["kinds"]["long"]["uses"], 1)
+        self.assertAlmostEqual(half["outside"]["kinds"]["long"]["kwh"], 100 * 1600 / 3.6e6, delta=0.001)
+        self.assertAlmostEqual(half["outside"]["kwh_per_day"], 4 * 100 * (3600 + 1600) / 3.6e6, delta=0.003)
+
+    def test_with_the_reactive_power(self):
+        """The uses of another reactive power are left out, of each kind."""
+        cold = [{**self.REPORT["cold"][0], "reactive_var": 80.0}]
+        small = [{**u, "reactive_var": -40.0} for u in self.REPORT["small_uses"]]
+        report = {**self.REPORT, "activations": [], "small_uses": small, "cold": cold}
+        t = self.score([(70000.0, 77200.0)], reactive_var=-40.0, report=report)
+        self.assertEqual(t["outside"]["kinds"]["cold"]["uses"], 3)
+        self.assertEqual(t["reactive"]["outside"]["kinds"]["cold"]["uses"], 0)
+        self.assertEqual(t["reactive"]["outside"]["kwh"], t["outside"]["kwh"])
+
+
 class BenchmarkTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -858,8 +945,29 @@ class BenchmarkTest(unittest.TestCase):
         self.assertAlmostEqual(score["outside_kwh"], (100 * 1800 + 110 * 3600) / 3.6e6)
         self.assertEqual((score["all"]["long_detections"], score["all"]["long_true"]), (4, 3))
 
+    def test_outside_by_kind_in_the_result(self):
+        (t,) = self.result["truths"]
+        o = t["outside"]
+        self.assertEqual(set(o["kinds"]), {"long", "short", "fixed", "cold"})
+        self.assertAlmostEqual(o["ratio"], 0.0, delta=0.02)
+        self.assertEqual((o["kinds"]["long"]["uses"], o["kinds"]["long"]["true"]), (5, 5))
+        # the fridge has the television's power: no use of it is a detection (they
+        # are shorter than half the plug's shortest run), and it is given apart
+        self.assertEqual(t["shortest_s"], round(min(s["end"] - s["start"] for s in t["sessions"])))
+        self.assertGreater(o["kinds"]["cold"]["uses"], 50)
+        self.assertGreater(o["kinds"]["cold"]["kwh"], 1)
+        self.assertAlmostEqual(t["reported_days"], t["days"], delta=0.1)
+
     def test_table_and_comparison(self):
         text = benchmark.table(self.result)
+        self.assertRegex(text, r"outside, by kind: 0% of the plug's, .* apart, cold \d+%")
+        self.assertIn("outside, by kind: 0% -> 0%", benchmark.compare(self.result, self.result))
+        older = {
+            **self.result,
+            "truths": [{k: v for k, v in t.items() if k != "outside"} for t in self.result["truths"]],
+        }
+        self.assertNotIn("by kind", benchmark.compare(older, self.result))  # a result of before #236
+        self.assertNotIn("by kind", benchmark.table(older))
         self.assertIn("long small uses", text)
         self.assertIn("appliances left in the curve", text)
         self.assertRegex(text, r"Television\s+93 W\s+5\s+5\s+5\s+100%")

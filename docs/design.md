@@ -3117,7 +3117,8 @@ are the cold appliance's runs** (812 of the 922 uses), 93 the long small uses, a
 the short small pairs** (81 uses, 12 of them the television's; 14 points, 39 uses and 6
 before #231: the same share is the television's before and after). No check of the short
 pairs moves that figure by much, and the 21 points #231 added are small uses of that
-power, as often the television's as those of before.
+power, as often the television's as those of before. Since #236 the benchmark gives the
+figure by kind, without the plug's shortest run (§ 8.11).
 
 **What the level cannot tell.** It is one number per minute for the whole house: when another
 load of about the same power **stops** while the use is on, the raised level ends there, and
@@ -6453,11 +6454,47 @@ after.
   (`energy_ratio`) and split in two: what lies inside the plug's runs (`inside_ratio`: the
   share of the appliance's own consumption that is found; two detections at the same time
   count once, the larger) and what lies outside them (`outside_ratio`: other appliances of
-  that power, or false uses; the runs of a cold appliance of that power count among them
-  when the plug has a run short enough: on one day set of the reference installation they
-  are more than half of that figure, § 4.14, #235). The signature of kind `small` of that power is given. With `--adaptive` the days are analysed
+  that power, or false uses; **not comparable between day sets**, next point). The signature of kind `small` of that power is given. With `--adaptive` the days are analysed
   in order, as with `--cold`: a long small use that came back is a signature, and its uses
   are activations from the next day (`small`, `long_small_uses_per_day`, the `small` share).
+- **What lies outside the plug's runs, by kind** (`outside` of `truths[]`, the line `outside,
+  by kind` of the table; #236). `outside_ratio` counts the uses that last half the plug's
+  **shortest** run over the export (`shortest_s` in the result): one run of two minutes brings
+  in every use of a minute, the runs of a cold appliance of that power first. It keeps its
+  meaning, so that the figures quoted from #224 to #237 can be read, but it only compares two
+  engines on the **same** days (as do `detections`, `precision`, `energy_ratio` and
+  `inside_ratio`, which have the same minimum). `outside` counts **every** use of similar
+  power that starts while the plug reported, with no minimum length: a use weighs what it
+  consumed, and the plug's runs do not choose what counts. For each kind it gives the uses,
+  those that are the appliance's (`true`) and the energy outside the plug's runs:
+  - `long`: the long small uses, listed or of a signature of kind `small`;
+  - `short`: the other small uses (the short pairs of § 4.14);
+  - `fixed`: every other activation (the fixed thresholds, the blocks of variable power, the
+    pulse trains);
+  - `cold`: the runs of the cold appliances, given **apart** and not in the total: the analysis
+    already follows them under a name of their own.
+
+  The energy is given in kWh, against the plug's (`ratio`) and per day the plug reported
+  (`kwh_per_day`, over `reported_days`): the plug's energy changes with the use made of the
+  appliance, what the other appliances consume does not. An activation made of blocks counts
+  while it was on. `outside` of `reactive` is the same without the uses of another reactive
+  power. On the reference installation (add-on 0.66.0, add-on configuration with the reactive
+  power; the plug reported on 6.1, 13 and 9 days):
+
+  | | 15 reference days | 14 following days | 9 later days |
+  |---|---|---|---|
+  | The plug's shortest run | 37 min | 2 min | 51 min |
+  | `outside_ratio` (before) | 95 % | **301 %** | 44 % |
+  | **`outside`, without the cold appliances** | **101 %** | **129 %** | **65 %** |
+  | ... kWh a day | 0.29 | 0.36 | 0.20 |
+  | ... `long` | 71 % | 94 % | 44 % |
+  | ... `short` | 30 % | 35 % | 21 % |
+  | ... `fixed` | 0 % | 0 % | 0 % |
+  | Apart: `cold` | 242 % | 173 % | 131 % |
+  | `outside` of its reactive power (`outside_ratio` before) | 84 % (72 %) | 108 % (108 %) | 44 % (33 %) |
+
+  The runs of the cold appliance were there on the three day sets and were counted on one. A
+  compressor the analysis does not follow (yet) still counts, as short or long small uses.
 - **An appliance learning from its state** (`--learn-state ENTITY[=STATE]`, state `run` by
   default; #142, § 8.6). The appliance stays declared as the installation has it, and its
   state teaches as in the add-on: each day's runs measured whole (the hours after midnight
@@ -6540,7 +6577,9 @@ Tests (`tests/test_benchmark.py`, synthetic): a water heater is found again on e
 100 W fridge is `below_threshold` with its 96 uses and found again with a 60 W threshold, a
 plug with nothing on it is `no_use`; the meters' figures; the command line; an eco dishwasher
 left in the curve whose state is the truth (its programme learned, 4 or more of its 5 runs
-found, every detection right, the run of a day without state unverified).
+found, every detection right, the run of a day without state unverified). The energy outside
+a truth plug's runs by kind, which a short run of the plug does not change, is in
+`tests/test_small_long_uses.py`.
 
 ### 8.12 Appliances a real measurement duplicates (#141)
 

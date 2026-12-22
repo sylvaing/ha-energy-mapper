@@ -80,6 +80,20 @@ count once), and what lies **outside** them, which is other appliances of
 that power or false uses. The signature of kind ``small`` the registry made
 of them is given.
 
+That ``outside`` column (``outside_ratio``) depends on the plug's shortest
+run (``shortest_s``): with one run of two minutes in the export, every run of
+a cold appliance of that power counts. **Do not compare it between day sets**
+(#236); it is kept so that the figures quoted before can be read. The line
+``outside, by kind`` (``outside`` in the result) is the one to compare: every
+use of similar power counts, whatever its length and whatever the plug's
+runs, and its energy outside the plug's runs is given by kind: ``long`` (the
+long small uses and the uses of a small signature), ``short`` (the other
+small uses), ``fixed`` (every other activation) and, apart, ``cold`` (the
+runs of the cold appliances, which the analysis already follows under a name
+of their own). The total is without ``cold``, against the plug's energy and
+in kWh per day the plug reported (the plug's energy changes with the use made
+of the appliance, the other appliances do not).
+
 ``--power-factor ENTITY`` or ``--reactive ENTITY`` (with ``--adaptive``)
 gives the analysis the reactive power of the grid meter (#112): its power
 factor, or its reactive power itself (var; several for several phases).
@@ -299,6 +313,26 @@ def _uses_of(report: Mapping) -> list[dict]:
         for c in item.get("cycles") or ()
     ]
     return [*report.get("activations", ()), *(report.get("small_uses") or ()), *runs]
+
+
+OUTSIDE_KINDS = ("long", "short", "fixed", "cold")
+
+
+def _uses_by_kind(report: Mapping) -> list[tuple[str, dict]]:
+    """The uses of :func:`_uses_of`, each with what found it: ``long`` (a long
+    small use, or a use of a small signature), ``short`` (another small use),
+    ``fixed`` (any other activation) or ``cold`` (a run of a cold appliance)."""
+    listed = len(report.get("activations", ()))
+    small = listed + len(report.get("small_uses") or ())
+
+    def kind(i: int, u: Mapping) -> str:
+        if i >= small:
+            return "cold"
+        if u.get("long") or u.get("small"):
+            return "long"
+        return "fixed" if i < listed else "short"
+
+    return [(kind(i, u), u) for i, u in enumerate(_uses_of(report))]
 
 
 def _covered(a: float, b: float, spans: Sequence[tuple[float, float]]) -> float:
@@ -840,7 +874,9 @@ def truth_score(
     analysis. See the module for found, whole, detections and true.
     ``reactive_var``: the appliance's reactive power (#112); the score is
     then also given without the detections that have another one
-    (``reactive``)."""
+    (``reactive``). ``kinds``: the uses of the appliance's power by kind,
+    whatever their length (``shortest_s`` plays no part), and their energy
+    outside the plug's runs (#236)."""
     uses = _uses_of(report)
     out = {
         k: {
@@ -910,9 +946,12 @@ def truth_score(
             mine.append(kept[-1])
             own["detections"] += 1
             own["true"] += true
+    out["reported_s"] = b - a
+    out["kinds"] = _by_kind(report, power_w, (a, b), truth)
     if reactive_var is not None:
         out["reactive"] = {
             **own,
+            "kinds": _by_kind(report, power_w, (a, b), truth, reactive_var),
             "inside_kwh": _inside_ws(mine, truth) / 3.6e6,
             "outside_kwh": sum(w * (y - x - _covered(x, y, truth)) for x, y, w in mine) / 3.6e6,
         }
@@ -925,6 +964,52 @@ def truth_score(
     out["truth_kwh"] = sum(r.energy_kwh for r in runs)
     out["sessions"] = sessions  # each run of the plug: found whole, and the share covered
     return out
+
+
+def _by_kind(
+    report: Mapping,
+    power_w: float,
+    span: tuple[float, float],
+    truth: Sequence[tuple[float, float]],
+    reactive_var: float | None = None,
+) -> dict[str, dict]:
+    """The uses of similar power that start in ``span``, by kind: how many,
+    how many are the appliance's (its runs cover half of them) and their
+    energy outside its runs. No minimum length: a short use weighs what it
+    consumed, and what counts does not depend on the plug's runs (#236).
+    With ``reactive_var``, without the uses that have another one."""
+    a, b = span
+    out = {k: {"uses": 0, "true": 0, "kwh": 0.0} for k in OUTSIDE_KINDS}
+    for kind, u in _uses_by_kind(report):
+        if not _similar(u["power_w"], power_w) or not a <= u["start"] < b:
+            continue
+        if reactive_var is not None and not same_reactive(u.get("reactive_var"), reactive_var):
+            continue
+        on = _spans(u)
+        k = out[kind]
+        k["uses"] += 1
+        k["true"] += sum(_covered(x, y, truth) for x, y in on) >= FREE_COVER * sum(y - x for x, y in on)
+        while_known = [(x, min(y, b)) for x, y in on if x < b]
+        k["kwh"] += u["power_w"] * sum(y - x - _covered(x, y, truth) for x, y in while_known) / 3.6e6
+    return out
+
+
+def _outside_merge(parts: Sequence[Mapping], truth: float, reported_s: float) -> dict:
+    """The energy outside the plug's runs over the days, by kind (#236): the
+    total leaves the runs of the cold appliances out."""
+
+    def energy(kwh: float) -> dict:
+        return {
+            "kwh": round(kwh, 3),
+            "ratio": round(kwh / truth, 3) if truth else None,
+            "kwh_per_day": round(kwh * 86400 / reported_s, 3) if reported_s else None,
+        }
+
+    kinds = {k: {w: sum(p[k][w] for p in parts) for w in ("uses", "true", "kwh")} for k in OUTSIDE_KINDS}
+    return {
+        **energy(sum(v["kwh"] for k, v in kinds.items() if k != "cold")),
+        "kinds": {k: {"uses": v["uses"], "true": v["true"], **energy(v["kwh"])} for k, v in kinds.items()},
+    }
 
 
 def _inside_ws(uses: Sequence[tuple[float, float, float]], runs: Sequence[tuple[float, float]]) -> float:
@@ -953,6 +1038,7 @@ def _truth_merge(parts: Sequence[Mapping], signature: Mapping | None) -> dict:
     energy = sum(p["energy_kwh"] for p in parts)
     inside = sum(p["inside_kwh"] for p in parts)
     outside = sum(p["outside_kwh"] for p in parts)
+    reported_s = sum(p["reported_s"] for p in parts)
     with_q = [p["reactive"] for p in parts if p.get("reactive")]
     reactive = {}
     if with_q:  # without the detections of another reactive power (#112)
@@ -967,6 +1053,7 @@ def _truth_merge(parts: Sequence[Mapping], signature: Mapping | None) -> dict:
                 "outside_kwh": round(q_out, 3),
                 "inside_ratio": round(q_in / truth, 3) if truth else None,
                 "outside_ratio": round(q_out / truth, 3) if truth else None,
+                "outside": _outside_merge([p["kinds"] for p in with_q], truth, reported_s),
             }
         }
     return {
@@ -981,7 +1068,11 @@ def _truth_merge(parts: Sequence[Mapping], signature: Mapping | None) -> dict:
         "inside_kwh": round(inside, 3),
         "outside_kwh": round(outside, 3),
         "inside_ratio": round(inside / truth, 3) if truth else None,
+        # (of those that last half the plug's shortest run: not comparable between day sets)
         "outside_ratio": round(outside / truth, 3) if truth else None,
+        # ... the comparable figure: every use of that power, by kind (#236)
+        "reported_days": round(reported_s / 86400, 2),
+        "outside": _outside_merge([p["kinds"] for p in parts], truth, reported_s),
         # of the detections' energy: what a signature of kind small carries
         "signature_kwh": round(sum(p["signature_kwh"] for p in parts), 3),
         "signature": signature,
@@ -1483,6 +1574,7 @@ def run(
                 "name": name,
                 "power_w": round(usual),
                 "days": len(parts),
+                "shortest_s": round(shortest),  # half of it: the floor of the detections
                 **({} if own is None else {"reactive_var": round(own, 1)}),
                 **_truth_merge(parts, sig),
             }
@@ -1763,6 +1855,9 @@ def table(result: Mapping) -> str:
                     f"{q['detections']:7d} {_pct(q['precision']):>7} {'':15} {'':7} "
                     f"{_pct(q['inside_ratio']):>7} {_pct(q['outside_ratio']):>7}"
                 )
+            for label, x in (("", t), (" of its reactive power", q or {})):
+                if x.get("outside"):
+                    lines.append(f"  outside, by kind{label}: {_outside_text(x['outside'])}")
     for t in result.get("taught") or []:
         lines += ["", *_taught_lines(t)]
     for t in result.get("rehearsed") or []:
@@ -1795,6 +1890,21 @@ def table(result: Mapping) -> str:
         if not c["signatures"]:
             lines.append("  no multi-phase signature in the registry")
     return "\n".join(lines)
+
+
+def _outside_text(o: Mapping) -> str:
+    """The energy outside the plug's runs, by kind (#236)."""
+    kinds = o["kinds"]
+
+    def part(k: str) -> str:
+        v = kinds[k]
+        return f"{k} {_pct(v['ratio']).strip()} ({v['uses']} use(s), {v['true']} right)"
+
+    return (
+        f"{_pct(o['ratio']).strip()} of the plug's, {_num(o['kwh_per_day'])} kWh a day: "
+        + ", ".join(part(k) for k in OUTSIDE_KINDS if k != "cold")
+        + f"; apart, {part('cold')}"
+    )
 
 
 def _state_learning_lines(g: Mapping) -> list[str]:
@@ -2003,6 +2113,16 @@ def compare(before: Mapping, after: Mapping) -> str:
                 f"{delta(o.get('inside_ratio'), t.get('inside_ratio')):>14} "
                 f"{delta(o.get('outside_ratio'), t.get('outside_ratio')):>14}"
             )
+            now, then = t.get("outside"), o.get("outside")
+            if now and then:  # a result of before #236 has no split
+                lines.append(
+                    f"  outside, by kind: {delta(then['ratio'], now['ratio'])} ("
+                    + ", ".join(
+                        f"{k} {delta(then['kinds'][k]['ratio'], now['kinds'][k]['ratio'])}"
+                        for k in OUTSIDE_KINDS
+                    )
+                    + ")"
+                )
     if any(d.get("cold") for d in after.get("devices") or []):
         lines += ["", f"{'cold appliance of':28} {'recall':>14} {'precision':>14} {'energy':>14}"]
         for d in after.get("devices") or []:
@@ -2149,7 +2269,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="append",
         default=[],
         metavar="ENTITY[=NAME]",
-        help="plug on an appliance left in the curve: only the truth, never declared (#110)",
+        help="plug on an appliance left in the curve: only the truth, never declared (#110); between day "
+        "sets compare the line 'outside, by kind', not the 'outside' column (#236)",
     )
     ap.add_argument(
         "--teach",
