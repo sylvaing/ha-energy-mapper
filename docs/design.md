@@ -3027,9 +3027,97 @@ Tried and not kept:
 
 Limits. A pair under 30 minutes is only validated on the load (§ 4.5: the low readings
 above the base plus 60 % of its power), which says little by day: about half of the small
-pairs, new or not, do not show as a rise and a fall on the curve around them. They are
+pairs, new or not, do not show as a rise and a fall on the curve around them. That figure
+says less than it seems: the runs of a freezer on its plug fail the same test as often
+(below, #235). They are
 listed apart and count in nothing (§ 4.2). An off-step whose wrong pair passes both tests
 keeps it, as before.
+
+**A check of the curve for the short small pairs: tried, not kept** (#235; no engine
+change). The idea: refuse a small pair under 30 minutes when the curve does not show a
+rise at its on-step and a fall at its off-step, and let its steps pair again (the passes
+above). Measured against add-on 0.66.0 on three day sets that do not overlap: the 15
+reference days (14 to 28/11), the 14 following days (29/11 to 12/12) and 9 later days
+(13 to 21/12) that no earlier change was measured on.
+
+*What the test is worth, pair by pair.* Two truths give pairs whose two steps are known:
+the freezer with its meter hidden (the pairs at its power that the real analysis does not
+have: 78 on the 23 days its plug reports, of which **51 are a run of the freezer to the
+step**, both steps within 90 s of the plug's, and 27 are not), and the pairs at the
+television's power that touch none of its sessions' ends (188 on the three sets, other
+loads of that power or wrong pairs, nothing says which).
+
+| Test | Freezer's own runs (51) | Other pairs at its power (27) | At the television's power, not its edges (188) |
+|---|---|---|---|
+| On the curve: median between the steps above the 5 minutes before and after by half the power (the figure of #231) | 29 pass (57 %) | 17 pass (63 %) | 110 pass (59 %) |
+| On the level of § 4.14 (the cold appliances' runs, the uses of the fixed thresholds and the switched loads taken out, unknown where they switch): the same medians, 30 % of the power | 44 pass, 5 unknown, 2 fail | 8 pass, 12 unknown, 7 fail | 87 pass, 78 unknown, 23 fail |
+
+On the curve itself the test tells nothing: a run of the freezer the plug vouches for
+fails it as often as any pair. Another compressor of 95 W runs 4 minutes in every 20, and
+at 60 to 100 W whatever else switches within five minutes moves the medians by the pair's
+own power. On the level, where those runs are taken out, the freezer's runs pass (2 fail
+of 51: a load of 100 W that starts during the run), but so do most of the others: a wrong
+pair is an on-step and an off-step of the same size a few minutes apart, and between the
+two the house **is** higher by that size, whatever switched. A rise and a fall is what a
+pair of two steps already is. And the level is unknown around 4 in 10 of the pairs at the
+television's power (a minute's median does not hold a pair of under two minutes; the
+minutes around a switching load are masked).
+
+*As a rule in the pairing* (`other_small_pairs`: the pair refused, its steps free for the
+next pass; unknown: kept). Add-on configuration with the reactive power, the television
+and the dishwasher as truths; reference / following / later days where three figures are
+given:
+
+| Variant | Small uses a day | TV sessions found | TV, following days: the television's / all uses of its power, energy outside | ... of its reactive power too | Freezer hidden, following days: runs found, right / all | ... later days |
+|---|---|---|---|---|---|---|
+| Add-on 0.65.0 (before #231) | 15.1 / 12.4 / 11.4 | 5 / 10 / 5 | 114 / 880, 280 % | 8 / 42 | 345, 306 / 368 | 158, 133 / 168 |
+| **Add-on 0.66.0 (kept)** | 20.6 / 18.4 / 16.6 | 6 / 11 / 6 | 120 / 922, 301 % | 13 / 66 | 345, 307 / 357 | 168, 144 / 176 |
+| On the curve, half the power | 11.9 / 13.4 / 11.4 | **5** / 11 / 6 | 118 / 900, 290 % | 11 / 46 | 345, 307 / 359 | **155, 133 / 165** |
+| On the level, 30 %, both sides known | 17.7 / 16.9 / 14.7 | 6 / 11 / 6 | 119 / 912, 294 % | 12 / 57 | 345, 308 / 359 | **166, 142 / 174** |
+| ... 50 % | 16.8 / 16.6 / 13.9 | 6 / 11 / **5** | 117 / 909, 292 % | 10 / 54 | 345, 308 / 359 | 166, 143 / 175 |
+| ... 10 minutes before and after | 17.2 / 16.6 / 14.6 | 6 / 11 / 6 | 119 / 913, 295 % | 12 / 58 | 345, 308 / 359 | 164, 138 / 170 |
+| ... a side alone when the other is unknown | 17.1 / 16.6 / 14.6 | 6 / 11 / 6 | 119 / 912, 294 % | 12 / 57 | 345, 308 / 359 | 166, 141 / 173 |
+| On the level, every minute between the steps above both sides by 10 % | 17.3 / 16.5 / 14.3 | 6 / 11 / 6 | 117 / 907, 292 % | 10 / 53 | 345, 307 / 358 | 165, 141 / 173 |
+| On the level, refused only when neither side shows it | 19.8 / 17.7 / 15.6 | 6 / 11 / 6 | 119 / 917, 298 % | 12 / 62 | 345, 307 / 358 | 167, 143 / 175 |
+| On the level, 30 %, the pair taken back when its steps found no other | 20.5 / 18.4 / 16.4 | 6 / 11 / 6 | 120 / 922, 300 % | 13 / 66 | 345, 307 / 356 | 168, 144 / 176 |
+
+The sessions found whole (4 / 7 / 5), the long small uses and their signatures, the pump,
+the plugs, the dishwasher's cycles, the cold appliances, the number of signatures and the
+breakdown are the same in every line, and so are the plain thresholds, the first
+configuration and nothing declared (no small use: byte for byte). The use of 97 seconds
+of #231 is kept by every variant (a rise and a fall of its whole power). The electrolyser
+(57 W, its meter hidden, reference days: 3 right detections of 11) has 2 of 10 with the
+test on the curve and 3 of 12 with the pair taken back; the same in the other lines.
+The second variant was also run on every flag set of § 4.5: besides the lines above,
+without the reactive power the freezer goes from 349 to 347 runs found on the following
+days and from 164 to 163 on the later ones; with `--variable --pulses` 174 to 173; the
+electrolyser and the template a plug teaches (`--rehearse`) do not move.
+
+Why none is kept:
+
+- **No variant takes the wrong pairs rather than the right ones.** The best one on the
+  level takes 10 uses of the television's power on the following days, one of them the
+  television's (it has 13 % of them before); on the later days the two uses of the
+  freezer's power that go are both the freezer's (two runs of the 10 that #231 had gained
+  there). What was lost each time is a run with another
+  load switching during it or just after: *what the level cannot tell*, below.
+- **The gain is a third of what was looked for, at best.** The energy outside the
+  television's sessions goes from 301 % to 292–295 %, for 280 % before #231.
+- **Refusing a pair only for another one** (the last line: no use is lost for nothing)
+  changes nearly nothing: the steps of a refused pair seldom find another partner.
+- **On the curve**, half of the small uses go, and with them a session of the television
+  and 13 runs of the freezer.
+
+*What the figure of the issue is made of.* The uses "of the television's power outside
+its sessions" are those that last half its shortest run (§ 8.11). On the following days
+the plug has a run of two minutes (the use of #231), so every use of a minute counts, the
+runs of the cold appliance of 96 W among them; on the two other sets its shortest run is
+37 and 51 minutes, and a short small pair hardly counts at all. Of the 301 %: **172 points
+are the cold appliance's runs** (812 of the 922 uses), 93 the long small uses, and **35
+the short small pairs** (81 uses, 12 of them the television's; 14 points, 39 uses and 6
+before #231: the same share is the television's before and after). No check of the short
+pairs moves that figure by much, and the 21 points #231 added are small uses of that
+power, as often the television's as those of before.
 
 **What the level cannot tell.** It is one number per minute for the whole house: when another
 load of about the same power **stops** while the use is on, the raised level ends there, and
@@ -6365,7 +6453,9 @@ after.
   (`energy_ratio`) and split in two: what lies inside the plug's runs (`inside_ratio`: the
   share of the appliance's own consumption that is found; two detections at the same time
   count once, the larger) and what lies outside them (`outside_ratio`: other appliances of
-  that power, or false uses). The signature of kind `small` of that power is given. With `--adaptive` the days are analysed
+  that power, or false uses; the runs of a cold appliance of that power count among them
+  when the plug has a run short enough: on one day set of the reference installation they
+  are more than half of that figure, § 4.14, #235). The signature of kind `small` of that power is given. With `--adaptive` the days are analysed
   in order, as with `--cold`: a long small use that came back is a signature, and its uses
   are activations from the next day (`small`, `long_small_uses_per_day`, the `small` share).
 - **An appliance learning from its state** (`--learn-state ENTITY[=STATE]`, state `run` by
@@ -6743,7 +6833,8 @@ cannot be read).
   when another load of its power stops while it is on, when both its steps are hidden, or
   when its off comes in several steps; a step followed on a level that other loads hold up for
   hours is one use as far as where they stop, #230; two appliances of the same power are one
-  signature). Its
+  signature). A short small use is two steps of the same size, whatever switched: the
+  curve around it does not tell a wrong pair from a right one (§ 4.14, #235). Its
   noise is that of the last 30 minutes: when the curve gets noisy at once, the threshold
   takes a quarter of an hour to follow. A changeover (§ 4.2) is only split where both levels are
 steady and a reading falls in the dip: under a load that modulates (a car charging, a heat
