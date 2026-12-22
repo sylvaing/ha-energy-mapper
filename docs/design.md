@@ -3550,6 +3550,61 @@ starts (or stops) behind the run is kept from (up to) the run, that end `unknown
 it was seen for 20 minutes only; a 45 W load of four minutes does not ride on it; a use
 with a dishwasher's whole cycle inside it is not made of what the cycle hides.
 
+**A long small use on at midnight: tried, not kept** (#220; no engine change, the code is
+in the closed PR #239). What a day reads around its edges is 3 hours before it, and the
+4 h 20 after it for the cycles and the blocks of variable power only (§ 3). For a long
+small use that means:
+
+- **on the day of its start** the curve stops at midnight: its on-step has no off-step,
+  and followed on the level it is still raised at the end of the curve. Nothing is reported;
+- **on the next day** it is found only when its on-step is in the 3 hours of context (after
+  about 21:06: the floor before it needs five known minutes), as a use of **that** day. Its
+  hours before midnight stay *other* on the day they were drawn. Started earlier, it is
+  found by no day.
+
+The rule tried was that of the cycles (§ 4.9, point 7) and of the blocks (§ 4.17): the day
+of its start searches the long small uses a second time on the curve going on through the
+hours after it, only for those that start before midnight, from an on-step that was seen,
+and end by 03:49; the next day marks the use `carried` and does not count it again; the
+energy is split at midnight.
+
+It did what it was written for on synthetic days, and brought nothing on the known truth.
+Measured on the reference installation against add-on 0.66.0, on 38 days (the 15 reference
+days, 14 to 28/11; the 14 following days, 29/11 to 12/12; 9 later days, 13 to 21/12). The
+television's plug has 45 sessions there. **Two are on at midnight, and neither is found,
+before or after**, for reasons that are not midnight:
+
+| Session | What loses it |
+|---|---|
+| 20:10 → 00:50 | Both steps are seen, but the house goes down by 100 W under the session: the level is never "raised" from one step to the other |
+| 21:14 → 01:25 | The on-step is under a cooking session. Followed back from its off-step, the use reaches a connected appliance's 40 minutes with the level still raised beyond them (#218) |
+
+What changed in the reports: two uses (103 W and 52 W) moved from the next day to the day
+of their start, and a new one appeared (97 W, 16:15 to 00:03), which is not the television
+(on from 21:07 to 23:39 that evening). With `--adaptive --cold`:
+
+| | 15 reference days | 14 following days | 9 later days |
+|---|---|---|---|
+| Television: sessions found / whole | 6 / 4 of 9 | 11 / 7 of 19 | 6 → 7 / 5 of 16 |
+| Its energy found inside its sessions | 51 % | 60 → 61 % | 36 → 44 % |
+| Energy of the uses of its power outside them | 96 % | 302 → 305 % | 44 → 62 % |
+
+The session gained on the later days is only covered by the 97 W use, which begins nearly
+five hours before it: +0.25 kWh inside the sessions for +0.51 kWh outside. That use is also
+one more wrong detection of the freezer's power, and the 103 W one of the pump's with
+`--variable --pulses`. The reference days, the dishwasher and the number of signatures
+did not change. (The outside figures are those of the benchmark before #236, which counts
+them otherwise; they were not measured again with it.)
+
+Two wider variants were worse: following a use back from an off-step after midnight too
+(76 % outside on the later days), and searching again the uses that stop in the last half
+hour of the day (57 %).
+
+So the limit stays. Midnight is not what loses the television here: other loads hide its
+steps or its level, and a second search over more hours mostly gives them more chances to
+hold the level up between two unrelated steps (#230). Worth another look if real uses are
+seen lost for midnight alone.
+
 ### 4.15 The reactive power (`reactive.py`, #112)
 
 The engine reads one number, the active power of the whole house, and two small loads of the
@@ -6872,7 +6927,8 @@ cannot be read).
   when another load of its power stops while it is on, when both its steps are hidden, or
   when its off comes in several steps; a step followed on a level that other loads hold up for
   hours is one use as far as where they stop, #230; two appliances of the same power are one
-  signature). A short small use is two steps of the same size, whatever switched: the
+  signature; one still on at midnight is missed by the day it started, and is a use of the next
+  day only when it started after about 21:00, § 4.14, #220). A short small use is two steps of the same size, whatever switched: the
   curve around it does not tell a wrong pair from a right one (§ 4.14, #235). Its
   noise is that of the last 30 minutes: when the curve gets noisy at once, the threshold
   takes a quarter of an hour to follow. A changeover (§ 4.2) is only split where both levels are
